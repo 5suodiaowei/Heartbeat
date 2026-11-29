@@ -1,0 +1,2026 @@
+#if os(iOS)
+import AVFoundation
+import AVKit
+import MediaPlayer
+import SwiftUI
+import UIKit
+
+// MARK: - iMusic player page, ported 1:1 (layout, controls, animations)
+//
+// Source: DreamDZL/iMusic, platforms/ios/Sources/Kumone/Features/Player/NowPlayingView.swift
+// (appleMusicCompactLayout and its dependencies). Wired to Coda's PlayerService.
+// The quality picker sheet is kept exactly as in iMusic (see IMusicQualityPickerSheet).
+// iOS 16 compatible: haptics use UIImpactFeedbackGenerator, symbol effects use
+// Coda's PlayerSymbolTransition / PlayerSymbolBounce modifiers.
+
+/// Motion vocabulary for the player. Springs, not eases: the system player
+/// moves with a soft settle, and one shared set keeps every part in step.
+enum IMusicMotion {
+    /// Song ↔ lyrics page change, deck show/hide, artwork move.
+    static let page = Animation.spring(response: 0.5, dampingFraction: 0.86)
+    /// Sung lyric line swelling in while the previous one relaxes.
+    static let lyricEmphasis = Animation.spring(response: 0.55, dampingFraction: 0.78)
+    /// Artwork growing back when playback resumes (slight overshoot).
+    static let artworkPlay = Animation.spring(response: 0.55, dampingFraction: 0.66)
+    /// Artwork receding when paused (no overshoot).
+    static let artworkPause = Animation.spring(response: 0.5, dampingFraction: 0.9)
+    /// Lyric auto-scroll to the sung line.
+    static let lyricScroll = Animation.spring(response: 0.6, dampingFraction: 0.9)
+}
+
+/// Shared press timing: a fast, damped press and a softer release with a
+/// little overshoot, the feel of system controls.
+enum IMusicPressMotion {
+    static let down = Animation.spring(response: 0.18, dampingFraction: 0.86)
+    static let release = Animation.spring(response: 0.42, dampingFraction: 0.62)
+}
+
+/// Light impact haptics. iMusic uses `.sensoryFeedback` (iOS 17+); Coda
+/// targets iOS 16, so the generator is used directly.
+enum IMusicHaptics {
+    static func lightImpact() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+}
+
+/// Transport buttons in the player: a translucent circle swells behind the
+/// glyph while pressed and the glyph dips, like the system player.
+struct IMusicTransportButtonStyle: ButtonStyle {
+    var highlightDiameter: CGFloat = 76
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.86 : 1)
+            .background {
+                Circle()
+                    .fill(.white.opacity(configuration.isPressed ? 0.16 : 0))
+                    .frame(width: highlightDiameter, height: highlightDiameter)
+                    .scaleEffect(configuration.isPressed ? 1 : 0.6)
+            }
+            .animation(
+                configuration.isPressed ? IMusicPressMotion.down : IMusicPressMotion.release,
+                value: configuration.isPressed
+            )
+    }
+}
+
+extension ButtonStyle where Self == IMusicTransportButtonStyle {
+    static var imusicPlayerTransport: IMusicTransportButtonStyle { IMusicTransportButtonStyle() }
+}
+
+// MARK: - PlayerService adapters (iMusic API surface, backed by Coda)
+
+extension PlayerService {
+    /// Currently requested quality tier (iMusic's `currentQuality`).
+    var imusicCurrentQuality: AudioQuality { SettingsManager.shared.audioQuality }
+
+    /// LX-style identifier of the requested tier (iMusic's `requestedQuality`).
+    var imusicRequestedQuality: String? { SettingsManager.shared.audioQuality.lxType }
+
+    /// Coda has no separate resolving flag; buffering is the equivalent state
+    /// for the quality badge ("检测中").
+    var imusicIsResolvingSource: Bool { isBuffering }
+
+    /// Switch the current track to the given quality (iMusic's `selectQuality`).
+    func imusicSelectQuality(_ quality: AudioQuality) {
+        Task { await switchAudioQuality(to: quality, alwaysHighest: false) }
+    }
+
+    /// Tiers the current source advertises for the current track
+    /// (iMusic's `availableQualitiesForCurrentTrack`). Same sources as
+    /// NowPlayingQualityControl: the serving unblock source, else NetEase.
+    func imusicAvailableQualities() async -> [AudioQuality] {
+        guard let track = currentTrack else { return [] }
+        let id = track.id
+        if let source = currentUnblockSourceID {
+            let options = await UnblockResolver.qualityOptions(for: track, source: source)
+            guard !Task.isCancelled, currentTrack?.id == id,
+                  currentUnblockSourceID == source else { return [] }
+            return IMusicQualityPickerSheet.deduped(options.map(\.quality))
+        }
+        do {
+            let options = try await NeteaseAPI.songAudioQualityOptions(id: id)
+            guard !Task.isCancelled, currentTrack?.id == id else { return [] }
+            return IMusicQualityPickerSheet.deduped(options.map(\.quality))
+        } catch {
+            return []
+        }
+    }
+}
+
+// MARK: - Track swipe
+
+/// Horizontal intent belongs to track navigation, never to the lyrics toggle.
+enum IMusicTrackSwipePolicy {
+    static func direction(translation: CGSize, predicted: CGSize) -> Int? {
+        guard translation.width.isFinite, translation.height.isFinite,
+              predicted.width.isFinite, predicted.height.isFinite, abs(translation.width) >= 24,
+              abs(translation.width) > abs(translation.height) * 1.5 else { return nil }
+        let x = translation.width
+        guard abs(x) >= 64 || (abs(predicted.width) >= 180 && x * predicted.width > 0) else { return nil }
+        return x < 0 ? 1 : -1
+    }
+}
+
+/// Horizontal layout for a two-lane title carousel. Keeping the track names in
+/// separate viewport-width cells makes their gutter invariant under dragging.
+struct IMusicTrackTitleSwipeLayout {
+    let width: CGFloat
+    let gap: CGFloat
+    let direction: Int
+    let translation: CGFloat
+
+    var stripOffset: CGFloat {
+        direction > 0 ? translation : -(width + gap) + translation
+    }
+}
+
+struct IMusicTrackSwipeSession {
+    let revision: UInt
+    var isInvalidated = false
+    private(set) var isHorizontal: Bool?
+
+    mutating func update(translation: CGSize) {
+        if isHorizontal == nil {
+            isHorizontal = abs(translation.width) > abs(translation.height) * 1.5
+        }
+    }
+
+    func direction(translation: CGSize, predicted: CGSize, currentRevision: UInt) -> Int? {
+        guard !isInvalidated, revision == currentRevision, isHorizontal == true else { return nil }
+        return IMusicTrackSwipePolicy.direction(translation: translation, predicted: predicted)
+    }
+}
+
+/// One upper-surface carousel. Vertical drags remain available to the native
+/// collapse recognizer; a cancelled drag springs back without changing tracks.
+struct IMusicTrackSwipe: ViewModifier {
+    let revision: UInt
+    let enabled: Bool
+    let canGoBack: Bool
+    let canGoForward: Bool
+    /// Keep artwork stationary while the track-title row previews the queue.
+    var movesContent = true
+    let onCommit: (Int) -> Void
+    var onDragChange: (CGFloat) -> Void = { _ in }
+    var onDragEnd: () -> Void = {}
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var isDragging = false
+    @State private var session: IMusicTrackSwipeSession?
+    @State private var drag: CGFloat = 0
+    @State private var settling: CGFloat = 0
+    @State private var commitTask: Task<Void, Never>?
+
+    func body(content: Content) -> some View {
+        GeometryReader { geometry in
+            content
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .offset(x: reduceMotion || !movesContent ? 0 : settling + drag)
+                .opacity(reduceMotion || !movesContent
+                         ? 1
+                         : 1 - min(abs(settling + drag) / max(1, geometry.size.width), 1) * 0.3)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 18, coordinateSpace: .global)
+                        .updating($isDragging) { _, state, _ in state = true }
+                        .onChanged { value in
+                            guard enabled, commitTask == nil else { return }
+                            if session == nil { session = IMusicTrackSwipeSession(revision: revision) }
+                            session?.update(translation: value.translation)
+                            guard session?.isHorizontal == true, session?.isInvalidated == false else { return }
+                            onDragChange(value.translation.width)
+                            let available = value.translation.width < 0 ? canGoForward : canGoBack
+                            withTransaction(Transaction(animation: nil)) {
+                                drag = value.translation.width * (available ? 0.75 : 0.12)
+                            }
+                        }
+                        .onEnded { value in
+                            let direction = session?.direction(translation: value.translation,
+                                                               predicted: value.predictedEndTranslation,
+                                                               currentRevision: revision)
+                            session = nil
+                            guard enabled, commitTask == nil, let direction,
+                                  (direction > 0 ? canGoForward : canGoBack) else {
+                                onDragEnd()
+                                withAnimation(reduceMotion ? nil : IMusicMotion.page) { drag = 0 }
+                                return
+                            }
+                            withTransaction(Transaction(animation: nil)) { settling = drag; drag = 0 }
+                            withAnimation(reduceMotion ? nil : .easeIn(duration: 0.16)) {
+                                settling = reduceMotion ? 0 : (direction > 0 ? -1 : 1) * geometry.size.width
+                            }
+                            commitTask = Task { @MainActor in
+                                do { try await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 160)) }
+                                catch { return }
+                                guard !Task.isCancelled else { return }
+                                commitTask = nil
+                                withTransaction(Transaction(animation: nil)) {
+                                    settling = reduceMotion ? 0 : (direction > 0 ? 1 : -1) * geometry.size.width * 0.3
+                                }
+                                onCommit(direction)
+                                onDragEnd()
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.9)) { settling = 0 }
+                            }
+                        }
+                )
+        }
+        .clipped()
+        .onChange(of: revision) { _ in
+            session?.isInvalidated = true
+            onDragEnd()
+            commitTask?.cancel()
+            commitTask = nil
+            withAnimation(reduceMotion ? nil : IMusicMotion.page) { drag = 0; settling = 0 }
+        }
+        .onChange(of: enabled) { enabled in
+            guard !enabled else { return }
+            session?.isInvalidated = true
+            onDragEnd()
+            commitTask?.cancel()
+            commitTask = nil
+            withAnimation(reduceMotion ? nil : IMusicMotion.page) { drag = 0; settling = 0 }
+        }
+        .onChange(of: isDragging) { active in
+            if !active {
+                // onEnded gets first refusal. A cancelled recognizer has no
+                // onEnded; clear its session on the following main-loop turn.
+                DispatchQueue.main.async {
+                    guard !isDragging else { return }
+                    session = nil
+                    onDragEnd()
+                    withAnimation(reduceMotion ? nil : IMusicMotion.page) { drag = 0 }
+                }
+            }
+        }
+        .onDisappear {
+            commitTask?.cancel()
+            commitTask = nil
+            session = nil
+            drag = 0
+            settling = 0
+            onDragEnd()
+        }
+    }
+}
+
+/// Only the active portrait page supplies an anchor. No cached screen-space
+/// rectangles can survive a rotation, safe-area change or controls reveal.
+private struct IMusicPlayerArtworkAnchorKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
+/// Lyric line frames used only for tap hit-testing. Mutating it does not
+/// invalidate any view.
+private final class IMusicLyricLineFrameStore {
+    var frames: [Int: CGRect] = [:]
+}
+
+/// While playing, read the live clock for smooth rendering. While paused,
+/// prefer the published value so an asynchronous seek completion can
+/// invalidate the scrubber and leave it on the settled position.
+enum IMusicPlaybackPositionPolicy {
+    static func displayPosition(
+        isPlaying: Bool,
+        isSeeking: Bool = false,
+        livePosition: TimeInterval,
+        publishedPosition: TimeInterval
+    ) -> TimeInterval {
+        let candidate = isPlaying && !isSeeking ? livePosition : publishedPosition
+        guard candidate.isFinite else {
+            return publishedPosition.isFinite ? max(0, publishedPosition) : 0
+        }
+        return max(0, candidate)
+    }
+}
+
+// MARK: - Main layout (iMusic appleMusicCompactLayout, portrait iPhone)
+
+/// iMusic's Apple Music-style player page, wired to Coda's PlayerService.
+/// Portrait iPhone only; iPad/macOS keep Coda's own layouts.
+/// The "…" menu is Coda's `NowPlayingTrackMoreMenu` (kept as-is per the
+/// user's instruction), not iMusic's menu. The quality picker sheet is
+/// iMusic's `QualityPickerSheet` (kept as-is).
+struct IMusicPlayerPage: View {
+    @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var lyricsCursor = PlayerService.shared.lyricsCursor
+    @EnvironmentObject private var account: AccountStore
+    @EnvironmentObject private var settings: SettingsManager
+    @StateObject private var motionFrameRate = IMusicFrameRateLease()
+
+    let onOpenDestination: (Destination) -> Void
+    var onAddToPlaylist: (() -> Void)? = nil
+    var onShowComments: (() -> Void)? = nil
+
+    @State private var artworkImage: PlatformImage?
+    @State private var artworkSourceKey: String?
+    @State private var artworkPalette = ArtworkPaletteTransition()
+    @State private var activeIndex: Int?
+    @State private var lyricLineFrames = IMusicLyricLineFrameStore()
+    @State private var lyricViewportFrame: CGRect = .zero
+    @State private var lyricsPageHeight: CGFloat = 0
+    // The lyrics page height while the bottom deck is visible (full height
+    // minus the deck), plus the deck height itself. The reading target is
+    // derived from this fixed geometry — 46% of it while the deck is
+    // visible, 50% of the full height once the deck hides — so the active
+    // line glides to the middle of the screen. Both values are fixed at
+    // layout time; deriving the target from the live page height instead
+    // would drag it around as the page grows and shrinks.
+    @State private var lyricsTargetBaseHeight: CGFloat = 0
+    @State private var lyricsDeckHeight: CGFloat = 0
+    // Bumped to re-scroll the active line onto the current reading target
+    // once the deck hide/show spring has settled (see
+    // scheduleLyricsRecenter).
+    @State private var lyricRecenterRevision: UInt = 0
+    @State private var lyricRecenterTask: Task<Void, Never>?
+    @State private var isUserScrolling = false
+    @State private var isLyricsDragActive = false
+    @State private var resumeTask: Task<Void, Never>?
+    @State private var showLyricsOnMobile = false
+    @State private var pageRevision: UInt = 0
+    @State private var trackSwipeOffsetX: CGFloat = 0
+    @State private var trackSwipeDirection: Int?
+    @State private var portraitArtworkRect: CGRect = .zero
+    @State private var lyricsControlsVisible = true
+    @State private var lyricsControlsTask: Task<Void, Never>?
+    @State private var showQualityPicker = false
+    @State private var showAddToPlaylist = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .largeTitle) private var lyricFontSize: CGFloat = 34
+    @State private var skipForwardTrigger = 0
+    @State private var skipBackTrigger = 0
+    @State private var playPauseTrigger = 0
+    @State private var showQueueOnMobile = false
+
+    init(onOpenDestination: @escaping (Destination) -> Void,
+         onAddToPlaylist: (() -> Void)? = nil,
+         onShowComments: (() -> Void)? = nil) {
+        self.onOpenDestination = onOpenDestination
+        self.onAddToPlaylist = onAddToPlaylist
+        self.onShowComments = onShowComments
+        let player = PlayerService.shared
+        var seededImage: PlatformImage?
+        var seededColors: ArtworkColors?
+        if let picURL = player.currentTrack?.album.picUrl,
+           let url = picURL.resizedImageURL(768),
+           let image = ImageCache.shared.cachedImage(for: url) {
+            seededImage = image
+            seededColors = ArtworkPalette.extract(from: image, cacheKey: picURL)
+        }
+        _artworkImage = State(initialValue: seededImage)
+        _artworkSourceKey = State(initialValue: seededImage == nil ? nil : player.currentTrack?.album.picUrl)
+        _artworkPalette = State(initialValue: ArtworkPaletteTransition(colors: seededColors ?? .fallback))
+    }
+
+    var body: some View {
+        ZStack {
+            backdrop
+            GeometryReader { geo in
+                appleMusicCompactLayout(size: geo.size)
+                    .frame(width: geo.size.width, height: geo.size.height)
+            }
+        }
+        .preferredColorScheme(settings.appearance.colorScheme)
+        .background(IMusicFrameRateAnchor(lease: motionFrameRate).frame(width: 0, height: 0))
+        .task(id: player.currentTrack.map { "\($0.id)|\($0.album.picUrl ?? "")" }) {
+            await loadArtwork()
+        }
+        .task(id: artworkPalette.revision) {
+            let revision = artworkPalette.revision
+            guard artworkPalette.isTransitioning else { return }
+            try? await Task.sleep(for: .milliseconds(850))
+            guard !Task.isCancelled else { return }
+            artworkPalette.finishTransition(revision: revision)
+        }
+        .sheet(isPresented: $showQualityPicker) {
+            IMusicQualityPickerSheet()
+        }
+    }
+
+    // MARK: - Backdrop
+
+    private var backdrop: some View {
+        artworkBackdrop
+            .overlay {
+                LinearGradient(
+                    colors: [.black.opacity(0.06), .clear, .black.opacity(0.30)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .background(.black)
+            .modifier(IMusicPlayerCardClip())
+            .ignoresSafeArea()
+    }
+
+    private var artworkBackdrop: some View {
+        // Coda's fluid background, straight off the shelf: artwork-driven
+        // Metal flow, live audio levels and onsets. The page chrome is
+        // white-on-dark by design, so the background is forced dark like
+        // the rest of the page instead of following the system theme.
+        NowPlayingFluidBackground(
+            artwork: artworkImage,
+            artworkKey: artworkSourceKey,
+            colors: artworkPalette.colors,
+            playing: player.isPlaying
+        )
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func transitionArtworkPalette(to next: ArtworkColors) {
+        artworkPalette.transition(
+            to: next,
+            at: ProcessInfo.processInfo.systemUptime,
+            allowsAnimation: !reduceMotion
+        )
+    }
+
+    private func loadArtwork() async {
+        guard !Task.isCancelled else { return }
+        if artworkImage != nil,
+           artworkSourceKey == player.currentTrack?.album.picUrl,
+           artworkSourceKey != nil {
+            return
+        }
+        guard let track = player.currentTrack else {
+            setArtwork(nil)
+            transitionArtworkPalette(to: .fallback)
+            return
+        }
+        let trackID = track.id
+        var urlString = track.album.picUrl
+        if urlString == nil {
+            let query = [track.name, track.artistNames].filter { !$0.isEmpty }.joined(separator: " ")
+            let result = try? await NeteaseAPI.search(query, type: .songs, limit: 6)
+            guard !Task.isCancelled, player.currentTrack?.id == trackID else { return }
+            if let result,
+               let match = result.songs?.first(where: { $0.name == track.name }) ?? result.songs?.first {
+                urlString = match.album.picUrl
+            }
+        }
+        guard let urlString, let url = urlString.resizedImageURL(768) else {
+            guard !Task.isCancelled, player.currentTrack?.id == trackID else { return }
+            setArtwork(nil)
+            transitionArtworkPalette(to: .fallback)
+            return
+        }
+        let cachedImage = await ImageCache.shared.image(for: url)
+        guard !Task.isCancelled, player.currentTrack?.id == trackID else { return }
+        if let image = cachedImage {
+            let prepared = await image.byPreparingForDisplay() ?? image
+            guard !Task.isCancelled, player.currentTrack?.id == trackID else { return }
+            setArtwork(prepared)
+            artworkSourceKey = urlString
+            transitionArtworkPalette(to: ArtworkPalette.extract(from: image, cacheKey: urlString))
+        } else {
+            guard player.currentTrack?.id == trackID else { return }
+            setArtwork(nil)
+            transitionArtworkPalette(to: .fallback)
+        }
+    }
+
+    private func setArtwork(_ image: PlatformImage?) {
+        if image == nil { artworkSourceKey = nil }
+        guard image !== artworkImage else { return }
+        if reduceMotion {
+            artworkImage = image
+        } else {
+            withAnimation(.easeInOut(duration: 0.35)) { artworkImage = image }
+        }
+    }
+
+    // MARK: - Compact layout
+
+    private func appleMusicCompactLayout(size: CGSize) -> some View {
+        let isShortScreen = size.height < 680
+        let controlsHeight: CGFloat = isShortScreen ? 242 : 292
+        let deckVisible = queuePageVisible || !showLyricsOnMobile || lyricsControlsVisible
+        let songPageChrome: CGFloat = isShortScreen ? 112 : 120
+        let artworkSize = max(0, min(
+            size.width - 64,
+            size.height - controlsHeight - songPageChrome,
+            400
+        ))
+
+        return ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                Group {
+                    if queuePageVisible {
+                        appleMusicQueuePage
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("appleMusicQueuePage")
+                    } else if showLyricsOnMobile {
+                        appleMusicLyricsPage(revealRegionHeight: controlsHeight, fullHeight: size.height, usesSharedArtwork: true)
+                            .transition(.identity)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("appleMusicLyricsPage")
+                    } else {
+                        VStack(spacing: 0) {
+                            Spacer(minLength: isShortScreen ? 8 : 14)
+
+                            artworkPlaceholder(size: artworkSize)
+                                .padding(.bottom, isShortScreen ? 22 : 40)
+
+                            trackMetaView
+                                .modifier(IMusicNowPlayingDismissExclusion())
+
+                            Spacer(minLength: isShortScreen ? 8 : 16)
+                        }
+                        .padding(.horizontal, 32)
+                        .padding(.top, isShortScreen ? 18 : 22)
+                        .contentShape(Rectangle())
+                        .modifier(IMusicNowPlayingDismissRequest())
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("appleMusicSongPage")
+                        .transition(.identity)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                // Keep the spacer in the layout and animate its height:
+                // a conditional spacer appears/disappears with the default
+                // opacity transition, so its height jumped instantly and the
+                // lyrics lurched whenever the controls hid or showed.
+                Color.clear
+                    .frame(height: deckVisible ? controlsHeight : 0)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlayPreferenceValue(IMusicPlayerArtworkAnchorKey.self) { anchor in
+                GeometryReader { proxy in
+                    let resolvedRect = anchor.map { proxy[$0] }
+                    let rect = resolvedRect ?? portraitArtworkRect
+                    artworkView(
+                        size: rect.width,
+                        identifier: (showLyricsOnMobile || queuePageVisible) ? "lyricsHeaderArtwork" : "nowPlayingArtworkImage",
+                        anchorsCollapse: true
+                    )
+                    .scaleEffect(rect.width > 120 && !player.isPlaying ? 0.74 : 1)
+                    .animation(reduceMotion ? nil : (player.isPlaying ? IMusicMotion.artworkPlay : IMusicMotion.artworkPause), value: player.isPlaying)
+                    .position(x: rect.midX, y: rect.midY)
+                    .animation(portraitArtworkRect == .zero ? nil : pageAnimation, value: rect)
+                    .onAppear {
+                        // Seed the cached rect when the anchor is already
+                        // resolved: onChange below only fires on *changes*,
+                        // so if the anchor was delivered before this view
+                        // mounted, portraitArtworkRect stayed .zero and the
+                        // first cover<->lyrics toggle had no artwork flight
+                        // animation (the second one did, because the first
+                        // toggle's anchor change had seeded it by then).
+                        // Seeding only flips the guard; rect itself is
+                        // unchanged here, so nothing animates from it.
+                        if let next = resolvedRect { portraitArtworkRect = next }
+                    }
+                    .onChange(of: resolvedRect) { next in
+                        guard let next else { return }
+                        portraitArtworkRect = next
+                    }
+                }
+            }
+            .modifier(trackSwipe)
+
+            ZStack {
+                if deckVisible {
+                    appleMusicPlaybackControls(height: controlsHeight)
+                        .modifier(IMusicNowPlayingDismissExclusion())
+                        .transition(.opacity)
+                }
+            }
+            .animation(pageAnimation, value: deckVisible)
+        }
+    }
+
+    private func artworkPlaceholder(size: CGFloat) -> some View {
+        Color.clear
+            .frame(width: size, height: size)
+            .anchorPreference(key: IMusicPlayerArtworkAnchorKey.self, value: .bounds) { $0 }
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+    }
+
+    private var pageAnimation: Animation? {
+        reduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.9)
+    }
+
+    private func setLyricsPage(_ showLyrics: Bool) {
+        guard showLyricsOnMobile != showLyrics || queuePageVisible else { return }
+        showQueueOnMobile = false
+        motionFrameRate.request()
+        resumeTask?.cancel()
+        resumeTask = nil
+        isUserScrolling = false
+        isLyricsDragActive = false
+        lyricsControlsTask?.cancel()
+        lyricRecenterTask?.cancel()
+        withTransaction(Transaction(animation: nil)) {
+            pageRevision &+= 1
+            lyricsControlsVisible = true
+            showLyricsOnMobile = showLyrics
+        }
+        // Entering the lyrics page must start the 3s auto-hide timer:
+        // previously nothing scheduled it here, so the bottom controls
+        // stayed visible forever unless the user tapped or sought.
+        if showLyrics {
+            scheduleLyricsControlsAutoHide()
+        }
+    }
+
+    private var trackSwipe: IMusicTrackSwipe {
+        IMusicTrackSwipe(
+            revision: pageRevision,
+            enabled: !showLyricsOnMobile && !queuePageVisible,
+            canGoBack: !player.isFMMode && (player.currentIndex > 0 || (player.repeatMode == .all && !player.activeQueue.isEmpty)),
+            canGoForward: !player.upcomingTracks.isEmpty || player.repeatMode == .all || player.isFMMode,
+            movesContent: false,
+            onCommit: { direction in
+                if direction > 0 { player.next() }
+                else { player.previous() }
+            },
+            onDragChange: { offset in
+                trackSwipeOffsetX = offset
+                trackSwipeDirection = offset < 0 ? 1 : -1
+            },
+            onDragEnd: {
+                trackSwipeOffsetX = 0
+                trackSwipeDirection = nil
+            }
+        )
+    }
+
+    private var swipePreviewTrack: Track? {
+        guard let direction = trackSwipeDirection else { return nil }
+        if direction > 0 { return player.upcomingTracks.first }
+        let index = player.currentIndex
+        if index > 0, player.activeQueue.indices.contains(index - 1) {
+            return player.activeQueue[index - 1]
+        }
+        return player.repeatMode == .all ? player.activeQueue.last : nil
+    }
+
+    private var queuePageVisible: Bool { showQueueOnMobile }
+
+    private var appleMusicQueuePage: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 12) {
+                artworkPlaceholder(size: 56)
+                trackMeta(compact: true)
+            }
+
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("待播清单").font(.title2.weight(.semibold))
+                    Text(player.upcomingTracks.isEmpty ? "没有待播歌曲" : "接下来播放 \(player.upcomingTracks.count) 首")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+                Spacer(minLength: 0)
+                if !player.isFMMode {
+                    Button { player.toggleShuffle() } label: {
+                        accessoryGlyph("shuffle", isActive: player.shuffleEnabled)
+                    }
+                    .frame(width: 44)
+                    .accessibilityLabel(player.shuffleEnabled ? "关闭随机播放" : "开启随机播放")
+                    .accessibilityIdentifier("queueShuffle")
+                    Button { player.cycleRepeatMode() } label: {
+                        accessoryGlyph(player.repeatMode == .one ? "repeat.1" : "repeat", isActive: player.repeatMode != .off)
+                    }
+                    .frame(width: 44)
+                    .accessibilityLabel(player.repeatMode == .off ? "开启循环播放" : "切换循环模式")
+                    .accessibilityIdentifier("queueRepeat")
+                }
+            }
+            .buttonStyle(.pressable)
+
+            ScrollView(showsIndicators: false) {
+                LazyVStack(spacing: 2) {
+                    ForEach(Array(player.upcomingTracks.enumerated()), id: \.offset) { index, track in
+                        IMusicMinimalQueueRow(track: track, upcomingIndex: index, isCurrent: false, darkBackground: true)
+                    }
+                    if player.upcomingTracks.isEmpty {
+                        Text("在资料库或搜索中选择歌曲，或使用“下一首播放”添加歌曲。")
+                            .font(.body)
+                            .foregroundStyle(.white.opacity(0.6))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 16)
+                    }
+                }
+            }
+            .accessibilityIdentifier("nowPlayingQueueScrollView")
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 32)
+        .padding(.top, 22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private static let deckAccessoryHeight: CGFloat = 44
+    private static let deckVerticalPadding: CGFloat = 8
+    private static let deckRowSpacing: CGFloat = 4
+
+    private func appleMusicPlaybackControls(height: CGFloat) -> some View {
+        let spacious = height > 260
+        let playbackControlsHeight: CGFloat = spacious ? 220 : 170
+
+        return ZStack(alignment: .bottom) {
+            VStack(spacing: Self.deckRowSpacing) {
+                VStack(spacing: 0) {
+                    IMusicScrubber(
+                        onShowQuality: { showQualityPicker = true },
+                        showsRemainingTime: true,
+                        onSeek: {
+                            guard showLyricsOnMobile else { return }
+                            isUserScrolling = false
+                            resumeTask?.cancel()
+                            resumeTask = nil
+                        }
+                    )
+                    .frame(height: 64)
+
+                    Spacer(minLength: spacious ? 10 : 0)
+
+                    primaryTransportControls
+                        .frame(height: spacious ? 80 : 64)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier(
+                            showLyricsOnMobile ? "lyricsTransportControls" : "nowPlayingTransportControls"
+                        )
+
+                    Spacer(minLength: spacious ? 24 : 0)
+
+                    IMusicVolumeControl()
+                        .frame(height: 28)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier(
+                            showLyricsOnMobile ? "lyricsVolumeControl" : "nowPlayingVolumeControl"
+                        )
+                }
+                .frame(height: playbackControlsHeight)
+                .simultaneousGesture(TapGesture().onEnded {
+                    if showLyricsOnMobile { scheduleLyricsControlsAutoHide() }
+                })
+                .simultaneousGesture(DragGesture(minimumDistance: 8)
+                    .onChanged { _ in
+                        guard showLyricsOnMobile else { return }
+                        lyricsControlsTask?.cancel()
+                        if isUserScrolling {
+                            isUserScrolling = false
+                            resumeTask?.cancel()
+                        }
+                    }
+                    .onEnded { _ in
+                        if showLyricsOnMobile { scheduleLyricsControlsAutoHide() }
+                    })
+
+                songPageAccessoryControls
+                    .frame(height: Self.deckAccessoryHeight)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("nowPlayingAccessoryControls")
+            }
+            .padding(.vertical, Self.deckVerticalPadding)
+            .frame(maxWidth: 460)
+            .padding(.horizontal, 32)
+            .frame(maxWidth: .infinity)
+            .frame(height: height, alignment: .bottom)
+        }
+        .frame(height: height, alignment: .bottom)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("nowPlayingBottomControls")
+    }
+
+    // MARK: - Lyrics page
+
+    private func appleMusicLyricsPage(
+        revealRegionHeight: CGFloat? = nil,
+        fullHeight: CGFloat = 0,
+        usesSharedArtwork: Bool = false
+    ) -> some View {
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                // The whole header row is a dismiss region (drag only, no
+                // tap): together with the drag indicator above it, a downward
+                // swipe starting anywhere near the grabber closes the page.
+                // The star / "…" buttons stay usable — the host refuses the
+                // dismiss pan for touches starting on a UIControl.
+                HStack(spacing: 12) {
+                    if usesSharedArtwork {
+                        artworkPlaceholder(size: 56)
+                    } else {
+                        artworkView(size: 56, identifier: "lyricsHeaderArtwork", anchorsCollapse: true)
+                    }
+                    trackMeta(compact: true)
+                }
+                .padding(.bottom, 14)
+                .modifier(IMusicNowPlayingDismissRequest())
+
+                ZStack(alignment: .trailing) {
+                    lyricsColumn
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    // Right-side empty strip: the lyrics ScrollView spans the
+                    // full width, so a downward swipe here would otherwise
+                    // land on the scroll view and never reach the dismiss pan
+                    // (the host refuses touches starting on a UIScrollView).
+                    // This transparent overlay sits above the scroll view and
+                    // makes the strip a dismiss region instead. Taps still
+                    // reach the page's tap-to-seek / reveal handling, and the
+                    // left side (where the lines are) keeps scrolling.
+                    Color.clear
+                        .frame(width: (geometry.size.width - 64) * 0.25)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .modifier(IMusicNowPlayingDismissRequest())
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if hasLyricTranslation, lyricsControlsVisible {
+                    HStack {
+                        Button { settings.showLyricsTranslation.toggle() } label: {
+                            Image(systemName: "character.bubble.fill")
+                                .font(.system(size: 20, weight: .medium))
+                                .frame(width: 44, height: 44)
+                                .background(.white.opacity(0.2), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(settings.showLyricsTranslation ? "隐藏歌词翻译" : "显示歌词翻译")
+                        Spacer()
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.bottom, 8)
+                }
+            }
+            .padding(.horizontal, 32)
+            .padding(.top, 22)
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .contentShape(Rectangle())
+            .coordinateSpace(name: "lyricsPage")
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lyricsPageHeight = $0 }
+            .onAppear {
+                lyricsTargetBaseHeight = fullHeight - (revealRegionHeight ?? 0)
+                lyricsDeckHeight = revealRegionHeight ?? 0
+            }
+            .onChange(of: fullHeight) { lyricsTargetBaseHeight = $0 - (revealRegionHeight ?? 0) }
+            .onChange(of: revealRegionHeight) {
+                lyricsTargetBaseHeight = fullHeight - ($0 ?? 0)
+                lyricsDeckHeight = $0 ?? 0
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityAction(named: Text("显示播放控制")) { revealLyricsControls() }
+            .simultaneousGesture(SpatialTapGesture(coordinateSpace: .named("lyricsPage"))
+                .onEnded { value in
+                    if let revealRegionHeight,
+                       IMusicPresentationMetrics.isLyricsControlsRevealTap(
+                           locationY: value.location.y,
+                           pageHeight: geometry.size.height,
+                           revealRegionHeight: revealRegionHeight,
+                           controlsVisible: lyricsControlsVisible
+                       ) {
+                        revealLyricsControls()
+                        return
+                    }
+                    guard lyricViewportFrame.contains(value.location),
+                          let id = lyricLineFrames.frames.first(where: { $0.value.contains(value.location) })?.key,
+                          let line = player.lyrics?.lines.first(where: { $0.id == id }),
+                          line.time.isFinite else { return }
+                    resumeTask?.cancel()
+                    isUserScrolling = false
+                    player.seek(to: line.time)
+                    if lyricsControlsVisible { scheduleLyricsControlsAutoHide() }
+                })
+        }
+    }
+
+    private func revealLyricsControls() {
+        guard showLyricsOnMobile else { return }
+        motionFrameRate.request()
+        withAnimation(pageAnimation) {
+            lyricsControlsVisible = true
+        }
+        scheduleLyricsRecenter()
+        scheduleLyricsControlsAutoHide()
+    }
+
+    private func scheduleLyricsControlsAutoHide() {
+        lyricsControlsTask?.cancel()
+        lyricsControlsTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, showLyricsOnMobile, !queuePageVisible, !isLyricsDragActive else { return }
+            guard !UIAccessibility.isVoiceOverRunning else { return }
+            motionFrameRate.request()
+            withAnimation(pageAnimation) {
+                lyricsControlsVisible = false
+            }
+            scheduleLyricsRecenter()
+        }
+    }
+
+    /// Re-scrolls the active line onto the current reading target once the
+    /// deck hide/show spring has settled. The headroom glide carries the
+    /// line in the common case, but a line change that lands inside the
+    /// 0.48s transition snapshots the mid-animation layout in scrollToLyric
+    /// and can leave the line well below center until the next line change;
+    /// this glides it the rest of the way. It fires ~1.2s after the flip,
+    /// when the 0.48s spring is settled — firing earlier would snapshot a
+    /// still-moving headroom and overshoot by the remaining travel. A
+    /// no-op when the line is already on target.
+    private func scheduleLyricsRecenter() {
+        lyricRecenterTask?.cancel()
+        lyricRecenterTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled, showLyricsOnMobile, !queuePageVisible,
+                  !isUserScrolling, !isLyricsDragActive else { return }
+            lyricRecenterRevision &+= 1
+        }
+    }
+
+    // MARK: - Accessory + transport
+
+    private var songPageAccessoryControls: some View {
+        HStack(spacing: 0) {
+            Button {
+                setLyricsPage(queuePageVisible || !showLyricsOnMobile)
+            } label: {
+                accessoryGlyph(showLyricsOnMobile && !queuePageVisible ? "quote.bubble.fill" : "quote.bubble",
+                               isActive: showLyricsOnMobile && !queuePageVisible)
+            }
+            .buttonStyle(.pressable)
+            .accessibilityLabel(showLyricsOnMobile && !queuePageVisible ? "返回歌曲页" : "显示同步歌词")
+            .accessibilityAddTraits(showLyricsOnMobile && !queuePageVisible ? .isSelected : [])
+            .accessibilityIdentifier("showSynchronizedLyrics")
+
+            IMusicRoutePickerButton(diameter: 44, glyphSize: 20, background: .clear)
+                .frame(maxWidth: .infinity)
+
+            Button {
+                pageRevision &+= 1
+                lyricsControlsTask?.cancel()
+                lyricsControlsVisible = true
+                motionFrameRate.request()
+                withAnimation(pageAnimation) { showQueueOnMobile.toggle() }
+                if !showQueueOnMobile, showLyricsOnMobile { scheduleLyricsControlsAutoHide() }
+            } label: {
+                accessoryGlyph("list.bullet", isActive: showQueueOnMobile)
+            }
+            .buttonStyle(.pressable)
+            .accessibilityLabel("播放队列")
+            .accessibilityIdentifier("showPlaybackQueue")
+        }
+        .frame(maxWidth: 360)
+    }
+
+    private func accessoryGlyph(_ systemName: String, isActive: Bool) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 20, weight: .medium))
+            .foregroundStyle(.white.opacity(isActive ? 1 : 0.78))
+            .frame(width: 44, height: 44)
+            .background {
+                if isActive {
+                    Circle().fill(.white.opacity(0.28))
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+    }
+
+    private var hasLyricTranslation: Bool {
+        player.lyrics?.lines.contains { line in
+            guard let translation = line.translation else { return false }
+            return !translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        } == true
+    }
+
+    private var primaryTransportControls: some View {
+        HStack(spacing: 0) {
+            Button {
+                skipBackTrigger += 1
+                IMusicHaptics.lightImpact()
+                if player.isFMMode { player.fmTrash() } else { player.previous() }
+            } label: {
+                Image(systemName: player.isFMMode ? "hand.thumbsdown.fill" : "backward.fill")
+                    .font(.system(size: player.isFMMode ? 26 : 32, weight: .regular))
+                    .modifier(PlayerSymbolBounce(trigger: reduceMotion ? 0 : skipBackTrigger))
+                    .frame(width: 72, height: 64)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(player.isFMMode ? "不喜欢" : "上一首")
+
+            playPauseButton
+                .frame(maxWidth: .infinity)
+
+            Button {
+                skipForwardTrigger += 1
+                IMusicHaptics.lightImpact()
+                player.next()
+            } label: {
+                Image(systemName: "forward.fill")
+                    .font(.system(size: 32, weight: .regular))
+                    .modifier(PlayerSymbolBounce(trigger: reduceMotion ? 0 : skipForwardTrigger))
+                    .frame(width: 72, height: 64)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("下一首")
+        }
+        .foregroundStyle(.white)
+        .buttonStyle(.imusicPlayerTransport)
+        .frame(maxWidth: 360)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var playPauseButton: some View {
+        Button {
+            playPauseTrigger += 1
+            IMusicHaptics.lightImpact()
+            player.togglePlayPause()
+        } label: {
+            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: 44, weight: .regular))
+                .foregroundStyle(.white)
+                .modifier(PlayerSymbolTransition(symbol: player.isPlaying ? "pause.fill" : "play.fill"))
+                .animation(reduceMotion ? nil : IMusicPressMotion.release, value: player.isPlaying)
+                .frame(width: 72, height: 72)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(IMusicTransportButtonStyle(highlightDiameter: 84))
+        .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
+        .accessibilityIdentifier("nowPlayingPlayPause")
+    }
+
+    // MARK: - Track meta
+
+    private var trackMetaView: some View { trackMeta(compact: false) }
+
+    /// Title row shared by the song page, the lyric header and the queue page.
+    /// The "…" menu is Coda's own `NowPlayingTrackMoreMenu` (kept as-is);
+    /// artist/album navigation lives inside that menu.
+    private func trackMeta(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: compact ? 1 : 2) {
+                    GeometryReader { geometry in
+                        let width = geometry.size.width
+                        let currentTitle = player.currentTrack?.name ?? ""
+                        let gap: CGFloat = 36
+                        Group {
+                            if !reduceMotion, let preview = swipePreviewTrack,
+                               let direction = trackSwipeDirection {
+                                let layout = IMusicTrackTitleSwipeLayout(
+                                    width: width,
+                                    gap: gap,
+                                    direction: direction,
+                                    translation: trackSwipeOffsetX
+                                )
+                                HStack(spacing: gap) {
+                                    if direction > 0 {
+                                        trackTitleCell(currentTitle, compact: compact, width: width)
+                                        trackTitleCell(preview.name, compact: compact, width: width, hidden: true)
+                                    } else {
+                                        trackTitleCell(preview.name, compact: compact, width: width, hidden: true)
+                                        trackTitleCell(currentTitle, compact: compact, width: width)
+                                    }
+                                }
+                                .frame(width: width * 2 + gap, alignment: .leading)
+                                .offset(x: layout.stripOffset)
+                            } else {
+                                trackTitleCell(currentTitle, compact: compact, width: width)
+                            }
+                        }
+                        .frame(width: width, height: geometry.size.height, alignment: .leading)
+                        .clipped()
+                    }
+                    .frame(height: compact ? 22 : 28)
+                    Text(player.currentTrack?.artistNames ?? "")
+                        .font(compact ? Font.subheadline : Font.title3)
+                        .foregroundStyle(.white.opacity(0.62))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityLabel("歌手：\(player.currentTrack?.artistNames ?? "")")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let track = player.currentTrack {
+                    // Add to playlist lives in the "…" menu now: the menu
+                    // item calls back here and opens the existing
+                    // AddToPlaylistSheet (same picker as the panel and track
+                    // lists). The onAddToPlaylist callback is NOT used here:
+                    // it toggles NowPlayingView's playlist panel, which is
+                    // only rendered in Coda's own layouts, not this page.
+                    let liked = account.likedTrackIDs.contains(track.id)
+                    Button {
+                        Task { await account.toggleLike(trackID: track.id) }
+                    } label: {
+                        Image(systemName: liked ? "star.fill" : "star")
+                            .font(.system(size: compact ? 15 : 20, weight: .semibold))
+                            .foregroundStyle(.white.opacity(liked ? 1 : 0.9))
+                            .modifier(PlayerSymbolTransition(symbol: liked ? "star.fill" : "star"))
+                            .modifier(PlayerSymbolBounce(trigger: liked ? 1 : 0))
+                            .frame(width: compact ? 30 : 34, height: compact ? 30 : 34)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.pressable)
+                    .accessibilityLabel(liked ? "取消收藏" : "收藏")
+
+                    NowPlayingTrackMoreMenu(track: track,
+                                            onAddToPlaylist: onAddToPlaylist,
+                                            onShowAddToPlaylistSheet: { showAddToPlaylist = true },
+                                            onShowComments: onShowComments,
+                                            onOpenDestination: onOpenDestination)
+                    .sheet(isPresented: $showAddToPlaylist) {
+                        AddToPlaylistSheet(track: track)
+                    }
+                }
+            }
+            .frame(maxWidth: 460)
+        }
+    }
+
+    private func trackTitleCell(
+        _ title: String,
+        compact: Bool,
+        width: CGFloat,
+        hidden: Bool = false
+    ) -> some View {
+        Text(title)
+            .font(compact ? Font.headline : Font.title3.weight(.semibold))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(width: width, alignment: .leading)
+            .accessibilityHidden(hidden)
+            .accessibilityAddTraits(hidden ? [] : .isHeader)
+    }
+
+    // MARK: - Artwork
+
+    private func artworkView(
+        size: CGFloat,
+        identifier: String = "nowPlayingArtworkImage",
+        anchorsCollapse: Bool = false
+    ) -> some View {
+        let cornerRadius = min(14, max(6, size * 0.045))
+        let artwork = Color.clear
+            .overlay {
+                if let artworkImage {
+                    Image(platformImage: artworkImage)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .id(ObjectIdentifier(artworkImage))
+                        .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                } else {
+                    Rectangle()
+                        .fill(.white.opacity(0.06))
+                        .overlay(
+                            Image(systemName: "music.note")
+                                .font(.system(size: min(48, size * 0.42), weight: .light))
+                                .foregroundStyle(.white.opacity(0.3))
+                        )
+                }
+            }
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .shadow(color: .black.opacity(size > 120 ? 0.32 : 0.2), radius: size > 120 ? 22 : 6, y: size > 120 ? 12 : 3)
+            .frame(width: size, height: size)
+            .accessibilityLabel("专辑封面")
+            .accessibilityIdentifier(identifier)
+        if anchorsCollapse {
+            return AnyView(artwork
+                .modifier(IMusicNowPlayingArtwork(image: artworkImage, cornerRadius: cornerRadius))
+                .modifier(IMusicNowPlayingDismissRequest()))
+        } else {
+            return AnyView(artwork.modifier(IMusicNowPlayingDismissRequest()))
+        }
+    }
+
+    // MARK: - Lyrics column
+
+    @ViewBuilder
+    private var lyricsColumn: some View {
+        if let lyrics = player.lyrics, !lyrics.isEmpty {
+            GeometryReader { geometry in
+                ScrollViewReader { proxy in
+                    ScrollView(showsIndicators: false) {
+                        LazyVStack(alignment: .leading, spacing: 24) {
+                            // Fixed headroom (see lyricTopHeadroom): the first
+                            // line already sits on the reading target, so the
+                            // opening lines no longer leave half the screen blank.
+                            Color.clear.frame(height: lyricTopHeadroom)
+                            ForEach(lyrics.lines) { line in
+                                bigLyricLine(line, isActive: line.id == activeIndex)
+                                    .id(line.id)
+                            }
+                            Color.clear.frame(height: geometry.size.height * 0.78)
+                        }
+                        .padding(.trailing, 24)
+                    }
+                    .coordinateSpace(name: "synchronizedLyrics")
+                    .accessibilityIdentifier("synchronizedLyricsScrollView")
+                    .onGeometryChange(for: CGRect.self) {
+                        $0.frame(in: .named("lyricsPage"))
+                    } action: { lyricViewportFrame = $0 }
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0),
+                                .init(color: .black, location: 0.08),
+                                .init(color: .black, location: 0.86),
+                                .init(color: .clear, location: 1),
+                            ],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                    )
+                    .onChange(of: lyricsCursor.activeIndex) { index in
+                        guard index != activeIndex else { return }
+                        activeIndex = index
+                        guard !isUserScrolling, let index else { return }
+                        scrollToLyric(index, proxy: proxy)
+                    }
+                    .onChange(of: lyricRecenterRevision) { _ in
+                        // Settles the active line onto the current reading
+                        // target after a deck hide/show (see
+                        // scheduleLyricsRecenter). A no-op when the line is
+                        // already on target.
+                        guard !isUserScrolling, let index = lyricsCursor.activeIndex else { return }
+                        activeIndex = index
+                        scrollToLyric(index, proxy: proxy)
+                    }
+                    .onAppear {
+                        adoptCursor(proxy: proxy)
+                    }
+                    .onChange(of: player.currentTrack?.id) { _ in
+                        activeIndex = nil
+                        lyricLineFrames.frames.removeAll()
+                        // A new song always brings the controls back
+                        // first (then the 3s auto-hide countdown
+                        // restarts), so the new song's active line
+                        // lands at 46% even if the controls were
+                        // hidden on the old song.
+                        if showLyricsOnMobile {
+                            revealLyricsControls()
+                        }
+                    }
+                    .simultaneousGesture(
+                        DragGesture()
+                            .onChanged { value in
+                                guard abs(value.translation.height) > abs(value.translation.width),
+                                      !isLyricsDragActive else { return }
+                                isLyricsDragActive = true
+                                lyricsControlsTask?.cancel()
+                                isUserScrolling = true
+                                resumeTask?.cancel()
+                            }
+                            .onEnded { _ in
+                                guard isLyricsDragActive else { return }
+                                isLyricsDragActive = false
+                                resumeTask?.cancel()
+                                resumeTask = Task { @MainActor in
+                                    try? await Task.sleep(for: .milliseconds(2500))
+                                    guard !Task.isCancelled, !isLyricsDragActive else { return }
+                                    isUserScrolling = false
+                                    if let index = lyricsCursor.activeIndex {
+                                        activeIndex = index
+                                        scrollToLyric(index, proxy: proxy)
+                                    }
+                                }
+                                if showLyricsOnMobile, lyricsControlsVisible {
+                                    scheduleLyricsControlsAutoHide()
+                                }
+                            }
+                    )
+                }
+            }
+        } else if player.lyrics != nil, player.lyrics?.isInstrumental != true {
+            VStack(spacing: 10) {
+                Image(systemName: "quote.bubble")
+                    .font(.system(size: 32, weight: .light))
+                    .foregroundStyle(.white.opacity(0.45))
+                Text("暂无歌词")
+                    .font(.system(size: 15))
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if player.lyrics?.isInstrumental == true {
+            VStack(spacing: 10) {
+                Image(systemName: "music.quarternote.3")
+                    .font(.system(size: 36, weight: .light))
+                    .foregroundStyle(.white.opacity(0.4))
+                Text("纯音乐，请欣赏")
+                    .font(.system(size: 15))
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ProgressView()
+                .controlSize(.small)
+                .tint(.white)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func lyricBlurRadius(for lineID: Int, isActive: Bool) -> CGFloat {
+        guard !isActive, !isUserScrolling, !reduceMotion else { return 0 }
+        guard let activeIndex else { return 1.6 }
+        let distance = CGFloat(abs(lineID - activeIndex))
+        return min(1.0 + (distance - 1) * 0.8, 3.4)
+    }
+
+    private func bigLyricLine(_ line: LyricLine, isActive: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if settings.lyricsAnnotation == .romaji, let romaji = line.romaji {
+                Text(romaji)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.white.opacity(isActive ? 0.9 : 0.34))
+            }
+            LyricMainText(
+                line: line, isActive: isActive,
+                size: lyricFontSize, weight: .bold,
+                verbatim: settings.verbatimLyrics,
+                inactiveOpacity: isUserScrolling ? 0.5 : 0.32
+            )
+            if settings.showLyricsTranslation, let translation = line.translation {
+                Text(translation)
+                    .font(.system(size: lyricFontSize * 0.62, weight: .semibold))
+                    .foregroundStyle(.white.opacity(isActive ? 0.9 : 0.3))
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .scaleEffect(isActive ? Self.activeLyricScale : 1, anchor: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .named("lyricsPage"))
+        } action: { frame in
+            lyricLineFrames.frames[line.id] = frame
+        }
+        .onDisappear { lyricLineFrames.frames[line.id] = nil }
+        .blur(radius: lyricBlurRadius(for: line.id, isActive: isActive))
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : IMusicMotion.lyricEmphasis, value: isActive)
+        .animation(.easeOut(duration: 0.25), value: isUserScrolling)
+    }
+
+    // The reading target follows the deck: 46% of the deck-visible height
+    // (full height minus the deck) while the controls are showing, 50% of
+    // the full height once they hide, so the active line glides to the
+    // middle of the screen. The target is a pure function of
+    // lyricsControlsVisible, which flips inside the same
+    // withAnimation(pageAnimation) transaction as the deck fade and the
+    // spacer shrink — so the headroom derived from it animates with the
+    // same 0.48s spring and the line glides in sync with the fading
+    // controls instead of jumping. (The old 6a58619 approach pinned the
+    // target to the deck-visible geometry so the lyrics never moved; the
+    // user has since asked for the glide to center instead.) Deriving the
+    // target from the live page height would still be wrong: geometry
+    // callbacks land outside the deck's animation transaction, so the
+    // headroom would snap while the deck was still fading and the lyrics
+    // would ghost over the half-faded controls.
+    private var lyricTargetY: CGFloat {
+        if lyricsTargetBaseHeight > 0 {
+            if lyricsControlsVisible {
+                return lyricsTargetBaseHeight * 0.46
+            }
+            return (lyricsTargetBaseHeight + lyricsDeckHeight) * 0.5
+        }
+        return lyricsPageHeight > 0 ? lyricsPageHeight * 0.46 : 0
+    }
+
+    private var lyricReadingAnchor: UnitPoint {
+        let height = lyricViewportFrame.height
+        guard height > 0, lyricTargetY > 0 else { return UnitPoint(x: 0.5, y: 0.4) }
+        let y = (lyricTargetY - lyricViewportFrame.minY) / height
+        return UnitPoint(x: 0.5, y: min(max(y, 0.05), 0.95))
+    }
+
+    // Fixed headroom, NOT a fraction of the viewport height: a
+    // viewport-relative spacer grows when the deck hides and shoves every
+    // line down. Sized so the first line already sits on the reading
+    // target with offset 0 — no blank half-screen above the opening lines.
+    private var lyricTopHeadroom: CGFloat {
+        guard lyricTargetY > 0 else { return 280 }
+        let top = lyricViewportFrame.minY > 0 ? lyricViewportFrame.minY : 92
+        return max(24, lyricTargetY - top - 20)
+    }
+
+    private static let activeLyricScale: CGFloat = 1.06
+
+    private func adoptCursor(proxy: ScrollViewProxy) {
+        let index = lyricsCursor.activeIndex
+        activeIndex = index
+        guard let index else { return }
+        DispatchQueue.main.async {
+            // Glide in with the same spring as a lyric advance instead of
+            // snapping the list to the active line on appear.
+            scrollToLyric(index, proxy: proxy)
+        }
+    }
+
+    private func scrollToLyric(_ index: Int, proxy: ScrollViewProxy) {
+        if reduceMotion {
+            proxy.scrollTo(index, anchor: lyricReadingAnchor)
+        } else {
+            withAnimation(IMusicMotion.lyricScroll) {
+                proxy.scrollTo(index, anchor: lyricReadingAnchor)
+            }
+        }
+    }
+}
+
+// MARK: - Scrubber (iMusic NowPlayingScrubber, white-on-dark variant)
+
+struct IMusicScrubber: View {
+    @EnvironmentObject private var player: PlayerService
+    let onShowQuality: (() -> Void)?
+    let showsRemainingTime: Bool
+    let onSeek: (() -> Void)?
+
+    @State private var isHovering = false
+    @State private var isDragging = false
+    @State private var dragProgress: Double = 0
+    @State private var dragTrackID: Int?
+
+    init(
+        onShowQuality: (() -> Void)? = nil,
+        showsRemainingTime: Bool = false,
+        onSeek: (() -> Void)? = nil
+    ) {
+        self.onShowQuality = onShowQuality
+        self.showsRemainingTime = showsRemainingTime
+        self.onSeek = onSeek
+    }
+
+    /// Mirrors Coda's `NowPlayingProgressView.cancelScrubbing`: the service
+    /// flag must be cleared whenever a drag ends, is cancelled, or the track
+    /// changes mid-drag. Without this, `isScrubbing` latches `true` after the
+    /// first touch of the bar and `samplePlaybackClock()` early-returns
+    /// forever, freezing the progress bar while the song keeps playing.
+    private func cancelScrubbing() {
+        guard isDragging else { return }
+        isDragging = false
+        dragTrackID = nil
+        player.isScrubbing = false
+    }
+
+    private func fraction(at playbackPosition: TimeInterval) -> Double {
+        guard player.duration > 0 else { return 0 }
+        let value = isDragging ? dragProgress : playbackPosition
+        return min(max(value / player.duration, 0), 1)
+    }
+
+    var body: some View {
+        // 30 Hz, like Coda's own progress view: the fill moves under a point
+        // per step, so it reads as smooth, without re-rendering the player
+        // at display rate (which the NowPlaying progress comment notes
+        // stalls window and presentation animations). The previous 0.25 s
+        // tick stepped the fill ~0.4pt four times a second — visible judder.
+        TimelineView(.animation(
+            minimumInterval: 1.0 / 30,
+            paused: !player.isPlaying
+        )) { _ in
+            scrubberContent(position: IMusicPlaybackPositionPolicy.displayPosition(
+                isPlaying: player.isPlaying,
+                isSeeking: player.isScrubbing,
+                livePosition: player.livePlaybackTime,
+                publishedPosition: player.progress
+            ))
+        }
+        .onChange(of: player.currentTrack?.id) { _ in cancelScrubbing() }
+        .onDisappear { cancelScrubbing() }
+    }
+
+    private func scrubberContent(position: TimeInterval) -> some View {
+        VStack(spacing: 5) {
+            GeometryReader { geo in
+                let width = geo.size.width
+                let progress = fraction(at: position)
+                let trackHeight: CGFloat = isDragging ? 11 : 7
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(.white.opacity(0.22))
+                        .frame(height: trackHeight)
+                    Capsule()
+                        .fill(.white.opacity(isDragging ? 1 : 0.72))
+                        .frame(width: max(trackHeight, width * progress), height: trackHeight)
+                }
+                .animation(.spring(response: 0.26, dampingFraction: 0.82), value: isDragging)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            guard player.duration > 0, width > 0 else { return }
+                            if !isDragging {
+                                dragTrackID = player.currentTrack?.id
+                                isDragging = true
+                                player.isScrubbing = true
+                            }
+                            guard dragTrackID == player.currentTrack?.id else {
+                                cancelScrubbing()
+                                return
+                            }
+                            dragProgress = min(max(value.location.x / width, 0), 1) * player.duration
+                        }
+                        .onEnded { _ in
+                            if isDragging, dragTrackID == player.currentTrack?.id {
+                                onSeek?()
+                                player.seek(to: dragProgress) {
+                                    player.refreshPlaybackPresentation()
+                                }
+                            }
+                            cancelScrubbing()
+                        }
+                )
+            }
+            .frame(height: 24)
+            .onHover { hovering in
+                withAnimation(AppAnimation.quick) { isHovering = hovering }
+            }
+
+            HStack(alignment: .center, spacing: 8) {
+                Text(Formatters.duration(isDragging ? dragProgress : position))
+                Spacer()
+                if let onShowQuality {
+                    Button(action: onShowQuality) {
+                        Text(qualityBadgeText)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.78))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .frame(minHeight: 32)
+                            .padding(.horizontal, 8)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("选择播放音质，当前为\(qualityDisplayName)")
+                }
+                Spacer()
+                Text(showsRemainingTime
+                     ? "−\(Formatters.duration(max(player.duration - (isDragging ? dragProgress : position), 0)))"
+                     : Formatters.duration(player.duration))
+            }
+            .font(.caption.weight(.medium).monospacedDigit())
+            .foregroundStyle(.white.opacity(0.56))
+        }
+    }
+
+    private var qualityBadgeText: String {
+        if let served = player.servedQuality {
+            return AudioQuality(lxType: served)?.displayName ?? served.uppercased()
+        }
+        if let requested = player.imusicRequestedQuality, player.currentTrack != nil, !player.imusicIsResolvingSource {
+            return AudioQuality(lxType: requested)?.displayName ?? requested.uppercased()
+        }
+        return qualityDisplayName
+    }
+
+    private var qualityDisplayName: String {
+        if let served = player.servedQuality {
+            return AudioQuality(lxType: served)?.sourceDisplayName ?? served.uppercased()
+        }
+        if player.imusicIsResolvingSource { return "检测中" }
+        guard player.currentTrack != nil else { return "未播放" }
+        if let requested = player.imusicRequestedQuality {
+            return "请求 " + (AudioQuality(lxType: requested)?.sourceDisplayName ?? requested.uppercased())
+        }
+        return "待播放"
+    }
+}
+
+// MARK: - Volume (iMusic CompactVolumeControl, iOS)
+
+private struct IMusicVolumeControl: View {
+    @StateObject private var volume = IMusicSystemVolume()
+    @GestureState private var isTouching = false
+    @State private var dragStartLevel: Float?
+    @State private var dragLevel: Float = 0
+
+    private var isDragging: Bool { isTouching && dragStartLevel != nil }
+
+    var body: some View {
+        HStack(spacing: 11) {
+            Image(systemName: "speaker.fill")
+                .font(.caption2)
+            GeometryReader { geo in
+                let width = geo.size.width
+                let level = CGFloat(isDragging ? dragLevel : volume.level)
+                let trackHeight: CGFloat = isDragging ? 11 : 7
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(.white.opacity(0.22))
+                        .frame(height: trackHeight)
+                    Capsule()
+                        .fill(.white.opacity(isDragging ? 1 : 0.72))
+                        .frame(width: max(trackHeight, width * min(max(level, 0), 1)), height: trackHeight)
+                        .transaction { transaction in
+                            transaction.animation = nil
+                            transaction.disablesAnimations = true
+                        }
+                }
+                .frame(height: trackHeight)
+                .animation(.spring(response: 0.26, dampingFraction: 0.82), value: isDragging)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 2)
+                        .updating($isTouching) { _, touching, _ in touching = true }
+                        .onChanged { value in
+                            guard width > 0 else { return }
+                            if dragStartLevel == nil {
+                                guard abs(value.translation.width) >= abs(value.translation.height) else { return }
+                                dragStartLevel = volume.level
+                            }
+                            dragLevel = draggedLevel(for: value.translation.width, width: width)
+                            volume.set(dragLevel)
+                        }
+                        .onEnded { value in
+                            if dragStartLevel != nil, width > 0 {
+                                volume.set(draggedLevel(for: value.translation.width, width: width))
+                            }
+                            dragStartLevel = nil
+                        }
+                )
+            }
+            .frame(height: 28)
+            .onAppear { volume.startTracking() }
+            .onDisappear { volume.stopTracking() }
+            .onChange(of: isTouching) { touching in
+                if !touching { dragStartLevel = nil }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("音量")
+            .accessibilityValue("\(Int((volume.level * 100).rounded()))%")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: volume.set(min(volume.level + 0.0625, 1))
+                case .decrement: volume.set(max(volume.level - 0.0625, 0))
+                @unknown default: break
+                }
+            }
+            Image(systemName: "speaker.wave.3.fill")
+                .font(.caption)
+        }
+        .foregroundStyle(.white.opacity(0.7))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("系统音量")
+    }
+
+    private func draggedLevel(for translation: CGFloat, width: CGFloat) -> Float {
+        let start = dragStartLevel ?? volume.level
+        return min(max(start + Float(translation / width), 0), 1)
+    }
+}
+
+/// System output volume for the custom bar. Writes go through the
+/// `MPVolumeView` slider; reads come from `AVAudioSession.outputVolume` KVO
+/// and a light poll while the bar is on screen.
+///
+/// The `MPVolumeView` is **not** kept in the view hierarchy: a slider-bearing
+/// `MPVolumeView` in the hierarchy tells iOS to suppress the system volume
+/// HUD, so dragging the bar never showed it. Instead the view is only added
+/// to the key window long enough for its slider to be created, then taken
+/// back out — the slider is held alive and keeps working for writes, and
+/// with nothing suppressing it iOS shows the system HUD on volume changes
+/// (the flutter_volume_controller `showSystemUI` pattern).
+@MainActor
+private final class IMusicSystemVolume: ObservableObject {
+    @Published private(set) var level: Float = AVAudioSession.sharedInstance().outputVolume
+    private var observation: NSKeyValueObservation?
+    private var pollTask: Task<Void, Never>?
+    private var lastLocalSet: TimeInterval = 0
+    /// Held strongly: the view is out of the hierarchy (so the HUD is not
+    /// suppressed) but its slider must stay alive for writes.
+    private var volumeView: MPVolumeView?
+    private var slider: UISlider?
+
+    init() {
+        observation = AVAudioSession.sharedInstance().observe(\.outputVolume) { [weak self] session, _ in
+            let value = session.outputVolume
+            Task { @MainActor in self?.receive(value) }
+        }
+    }
+
+    func set(_ value: Float) {
+        ensureSlider()
+        guard let slider else { return }
+        let clamped = min(max(value, 0), 1)
+        lastLocalSet = ProcessInfo.processInfo.systemUptime
+        level = clamped
+        slider.setValue(clamped, animated: false)
+        slider.sendActions(for: .valueChanged)
+    }
+
+    /// Build the slider once. The `MPVolumeView` only creates its slider
+    /// after joining a window, so add it to the key window, lay it out, grab
+    /// the slider, then remove the view again so iOS shows the system HUD.
+    /// If the slider is not there yet, the view stays in the window and a
+    /// later call retries the capture — writes then fall back to the old
+    /// in-hierarchy path (HUD suppressed, same as before).
+    ///
+    /// The view is added off-screen: the slider is created asynchronously,
+    /// so a zero frame at the window origin would leave its white thumb
+    /// painting at the top-left corner until the capture succeeds (the
+    /// white dot seen on the player page).
+    private func ensureSlider() {
+        if slider != nil { return }
+        if let view = volumeView {
+            if view.window == nil {
+                // Detached (removed by stopTracking, or never added); drop it
+                // and build a fresh one below.
+                volumeView = nil
+            } else {
+                captureSlider(from: view)
+                if slider != nil {
+                    view.removeFromSuperview()
+                    return
+                }
+                return
+            }
+        }
+        guard let window = Self.keyWindow else { return }
+        let view = MPVolumeView(frame: CGRect(x: -200, y: -200, width: 1, height: 1))
+        view.showsRouteButton = false
+        view.showsVolumeSlider = true
+        volumeView = view
+        window.addSubview(view)
+        view.layoutIfNeeded()
+        captureSlider(from: view)
+        if slider != nil {
+            view.removeFromSuperview()
+        }
+    }
+
+    private func captureSlider(from view: MPVolumeView) {
+        guard slider == nil else { return }
+        guard let captured = view.subviews.compactMap({ $0 as? UISlider }).first else { return }
+        slider = captured
+        // Blank the slider's own rendering: while hatching, the
+        // MPVolumeView sits in the key window, and its white thumb would
+        // otherwise paint at the window's top-left corner (the white dot).
+        // Blank images keep it invisible even if the view lingers; writes
+        // are programmatic (setValue + sendActions) so they are unaffected.
+        let blank = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { _ in }
+        captured.setMinimumTrackImage(blank, for: .normal)
+        captured.setMaximumTrackImage(blank, for: .normal)
+        captured.setThumbImage(blank, for: .normal)
+    }
+
+    private static var keyWindow: UIWindow? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow }
+    }
+
+    func startTracking() {
+        ensureSlider()
+        receive(AVAudioSession.sharedInstance().outputVolume)
+        guard pollTask == nil else { return }
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self else { return }
+                // Retry the hatch: the slider is created asynchronously, so
+                // the first attempt often misses it and the view lingers in
+                // the key window — grab it (and take the view back out) as
+                // soon as the slider appears. No-op once captured.
+                self.ensureSlider()
+                // Read the true system value, not the hidden slider's lagging
+                // mirror: the two disagreed and the bar jumped back and
+                // forth after hardware-button presses.
+                self.receive(AVAudioSession.sharedInstance().outputVolume)
+            }
+        }
+    }
+
+    func stopTracking() {
+        pollTask?.cancel()
+        pollTask = nil
+        // If the slider never materialised, the fallback view is still in
+        // the window doing nothing but suppressing the HUD — take it out.
+        // The next startTracking builds a fresh one.
+        if slider == nil {
+            volumeView?.removeFromSuperview()
+        }
+    }
+
+    private func receive(_ value: Float) {
+        guard ProcessInfo.processInfo.systemUptime - lastLocalSet > 0.35,
+              abs(value - level) > 0.001 else { return }
+        level = value
+    }
+}
+
+
+// MARK: - Quality picker sheet (iMusic QualityPickerSheet, kept as-is)
+
+/// The quality picker, exactly as in iMusic: a sheet with the current song,
+/// a note that available qualities follow the platform/source, and one row
+/// per advertised tier (standard · 128 kbps / high · 320 kbps / …). The
+/// "总是最高" behaviour is Coda's own `alwaysHighestAudioQuality` setting
+/// (see Settings), which `switchAudioQuality` honours.
+struct IMusicQualityPickerSheet: View {
+    @EnvironmentObject private var player: PlayerService
+    @Environment(\.dismiss) private var dismiss
+    @State private var available: [AudioQuality] = []
+    @State private var loading = true
+
+    static func deduped(_ qualities: [AudioQuality]) -> [AudioQuality] {
+        var seen: Set<AudioQuality> = []
+        return qualities.filter { seen.insert($0).inserted }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("当前歌曲") {
+                    Text(player.currentTrack?.name ?? "未播放歌曲")
+                        .lineLimit(2)
+                    Text("可用音质会随当前平台和音源变化")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    if let servedQuality = player.servedQuality, !servedQuality.isEmpty {
+                        Label {
+                            Text("实际返回音质：\(AudioQuality(lxType: servedQuality)?.sourceDisplayName ?? servedQuality)。如果音源不支持所选音质，已自动降级。")
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                    } else if player.currentTrack != nil, !player.imusicIsResolvingSource {
+                        Label("当前请求：\(player.imusicRequestedQuality.flatMap { AudioQuality(lxType: $0)?.sourceDisplayName } ?? player.imusicCurrentQuality.sourceDisplayName)。音源未提供实际音质信息。",
+                              systemImage: "info.circle")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                if !available.isEmpty {
+                    Section("选择音质") {
+                        ForEach(available) { quality in
+                            Button {
+                                player.imusicSelectQuality(quality)
+                                dismiss()
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(quality.sourceDisplayName)
+                                            .font(.body.weight(.medium))
+                                        if quality.isPlatformSpecific {
+                                            Text("由当前播放来源实时探测，最终以返回地址为准")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    if player.imusicCurrentQuality == quality {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(Theme.accent)
+                                    }
+                                }
+                            }
+                            .foregroundStyle(.primary)
+                            .frame(minHeight: 44)
+                        }
+                    }
+                } else if !loading {
+                    Section("选择音质") {
+                        Text("当前音源没有返回可用音质，请检查音源是否支持该平台。")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                if loading {
+                    ProgressView("正在读取音源支持的音质")
+                }
+
+                Section {
+                    Text("如果选定音质不可用，会按已启用的第三方音源和可用档位回退。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("播放音质")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .task(id: player.currentTrack?.id) {
+            let key = player.currentTrack?.id
+            loading = true
+            available = []
+            let result = await player.imusicAvailableQualities()
+            guard !Task.isCancelled, key == player.currentTrack?.id else { return }
+            available = result
+            loading = false
+        }
+    }
+}
+
+// MARK: - Queue row (iMusic MinimalQueueRow)
+
+struct IMusicMinimalQueueRow: View {
+    let track: Track
+    let upcomingIndex: Int?
+    let isCurrent: Bool
+    var darkBackground = false
+
+    @EnvironmentObject private var player: PlayerService
+
+    var body: some View {
+        Button {
+            guard !isCurrent else { return }
+            if let upcomingIndex {
+                player.jumpToUpcoming(at: upcomingIndex, matching: track.id)
+            } else {
+                player.jumpTo(track)
+            }
+        } label: {
+            HStack(spacing: 10) {
+                CachedAsyncImage(url: track.album.picUrl?.resizedImageURL(96), animated: false)
+                    .frame(width: 36, height: 36)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.name)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(isCurrent ? Theme.accent : (darkBackground ? Color.white : Color.primary))
+                        .lineLimit(1)
+                    Text(track.artistNames)
+                        .font(.system(size: 11))
+                        .foregroundStyle(darkBackground ? Color.white.opacity(0.65) : Color.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 0)
+
+                if isCurrent {
+                    PlayingIndicator(animating: player.isPlaying)
+                } else {
+                    Text(Formatters.duration(track.duration))
+                        .font(.system(size: 10.5).monospacedDigit())
+                        .foregroundStyle(darkBackground ? Color.white.opacity(0.55) : Color.secondary.opacity(0.7))
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Route picker (iMusic RoutePickerButton)
+
+struct IMusicRoutePickerButton: View {
+    var diameter: CGFloat = 40
+    var glyphSize: CGFloat = 15
+    var request = 0
+    var tint: Color = .white.opacity(0.8)
+    var background: Color = .white.opacity(0.1)
+
+    var body: some View {
+        IMusicRoutePickerRepresentable(
+            tint: UIColor(tint), glyphSize: glyphSize, request: request
+        )
+            .frame(width: diameter, height: diameter)
+            .background(background, in: Circle())
+            .help("AirPlay")
+    }
+}
+
+private struct IMusicRoutePickerRepresentable: UIViewRepresentable {
+    let tint: UIColor
+    let glyphSize: CGFloat
+    let request: Int
+
+    final class Coordinator {
+        var request: Int
+        init(request: Int) { self.request = request }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(request: request) }
+
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.backgroundColor = .clear
+        view.tintColor = tint
+        view.activeTintColor = UIColor(Theme.accent)
+        view.prioritizesVideoDevices = false
+        return view
+    }
+
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {
+        view.tintColor = tint
+        guard request != context.coordinator.request else { return }
+        context.coordinator.request = request
+        DispatchQueue.main.async {
+            view.subviews.compactMap { $0 as? UIButton }.first?
+                .sendActions(for: .touchUpInside)
+        }
+    }
+}
+#endif
