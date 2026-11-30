@@ -95,6 +95,10 @@ struct SettingsView: View {
 
                 #if os(iOS)
                 Section("播放") {
+                    Toggle("允许与其他应用同时播放", isOn: $settings.allowMixWithOtherApps)
+                    Text("开启后，打开其他应用的音频不会打断正在播放的歌曲。")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
                     Toggle("自动续播", isOn: $settings.autoResumeAfterInterruption)
                     Text("开启后，被打断结束时自动继续播放。")
                         .font(Theme.Typography.caption)

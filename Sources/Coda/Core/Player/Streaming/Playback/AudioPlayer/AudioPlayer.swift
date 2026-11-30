@@ -443,6 +443,7 @@ open class AudioPlayer {
             do {
                 #if os(iOS)
                 // A suspended app may have lost its session while paused.
+                try applySessionCategoryForMixSetting()
                 try AVAudioSession.sharedInstance().setActive(true)
                 #endif
                 try startEngine()
@@ -634,6 +635,19 @@ open class AudioPlayer {
         }
     }
 
+    #if os(iOS)
+    /// Re-asserts the audio session category for the mix switch before
+    /// the session is (re)activated. The long-form policy cannot be
+    /// combined with `mixWithOthers`, so mixing uses the default policy.
+    private func applySessionCategoryForMixSetting() throws {
+        let mixing = SettingsManager.mixWithOtherAppsEnabled
+        try AVAudioSession.sharedInstance().setCategory(
+            .playback, mode: .default,
+            policy: mixing ? .default : .longFormAudio,
+            options: mixing ? .mixWithOthers : [])
+    }
+    #endif
+
     /// Starts the engine, if not already running.
     ///
     /// - Throws: An `Error` when failed to start the engine.
@@ -642,6 +656,9 @@ open class AudioPlayer {
             StreamingLogger.debug("engine already running 🛵", category: .generic)
             return
         }
+        #if os(iOS)
+        try applySessionCategoryForMixSetting()
+        #endif
         try startEngine()
     }
 

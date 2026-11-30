@@ -202,6 +202,7 @@ final class PlayerService: ObservableObject {
         }
     }
     private var lyricsSettingsObservation: AnyCancellable?
+    private var mixWithOtherAppsObservation: AnyCancellable?
     @Published private(set) var lyricsLoadFailed = false
     @Published private(set) var lyricsSource: LyricsSource = .automatic
     @Published private(set) var resolvedLyricsSource: LyricsSource?
@@ -300,7 +301,8 @@ final class PlayerService: ObservableObject {
 
         #if os(iOS)
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
+            try setSessionCategory(mixing: SettingsManager.shared.allowMixWithOtherApps)
+            sessionMixesWithOthers = SettingsManager.shared.allowMixWithOtherApps
             try AVAudioSession.sharedInstance().setActive(true)
         } catch {
             print("Failed to activate audio session: \(error)")
@@ -354,6 +356,13 @@ final class PlayerService: ObservableObject {
                 self.lyricsCursor.seekRevision &+= 1
             }
 
+        // The mix switch applies live: @Published delivers before the
+        // setting is stored, so use its incoming value explicitly.
+        mixWithOtherAppsObservation = SettingsManager.shared.$allowMixWithOtherApps
+            .removeDuplicates().dropFirst().sink { [weak self] mixing in
+                self?.applyMixSetting(mixing: mixing)
+            }
+
         NowPlayingManager.shared.attach(to: self)
         offlineActivatedScope = AccountStore.shared.offlineScope
         networkObservation = DownloadManager.shared.$network.removeDuplicates().sink { [weak self] network in
@@ -377,6 +386,44 @@ final class PlayerService: ObservableObject {
 
     #if os(iOS)
     private var wasPlayingBeforeInterruption = false
+    /// The mix state the audio session is actually running with. The
+    /// switch and the session can drift apart when a category change
+    /// fails, so the toggle is reconciled against this, not the
+    /// other way round.
+    private var sessionMixesWithOthers = SettingsManager.shared.allowMixWithOtherApps
+
+    /// Configures the audio session for the mix switch. The session
+    /// does not allow the long-form policy together with `mixWithOthers`,
+    /// so mixing uses the default policy and only the non-mixing case
+    /// keeps long-form (AirPlay 2 routing).
+    private func setSessionCategory(mixing: Bool) throws {
+        try AVAudioSession.sharedInstance().setCategory(
+            .playback, mode: .default,
+            policy: mixing ? .default : .longFormAudio,
+            options: mixing ? .mixWithOthers : [])
+    }
+
+    /// Applies a changed mix switch. Changing the policy can reroute the
+    /// output, so a playing engine is paused first and resumed after the
+    /// category is set; a paused player only changes the category, and
+    /// the next playback starts under it. On failure the switch is put
+    /// back to what the session really is.
+    private func applyMixSetting(mixing: Bool) {
+        guard mixing != sessionMixesWithOthers else { return }
+        let wasPlaying = isPlaying
+        if wasPlaying { engine.pause() }
+        do {
+            try setSessionCategory(mixing: mixing)
+            sessionMixesWithOthers = mixing
+        } catch {
+            SettingsManager.shared.allowMixWithOtherApps = sessionMixesWithOthers
+            ToastCenter.shared.show("切换同时播放失败，请稍后重试")
+        }
+        guard wasPlaying else { return }
+        engine.play()
+        isPlaying = engine.state == .playing || engine.state == .loading
+        NowPlayingManager.shared.updateElapsed(progress, rate: isPlaying ? 1 : 0)
+    }
 
     private func handleAudioInterruption(_ note: Notification) {
         guard let typeValue = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,

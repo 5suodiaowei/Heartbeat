@@ -158,6 +158,8 @@ final class SettingsManager: ObservableObject {
         static let enableOfficialSource = "settings.enableOfficialSource"
         /// Whether playback auto-resumes after an audio interruption ends.
         static let autoResumeAfterInterruption = "settings.autoResumeAfterInterruption"
+        /// Whether playback keeps playing alongside other apps' audio.
+        static let allowMixWithOtherApps = "settings.allowMixWithOtherApps"
         static let appearance = "settings.appearance"
         static let showTranslation = "settings.showLyricsTranslation"
         static let showRomaji = "settings.showLyricsRomaji"  // migrated to `annotation`
@@ -220,6 +222,19 @@ final class SettingsManager: ObservableObject {
     /// is the source of truth the published property mirrors.
     nonisolated static var autoResumeAfterInterruptionEnabled: Bool {
         UserDefaults.standard.object(forKey: Keys.autoResumeAfterInterruption) as? Bool ?? true
+    }
+
+    /// Play alongside other apps' audio instead of being interrupted by
+    /// it. Off by default.
+    @Published var allowMixWithOtherApps: Bool {
+        didSet { UserDefaults.standard.set(allowMixWithOtherApps, forKey: Keys.allowMixWithOtherApps) }
+    }
+
+    /// `allowMixWithOtherApps` readable off the main actor: the audio
+    /// engine configures its session off the main actor, and `UserDefaults`
+    /// is the source of truth the published property mirrors.
+    nonisolated static var mixWithOtherAppsEnabled: Bool {
+        UserDefaults.standard.object(forKey: Keys.allowMixWithOtherApps) as? Bool ?? false
     }
 
     var preferredPlaybackQuality: AudioQuality {
@@ -387,6 +402,7 @@ final class SettingsManager: ObservableObject {
         alwaysHighestAudioQuality = defaults.bool(forKey: Keys.highestQuality)
         enableOfficialSource = defaults.object(forKey: Keys.enableOfficialSource) as? Bool ?? true
         autoResumeAfterInterruption = defaults.object(forKey: Keys.autoResumeAfterInterruption) as? Bool ?? true
+        allowMixWithOtherApps = defaults.object(forKey: Keys.allowMixWithOtherApps) as? Bool ?? false
         enableAudioCache = defaults.object(forKey: Keys.enableAudioCache) as? Bool ?? true
         // A size somebody chose stays chosen; the untouched default becomes automatic.
         audioCacheAutomatic = defaults.object(forKey: Keys.audioCacheAutomatic) as? Bool
