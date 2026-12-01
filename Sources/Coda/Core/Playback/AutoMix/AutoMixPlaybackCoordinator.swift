@@ -98,7 +98,7 @@ final class AutoMixPlaybackCoordinator {
 
     /// Thrown inside the planning task when the incoming track has
     /// nothing to load; the catch below keeps the attempt, as a failed
-    /// pair is attempted once — the 33 ms tick would otherwise re-resolve
+    /// pair is attempted once — the 20 ms tick would otherwise re-resolve
     /// the URL every tick until the song ends.
     private enum PlanningError: Error {
         case incomingPlaybackURLMissing
@@ -110,6 +110,9 @@ final class AutoMixPlaybackCoordinator {
     private var planningTask: Task<Void, Never>?
     private var preparationGeneration = 0
     private var attempt: Attempt?
+    /// The pair that already spent its one planning retry (see the catch
+    /// in prepareIfNeeded). Cleared when the pair changes.
+    private var planningRetryUsedFor: Attempt?
     private var plannedTransition: PlannedTransition?
     private var preparedContext: PreparedAutoMixContext?
     private var latestRemainingTime =
@@ -124,7 +127,7 @@ final class AutoMixPlaybackCoordinator {
         self.delegate = delegate
     }
 
-    /// Called from the player's 33 ms tick. Decides whether this pair is
+    /// Called from the player's 20 ms tick. Decides whether this pair is
     /// worth planning yet (smart mode plans immediately; fixed mode waits
     /// until the remaining time is inside `preloadLeadTime`), kicks the
     /// planning task off once, and — while a plan is ready but the lead
@@ -265,9 +268,17 @@ final class AutoMixPlaybackCoordinator {
             } catch is CancellationError {
                 return
             } catch {
-                // A failed pair is attempted once: clearing the attempt
-                // here would make the 33 ms tick re-resolve the URL and
-                // re-run the analysis every tick until the song ends.
+                // A failed pair is attempted once more, not once: clearing
+                // the attempt lets the next 20 ms tick re-plan (MeloX
+                // clears the attempt when preparation fails), but only
+                // once per pair — a persistently failing pair must not
+                // re-resolve the URL and re-run the analysis every tick
+                // until the song ends.
+                if generation == self.preparationGeneration,
+                   planningRetryUsedFor != nextAttempt {
+                    planningRetryUsedFor = nextAttempt
+                    attempt = nil
+                }
                 return
             }
         }
@@ -315,6 +326,7 @@ final class AutoMixPlaybackCoordinator {
         planningTask?.cancel()
         planningTask = nil
         attempt = nil
+        planningRetryUsedFor = nil
         plannedTransition = nil
         preparedContext = nil
         latestRemainingTime = .infinity

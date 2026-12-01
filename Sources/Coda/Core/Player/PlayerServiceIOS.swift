@@ -153,6 +153,23 @@ final class PlayerService: ObservableObject {
         }
     }
     @Published private(set) var isSwitchingAudioQuality = false
+    /// Smart/fixed AutoMix handover progress (0→1) for the "混音中" pill
+    /// (MeloX's `autoMixTransitionProgress`): set from the tick that
+    /// drives the fade — smart from `Crossfade.smartProgress`, fixed
+    /// from the fade `t` — and cleared when the handover reaches 1 or
+    /// is cancelled. Non-nil means a handover is running. The pill
+    /// hides on progress ≥ 1, not on `crossfade == nil`: a natural
+    /// fixed fade (and a smart fade whose swap raced the song's end)
+    /// keeps the crossfade armed past progress 1 while the outgoing
+    /// song's muted tail finishes, and MeloX's pill is already gone
+    /// at 1 — clearing only in `completeCrossfade` would leave the
+    /// pill stuck at 100% until the tail ends.
+    @Published private(set) var autoMixTransitionProgress: Double?
+    /// The song the handover is switching to, for the pill's
+    /// accessibility value (MeloX's `autoMixIncomingSongName`).
+    @Published private(set) var autoMixIncomingSongName: String?
+    /// Whether a handover is running (MeloX's `isAutoMixTransitioning`).
+    var isAutoMixTransitioning: Bool { autoMixTransitionProgress != nil }
     private var isReplacingQualityStream = false
     /// The quality title of the third-party stream, with its bitrate.
     @Published private(set) var externalQualityTitle: String?
@@ -278,20 +295,24 @@ final class PlayerService: ObservableObject {
     private var crossfade: Crossfade?
 
     /// An arm is in flight: one `armCrossfade` task is resolving + loading
-    /// the next song. The 33ms tick must not spawn another one while it
+    /// the next song. The 20ms tick must not spawn another one while it
     /// runs, or every tick in the 10s arm window would preload the same
     /// song again (duplicate API calls, duplicate buffering).
     private var crossfadeArming = false
 
     /// A manual skip is waiting on its crossfade arm: if the arm fails, the
-    /// 33ms tick falls back to the hard cut the user asked for, so a tap on
-    /// next/previous never swallows the skip.
+    /// 20ms tick falls back to the hard cut the user asked for, so a tap on
+    /// next/previous never swallows the skip. Manual skips no longer arm
+    /// (next()/previous() hard-cut directly), so nothing sets this anymore
+    /// and the tick branches that read it are inert.
     private enum ManualSkipDirection { case next, previous }
     private var manualSkipPending: ManualSkipDirection?
 
     /// A tap on next/previous landed while a natural arm was already in
     /// flight: the arm's deck is for the same next song, so the fade starts
     /// as soon as it is ready instead of waiting for the song's end.
+    /// Only beginManualCrossfade set this, and that function is gone, so
+    /// the reads are inert.
     private var manualCrossfadeRequested = false
 
     /// Smart-mix planning: the coordinator analyzes + plans (MeloX's
@@ -310,6 +331,11 @@ final class PlayerService: ObservableObject {
     /// its arm window. One-shot: cleared on arm, on pair change, or on
     /// any crossfade cancellation.
     private var pendingSmartPlan: (context: PreparedAutoMixContext, plan: AutoMixTransitionPlan)?
+
+    /// The pair that already spent its one smart-arm retry (see
+    /// armCrossfade's defer). Only read for the pair it names, so a
+    /// new pair is unaffected and it never needs clearing.
+    private var smartArmRetryUsedFor: (outgoing: Int, incoming: Int)?
 
     /// Live playback position straight from the player, for smooth per-frame
     /// karaoke highlighting (the published `progress` is intentionally coarse).
@@ -427,7 +453,7 @@ final class PlayerService: ObservableObject {
 
         clockSampling = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(33))
+                try? await Task.sleep(for: .milliseconds(20))
                 guard !Task.isCancelled else { return }
                 self?.samplePlaybackClock()
             }
@@ -735,26 +761,29 @@ final class PlayerService: ObservableObject {
             releaseCurrentPlaybackResources()
         }
         engine.pause()
+        // Pause the spare deck too, but keep the crossfade: MeloX's
+        // pauseAll() only stops the decks, and the transition resumes
+        // from where it stopped (the tick restarts the spare deck).
+        crossfade?.deck.pause()
         isPlaying = false
-        cancelCrossfade()
         AudioSpectrum.shared.reset()
         NowPlayingManager.shared.updateElapsed(progress, rate: 0)
         persistState()
     }
 
+    // Manual skips cut straight to the next/previous song: MeloX's
+    // next()/previous() bypass the auto-mix transition controller
+    // entirely, and the fade only runs when a song ends on its own.
     func next() {
-        if beginManualCrossfade(direction: .next) { return }
         advanceToNext(userInitiated: true)
     }
 
     func previous() {
-        if beginManualCrossfade(direction: .previous) { return }
         hardCutToPrevious()
     }
 
-    /// The old previous() body: a hard cut to the previous queue song.
-    /// Used by previous() and by the manual-crossfade fallback when the
-    /// preload fails, so a tap on previous never swallows the skip.
+    /// A hard cut to the previous queue song, so a tap on previous
+    /// never swallows the skip.
     private func hardCutToPrevious() {
         guard let idx = PlaybackAdvancePlan.previousIndex(
             queueCount: activeQueue.count, currentIndex: currentIndex,
@@ -1401,18 +1430,26 @@ final class PlayerService: ObservableObject {
 
     // MARK: - AutoMix crossfade (fixed + smart modes)
 
-    /// The 33ms clock tick's crossfade work: fixed mode drives the
+    /// The 20ms clock tick's crossfade work: fixed mode drives the
     /// preload + fade directly; smart mode plans through the coordinator
-    /// and executes the plan with MeloX's envelopes. The swap itself only
-    /// ever happens in `handleItemEnded` (the outgoing deck's onEnded),
-    /// so the outgoing song's scrobble is always settled exactly once
-    /// before the swap.
+    /// and executes the plan with MeloX's envelopes. The swap happens
+    /// in `handleItemEnded` when the outgoing song ends, or in the tick
+    /// as soon as a fade completes (a smart transition at progress 1);
+    /// the scrobble is settled exactly once before either swap.
     private func crossfadeTick() {
         guard SettingsManager.shared.autoMix.isEnabled,
               isPlaying, !isFMMode, repeatMode != .one,
               currentTrack != nil,
               engine.state == .playing, !isBuffering,
               duration > 0 else { return }
+        // A pause mid-fade pauses both decks; on resume the engine is
+        // playing again but the spare deck is still paused, so restart
+        // it here — the fade then continues from its frozen progress
+        // (MeloX's resumeIncomingIfNeeded). Only the fading phase: a
+        // ready deck is paused by design until the fade starts.
+        if let xf = crossfade, xf.phase == .fading, xf.deck.state == .paused {
+            xf.deck.play()
+        }
         let config = SettingsManager.shared.autoMix.configuration
         if config.mode == .smart {
             // A fixed crossfade may be armed in smart mode (a manual skip
@@ -1500,11 +1537,25 @@ final class PlayerService: ObservableObject {
                 t = min(max((now - fadeStart) / xf.fadeDuration, 0), 1)
             }
             let base = volume
-            engine.volume = base * Float(xf.fadeCurve.outgoingGain(at: t))
-            xf.deck.volume = base * Float(xf.fadeCurve.incomingGain(at: t))
+            // MeloX's envelope: the progress is smoothstepped before the
+            // cos/sin (equal-power) gains, so the fade eases in and out
+            // instead of starting and ending abruptly.
+            let gains = AutoMixFadeEnvelope.gains(at: t, curve: xf.fadeCurve)
+            engine.volume = base * gains.outgoing
+            xf.deck.volume = base * gains.incoming
+            // Publish the handover progress for the "混音中" pill
+            // (same as the smart tick). At 1 the pill hides — the
+            // branch below clears it, so only publish below 1.
+            if t < 1 {
+                autoMixTransitionProgress = t
+                autoMixIncomingSongName = xf.track.name
+            }
             if t >= 1 {
                 // Fully handed over; the outgoing deck ends on its own and
-                // its onEnded swaps the decks.
+                // its onEnded swaps the decks. The crossfade stays armed
+                // until then, so the pill hides here on progress ≥ 1 —
+                // otherwise it would stick at 100% until the tail ends.
+                clearAutoMixTransitionStatus()
                 xf.deck.volume = base
                 engine.volume = 0
                 if xf.isManual {
@@ -1629,8 +1680,13 @@ final class PlayerService: ObservableObject {
             // The fade already finished on an earlier tick: the decks
             // hold their final state until the outgoing song ends and
             // the swap happens. Do not re-apply the envelope (at
-            // progress 1 it would bend the outgoing deck back).
-            if xf.smartProgress >= 1 { return }
+            // progress 1 it would bend the outgoing deck back). The
+            // pill hides on progress ≥ 1 even here, where the swap
+            // has not run yet.
+            if xf.smartProgress >= 1 {
+                clearAutoMixTransitionStatus()
+                return
+            }
             // Progress from the decks' actual media times against the
             // anchors captured at fade start (MeloX's method).
             let outPosition = livePlaybackTime
@@ -1647,6 +1703,14 @@ final class PlayerService: ObservableObject {
             // Crossfade is a value type: write the monotonic progress
             // back, or it resets to 0 on the next tick.
             crossfade = xf
+            // Publish the handover progress for the "混音中" pill
+            // (MeloX's onTransitionProgress). At 1 the pill hides —
+            // the branch below (or completeCrossfade) clears it, so
+            // only publish below 1.
+            if progress < 1 {
+                autoMixTransitionProgress = progress
+                autoMixIncomingSongName = xf.track.name
+            }
             let base = volume
             let gains = AutoMixFadeEnvelope.gains(at: progress, curve: plan.fadeCurve)
             engine.volume = base * gains.outgoing
@@ -1660,23 +1724,30 @@ final class PlayerService: ObservableObject {
             xf.deck.setAutoMixEqualizer(lowGain: eq.incoming.low, midGain: eq.incoming.mid, highGain: eq.incoming.high)
             if progress >= 1 {
                 // Fully handed over: the incoming deck is at full volume
-                // and rate 1 with a flat smart EQ; the outgoing deck ends
-                // on its own and its onEnded swaps the decks.
+                // and rate 1 with a flat smart EQ. Swap now instead of
+                // waiting for the outgoing song's muted tail to end —
+                // MeloX's finish() discards those last bars by design.
                 xf.deck.volume = base
                 xf.deck.rate = 1
                 xf.deck.resetAutoMixEqualizer()
                 engine.volume = 0
                 engine.rate = 1
                 engine.resetAutoMixEqualizer()
-                if xf.isManual {
-                    // The outgoing song has not ended: swap now, and settle
-                    // its scrobble as skipped, the way a hard cut would.
-                    guard let current = crossfade, current.installationID == xf.installationID else { return }
-                    scrobbleIfNeeded(completed: false)
-                    completeCrossfade(xf)
-                    currentWasAdvanced = false
+                // The outgoing song has not ended: settle its scrobble
+                // the way its end would have — skipped for a manual
+                // skip, completed for a natural transition (it played
+                // to its splice point). The installationID check keeps
+                // a natural end racing this branch from swapping twice.
+                // If the race already swapped, the pill still hides on
+                // progress ≥ 1.
+                guard let current = crossfade, current.installationID == xf.installationID else {
+                    clearAutoMixTransitionStatus()
                     return
                 }
+                scrobbleIfNeeded(completed: !xf.isManual)
+                completeCrossfade(xf)
+                if xf.isManual { currentWasAdvanced = false }
+                return
             }
         }
     }
@@ -1692,6 +1763,20 @@ final class PlayerService: ObservableObject {
             // A failed arm must not leave a stale manual request behind:
             // the next natural arm would otherwise start a manual fade.
             if crossfade == nil { manualCrossfadeRequested = false }
+            // A failed smart arm drops the delivered plan, and the
+            // coordinator still thinks this pair is delivered, so
+            // nothing would ever re-arm it. Reset the coordinator once
+            // for this pair (MeloX clears the attempt when preparation
+            // fails) so the next tick re-plans and re-arms; a second
+            // failure leaves the pair to the normal advance instead of
+            // retrying every tick.
+            if crossfade == nil, plan != nil {
+                let pair = (outgoing: currentID ?? -1, incoming: nextTrack.id)
+                if smartArmRetryUsedFor != pair {
+                    smartArmRetryUsedFor = pair
+                    autoMixCoordinator.cancel()
+                }
+            }
         }
         guard crossfade == nil, currentTrack?.id == currentID,
               generation == resolveGeneration, isPlaying, !isFMMode,
@@ -1887,6 +1972,7 @@ final class PlayerService: ObservableObject {
 
     private func completeCrossfade(_ xf: Crossfade) {
         crossfade = nil
+        clearAutoMixTransitionStatus()
         // The pair changed: the coordinator plans the next pair from
         // scratch, and any delivered plan for this pair is dead.
         autoMixCoordinator.cancel()
@@ -1981,11 +2067,24 @@ final class PlayerService: ObservableObject {
         persistState()
     }
 
+    /// Clear the published handover status (the "混音中" pill hides).
+    /// Idempotent: assigning the same nil twice still publishes, so
+    /// only touch it when it is set — the fixed tick re-enters its
+    /// `t >= 1` branch every 20ms until the outgoing song ends.
+    private func clearAutoMixTransitionStatus() {
+        if autoMixTransitionProgress != nil {
+            autoMixTransitionProgress = nil
+            autoMixIncomingSongName = nil
+        }
+    }
+
     /// Drop an armed crossfade and restore the outgoing deck's volume. The
     /// normal advance takes over at the end of the song. Called from
-    /// clearEngine (any track change / quality switch / failure), pause,
-    /// seek, repeat/shuffle changes, and AutoMix-off.
+    /// clearEngine (any track change / quality switch / failure), seek,
+    /// repeat/shuffle changes, and AutoMix-off. Pause no longer cancels:
+    /// it only pauses both decks, and the fade resumes (MeloX's pauseAll).
     private func cancelCrossfade() {
+        clearAutoMixTransitionStatus()
         // Any cancellation abandons a pending manual skip too: pause,
         // seek, a track change or AutoMix-off must not leave a stale
         // request that later fires a hard cut on its own.
@@ -2016,83 +2115,6 @@ final class PlayerService: ObservableObject {
         }
     }
 
-    /// Start a manual skip as a crossfade instead of a hard cut. Returns
-    /// true when the skip is being carried out by the crossfade (arming,
-    /// ready, fading, or completed on the spot) so the caller must not
-    /// also advance. Returns false when the skip should fall through to
-    /// the hard cut (AutoMix off, FM, single-repeat, paused, or no
-    /// deterministic target).
-    private func beginManualCrossfade(direction: ManualSkipDirection) -> Bool {
-        guard SettingsManager.shared.autoMix.isEnabled,
-              isPlaying, !isFMMode, repeatMode != .one,
-              currentTrack != nil,
-              engine.state == .playing || engine.state == .paused else { return false }
-        guard let target = manualCrossfadeTarget(direction: direction) else { return false }
-        if let xf = crossfade {
-            if xf.phase == .fading {
-                guard xf.track.id == target.track.id && xf.step == target.step else {
-                    // Fading into a different song: drop it; the hard cut
-                    // below (via the caller) takes the user where they asked.
-                    cancelCrossfade()
-                    return false
-                }
-                // Already fading into the song the user asked for: finish
-                // the switch at once instead of waiting out the fade.
-                scrobbleIfNeeded(completed: false)
-                completeCrossfade(xf)
-                currentWasAdvanced = false
-                return true
-            }
-            // Armed and ready for the same song: the next tick starts the
-            // fade. Armed for a different song: drop it and arm the right
-            // one below.
-            if xf.track.id == target.track.id && xf.step == target.step {
-                crossfade?.isManual = true
-                manualSkipPending = direction
-                return true
-            }
-            cancelCrossfade()
-        }
-        if crossfadeArming {
-            // The in-flight arm may be for the other direction; the arm
-            // drops its deck at construction when the pending target
-            // mismatches, and the tick falls back to the hard cut.
-            manualCrossfadeRequested = true
-            manualSkipPending = direction
-            return true
-        }
-        // Smart mode, and the coordinator already delivered a plan for
-        // this exact target: arm with it, so a manual skip also gets the
-        // beat-matched splice instead of a fixed fade.
-        if SettingsManager.shared.autoMix.configuration.mode == .smart,
-           let pending = pendingSmartPlan,
-           pending.context.incomingTrack.id == target.track.id {
-            pendingSmartPlan = nil
-            manualSkipPending = direction
-            crossfadeArming = true
-            let generation = resolveGeneration
-            let currentID = currentTrack?.id
-            let plan = pending.plan
-            Task { @MainActor [weak self] in
-                await self?.armCrossfade(generation: generation, currentID: currentID,
-                                         isManual: true, step: target.step, nextTrack: target.track,
-                                         plan: plan)
-            }
-            return true
-        }
-        // No arm in flight: resolve the target and preload it, as the
-        // natural arm does, but flagged manual so the fade starts as soon
-        // as the deck is ready instead of at the song's end.
-        manualSkipPending = direction
-        crossfadeArming = true
-        let generation = resolveGeneration
-        let currentID = currentTrack?.id
-        Task { @MainActor [weak self] in
-            await self?.armCrossfade(generation: generation, currentID: currentID,
-                                     isManual: true, step: target.step, nextTrack: target.track)
-        }
-        return true
-    }
 
     /// The deterministic target of a manual skip, if there is one. Next
     /// reuses the advance plan; previous uses the previous index. Anything

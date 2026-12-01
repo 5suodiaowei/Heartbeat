@@ -598,6 +598,18 @@ extension String {
             #endif
             return components.url
         }
+        // Category playlist covers arrive with a multi-segment imageView /
+        // watermark chain that ends in `thumbnail=140y140`: the CDN executes
+        // that chain and ignores an appended `param=`, so the app downloads
+        // a 140px thumbnail and upscales it ~4x to fill the card (blurry).
+        // MeloX drops the whole chain and requests a fixed size instead —
+        // the path itself is the original cover. Only strip when an
+        // imageView chain is present; other URLs keep the query handling
+        // below. (Also drops the NetEase logo watermark the chain paints
+        // on, same as MeloX.)
+        if components.percentEncodedQuery?.components(separatedBy: "&").contains(where: { $0.hasPrefix("imageView=") }) == true {
+            components.percentEncodedQuery = nil
+        }
         // NetEase's imageView pipeline embeds '=' inside query values.
         // Rebuilding queryItems escapes those separators and some covers
         // then return HTTP 400. Preserve the CDN pipeline byte for byte.

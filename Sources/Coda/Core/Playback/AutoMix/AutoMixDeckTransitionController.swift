@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Adapted from MeloX 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
 // Heartbeat changes: MeloX's version ran its own envelope task every
-// 20 ms; Heartbeat's player already has a 33 ms crossfadeTick, so there
+// 20 ms; Heartbeat's player already has a 20 ms crossfadeTick, so there
 // is no second clock here — the player drives one envelope step per tick
 // through tick(wantsPlayback:). Everything else is MeloX's math verbatim:
 // progress from the two decks' actual media times (pause/buffering does
@@ -244,7 +244,7 @@ final class AutoMixDeckTransitionController {
     }
 
     /// Start the prepared transition once the active deck has reached the
-    /// plan's outgoing start time. The player calls this on every 33 ms
+    /// plan's outgoing start time. The player calls this on every 20 ms
     /// tick (MeloX's engine did the same on every clock sample); it is a
     /// no-op until the deck is ready and the position is reached.
     func startIfNeeded(wantsPlayback: Bool) {
@@ -257,7 +257,7 @@ final class AutoMixDeckTransitionController {
         start(preparedTransition)
     }
 
-    /// One envelope step, driven by the player's 33 ms clock while a
+    /// One envelope step, driven by the player's 20 ms clock while a
     /// transition is active; a no-op otherwise. Advances gains, the 3-band
     /// EQ swap and both decks' tempo ramps from the decks' actual media
     /// times, and finishes the transition once progress reaches 1.
@@ -387,7 +387,7 @@ final class AutoMixDeckTransitionController {
             transition.identifier,
             transition.plan
         )
-        // No envelope task here (unlike MeloX): the player's 33 ms clock
+        // No envelope task here (unlike MeloX): the player's 20 ms clock
         // drives tick(wantsPlayback:) from now on.
     }
 

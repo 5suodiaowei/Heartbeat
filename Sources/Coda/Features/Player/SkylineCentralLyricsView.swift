@@ -9,7 +9,8 @@
 // the wipe is up, `.padding(-8)` for glow).
 // The current line's focus is the playback progress inside the line,
 // read from the player at 30 Hz: it drives the scale-up
-// (1 → maximumPlaybackScale) and the white → accent colour mix.
+// (1 → maximumPlaybackScale); the line colour is the cover accent
+// for current and previous lines, white only for the next line.
 // Lines without word timings get evenly-split pseudo timings while
 // the word-jump setting is on; with it off, the whole line lights up
 // at once. Heartbeat lines carry no duration, so a line lasts until
@@ -150,23 +151,48 @@ private struct SkylineCentralLyricText: View {
     let usesPseudoTiming: Bool
 
     var body: some View {
-        if role == .current {
-            // The focus (0...1) is the playback progress inside the
-            // line, sampled at 30 Hz: it grows the line from 1x to the
-            // maximum scale. The colour is the cover accent throughout
-            // (MeloX: the current line is the accent colour, sung and
-            // unsung alike — only the wipe dims the unsung part).
-            // The native karaoke wipe draws over the base text and
-            // advances on its own display link.
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !player.isPlaying)) { _ in
-                let focus = playbackFocus
-                let scale = 1 + (max(maximumPlaybackScale, 1) - 1) * focus
-                lyricRow(color: accentColor)
-                    .scaleEffect(scale, anchor: .center)
-            }
-        } else {
-            lyricRow(color: .white)
+        // One rendering path for every role. MeloX renders a line with a
+        // single SynchronizedLyricText from preview through playback and
+        // departure — only drawing properties animate. The old if/else
+        // swapped the whole branch on role change, and that swap is what
+        // flashed at the switch: the outgoing line instantly lost its
+        // playback scale (1.10 -> 1.0) and flipped accent -> white in a
+        // single frame, on top of the blur + fade; and the entering line
+        // swapped plain text for the karaoke view mid-animation, leaving
+        // a stale dim copy behind at the entry position until the
+        // animation finished.
+        // The focus (0...1) is the playback progress inside the line,
+        // sampled at 30 Hz: it grows the line from 1x to the maximum
+        // scale. The colour is the cover accent throughout (MeloX: the
+        // current line is the accent colour, sung and unsung alike —
+        // only the wipe dims the unsung part). The native karaoke wipe
+        // draws over the base text and advances on its own display link.
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !player.isPlaying)) { _ in
+            let focus = roleFocus
+            let scale = 1 + (max(maximumPlaybackScale, 1) - 1) * focus
+            lyricRow(color: rowColor)
+                .scaleEffect(scale, anchor: .center)
         }
+    }
+
+    /// Playback progress inside this line. Live for the current line; 1
+    /// for a finished (outgoing) line, so it keeps its full scale while
+    /// it exits instead of snapping back to 1x; 0 for the upcoming line.
+    /// (MeloX: focus is 1 for previous and current, 0 for next, and it
+    /// animates as animatableData.)
+    private var roleFocus: CGFloat {
+        switch role {
+        case .current: playbackFocus
+        case .previous: 1
+        case .next: 0
+        }
+    }
+
+    /// The current line — and the outgoing line, which MeloX keeps in the
+    /// accent colour while it fades — use the cover accent throughout.
+    /// The upcoming line stays white.
+    private var rowColor: Color {
+        role == .next ? .white : accentColor
     }
 
     @ViewBuilder

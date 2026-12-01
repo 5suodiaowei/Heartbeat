@@ -200,9 +200,8 @@ struct LibraryView: View {
                     metadataText: profileMetadata,
                     circularArtwork: true, showsAvatar: false,
                     artworkSize: 120,
-                    onArtworkTap: avatarTapFallback,
+                    onArtworkTap: avatarTapAction,
                     onTitleTap: { openNicknameEdit() },
-                    artworkMenuContent: avatarMenuContent,
                     artworkMenuAccessibilityLabel: String(localized: "编辑头像"),
                     metadataSegments: profileMetadataSegments
                 ) {
@@ -369,37 +368,20 @@ struct LibraryView: View {
         }
     }
 
-    /// Menu content for the avatar; only built when the platform supports
-    /// profile writes. Nil on macOS and for read-only platforms.
-    private var avatarMenuContent: (() -> AnyView)? {
+    /// Tap the avatar to open the photo library directly, no menu in
+    /// between. Platforms without a profile-write API get the same
+    /// toast the old editor showed; on macOS there is no picker, so
+    /// supported platforms have no tap action.
+    private var avatarTapAction: (() -> Void)? {
         #if os(iOS)
-        guard account.provider.supports(.profileUpdate) else { return nil }
-        return { AnyView(avatarPhotoSourceMenu) }
+        if account.provider.supports(.profileUpdate) { return { showAvatarLibrary = true } }
         #else
-        return nil
+        if account.provider.supports(.profileUpdate) { return nil }
         #endif
-    }
-
-    /// Tap fallback when the avatar has no menu: platforms without a
-    /// profile-write API get the same toast the old editor showed.
-    private var avatarTapFallback: (() -> Void)? {
-        guard !account.provider.supports(.profileUpdate) else { return nil }
         return { ToastCenter.shared.show(String(localized: "当前平台不支持在 Heartbeat 内修改头像和昵称，请在官方 App 内修改")) }
     }
 
     #if os(iOS)
-    @ViewBuilder
-    private var avatarPhotoSourceMenu: some View {
-        Button {
-            // Present after the menu finishes dismissing: setting the
-            // picker state while the menu is still closing leaves the
-            // picker stuck until the next touch.
-            DispatchQueue.main.async { showAvatarLibrary = true }
-        } label: {
-            Label("从相册选择", systemImage: "photo.on.rectangle")
-        }
-    }
-
     private func handlePickedAvatarImage(_ image: UIImage) {
         pickedAvatarImage = image
         showAvatarCrop = true

@@ -355,6 +355,13 @@ struct IMusicPlayerPage: View {
     /// currently up. While true, the lyrics-page bottom controls must not
     /// auto-hide: the user is mid-action and hasn't chosen anything yet.
     @State private var isPlayerMenuOpen = false
+    /// When the current Menu opened. The Menu close signal is not
+    /// reliable (Menu content has no teardown lifecycle — see
+    /// MenuLifetimeObserver), so the flag can latch true after a
+    /// tap-outside dismissal; the auto-hide treats a flag older than
+    /// the stale-menu bound as a missed close instead of holding the
+    /// controls forever.
+    @State private var playerMenuOpenedAt: Date?
     @State private var showAddToPlaylist = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .largeTitle) private var lyricFontSize: CGFloat = 34
@@ -400,24 +407,36 @@ struct IMusicPlayerPage: View {
             if isOpen {
                 // A menu opened from the player page: hold the bottom
                 // controls so the 3s auto-hide can't slide them away while
-                // the user is still choosing.
-                lyricsControlsTask?.cancel()
+                // the user is still choosing. The in-flight hide task is
+                // deliberately NOT cancelled here: cancelling it left the
+                // re-arm entirely to the menu-close signal, and that
+                // signal never arrives for a tap-outside dismissal (Menu
+                // content has no teardown lifecycle — the lifetime
+                // observer's deinit doesn't fire), so the controls stayed
+                // up forever after one menu open. The task keeps its
+                // countdown and re-arms itself at wake-up while a menu
+                // is up; the stale-menu bound is the backstop.
+                playerMenuOpenedAt = Date()
                 // And hold the display at full refresh for the menu's
                 // entrance animation, like the page switch and tap-to-show
                 // already do: without it the panel can sit at the low rate
                 // paced by the 30 Hz background link when the menu opens,
                 // and the animation starts on a starved frame budget.
                 motionFrameRate.request()
-            } else if showLyricsOnMobile, lyricsControlsVisible, !showAddToPlaylist {
-                // Menu closed: resume the normal 3s auto-hide from now, so
-                // the controls neither hide instantly nor stay up forever.
-                scheduleLyricsControlsAutoHide()
+            } else {
+                playerMenuOpenedAt = nil
+                if showLyricsOnMobile, lyricsControlsVisible, !showAddToPlaylist {
+                    // Menu closed: resume the normal 3s auto-hide from now, so
+                    // the controls neither hide instantly nor stay up forever.
+                    scheduleLyricsControlsAutoHide()
+                }
             }
         }
         .onChange(of: showAddToPlaylist) { isPresented in
-            if isPresented {
-                lyricsControlsTask?.cancel()
-            } else if showLyricsOnMobile, lyricsControlsVisible, !isPlayerMenuOpen {
+            // The hide task is deliberately not cancelled while the sheet
+            // is up either (same reason as the menu above): the wake-up
+            // check re-arms it while the sheet is up.
+            if !isPresented, showLyricsOnMobile, lyricsControlsVisible, !isPlayerMenuOpen {
                 scheduleLyricsControlsAutoHide()
             }
         }
@@ -427,13 +446,6 @@ struct IMusicPlayerPage: View {
 
     private var backdrop: some View {
         artworkBackdrop
-            .overlay {
-                LinearGradient(
-                    colors: [.black.opacity(0.06), .clear, .black.opacity(0.30)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
             .background(.black)
             .modifier(IMusicPlayerCardClip())
             .ignoresSafeArea()
@@ -949,8 +961,26 @@ struct IMusicPlayerPage: View {
             guard !Task.isCancelled, showLyricsOnMobile, !queuePageVisible, !isLyricsDragActive else { return }
             if isPlayerMenuOpen || showAddToPlaylist {
                 // A menu/sheet is still up: try again in 3s instead of
-                // giving up, so a missed menu-close signal can't leave
-                // the controls up forever.
+                // giving up. But the menu flag can latch: its close
+                // signal is the Menu content's @StateObject deinit, and
+                // that never fires on a tap-outside dismissal (Menu
+                // content has no teardown lifecycle — onDisappear and
+                // didMoveToWindow already proved this in 1.0.2/1.0.3).
+                // A real menu session is a few seconds, so a flag older
+                // than 15s is a missed close, not a menu still open:
+                // clear it and return — the close handler re-arms the
+                // hide from now, so the controls can never stay up
+                // forever. The sheet flag is a plain binding whose close
+                // signal is reliable, so the bound applies to the menu
+                // only; if the sheet is still up, its own close handler
+                // re-arms the hide when it dismisses.
+                if isPlayerMenuOpen, !showAddToPlaylist,
+                   let openedAt = playerMenuOpenedAt,
+                   Date().timeIntervalSince(openedAt) > 15 {
+                    isPlayerMenuOpen = false
+                    playerMenuOpenedAt = nil
+                    return
+                }
                 scheduleLyricsControlsAutoHide()
                 return
             }
@@ -1650,14 +1680,17 @@ struct IMusicScrubber: View {
                         // closes; the checkmark is correct on reopen.
                         let isSelected = player.servedQuality.flatMap(AudioQuality.init(rawValue:)) == option.quality
                         Button {
+                            // Any tap dismisses the Menu, so report it
+                            // closed first — including tapping the tier
+                            // already playing, which returns early below
+                            // without switching. The lifetime observer's
+                            // deinit does not fire on Menu dismissal, so
+                            // without this the menu-open flag would latch
+                            // and the lyrics auto-hide would never re-arm.
+                            isMenuOpen = false
                             // Tapping the tier already playing does
                             // nothing (the Toggle's guard did the same).
                             guard !isSelected else { return }
-                            // Picking a tier dismisses the Menu: report
-                            // it closed so the lyrics page re-arms the
-                            // 3s auto-hide (the lifetime observer's
-                            // deinit covers tap-outside dismissal).
-                            isMenuOpen = false
                             player.imusicSelectQuality(option.quality)
                         } label: {
                             Label {
@@ -1733,12 +1766,32 @@ struct IMusicScrubber: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                // During a handover the pill takes this slot (see the
+                // overlay below): hide the menu instead of removing it,
+                // so an open menu is not force-dismissed and the
+                // lifetime observer is not torn down mid-presentation.
+                .opacity(player.isAutoMixTransitioning ? 0 : 1)
+                .accessibilityHidden(player.isAutoMixTransitioning)
+                .disabled(player.isAutoMixTransitioning)
                 .accessibilityLabel("选择播放音质，当前为\(qualityDisplayName)")
                 Spacer()
                 Text(showsRemainingTime
                      ? "−\(Formatters.duration(max(player.duration - (isDragging ? dragProgress : position), 0)))"
                      : Formatters.duration(player.duration))
             }
+            .overlay {
+                // MeloX swaps the pill and the quality menu in this
+                // center slot with a 0.25s animation; the menu above
+                // is only hidden (not removed), so the row keeps the
+                // menu label's height and nothing jumps.
+                if player.isAutoMixTransitioning {
+                    AutoMixTransitionStatusPill()
+                }
+            }
+            // MeloX's `.smooth(duration: 0.25)`; the spring below is
+            // the codebase's iOS 16 fallback for it (see
+            // PortraitPageMotion.smooth).
+            .animation(.spring(response: 0.25, dampingFraction: 1), value: player.isAutoMixTransitioning)
             .font(.caption.weight(.medium).monospacedDigit())
             .foregroundStyle(.white.opacity(0.56))
         }
@@ -1764,6 +1817,68 @@ struct IMusicScrubber: View {
             return "请求 " + (AudioQuality(lxType: requested)?.sourceDisplayName ?? requested.uppercased())
         }
         return "待播放"
+    }
+}
+
+/// "混音中" pill (MeloX's `NowPlayingAutoMixStatus`, same slot as the
+/// quality menu): shows while a smart/fixed AutoMix handover is running,
+/// with the handover's 0→1 progress and percentage. The player pages
+/// swap it with the quality menu in the time row's center slot, with
+/// MeloX's 0.25s animation. iOS 16 notes: MeloX's `.smooth` → spring
+/// fallback at the use sites, `.rect` → RoundedRectangle,
+/// `.variableColor` → guarded (static icon on iOS 16).
+struct AutoMixTransitionStatusPill: View {
+    @EnvironmentObject private var player: PlayerService
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 5) {
+            waveformIcon
+            Text("混音中")
+                .fontWeight(.medium)
+            ProgressView(value: player.autoMixTransitionProgress ?? 0)
+                .progressViewStyle(.linear)
+                .tint(.white)
+                .frame(width: 30)
+            Text("\(progressPercent)%")
+                .monospacedDigit()
+                .frame(minWidth: 24, alignment: .trailing)
+        }
+        .font(.caption2.monospacedDigit())
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .foregroundStyle(.white.opacity(0.86))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("自动混音中")
+        .accessibilityValue(accessibilityValue)
+    }
+
+    @ViewBuilder
+    private var waveformIcon: some View {
+        if #available(iOS 17, *) {
+            Image(systemName: "waveform")
+                .font(.system(size: 9, weight: .semibold))
+                .symbolEffect(
+                    .variableColor.iterative,
+                    options: .repeating.speed(1.2),
+                    isActive: !reduceMotion && player.isAutoMixTransitioning
+                )
+        } else {
+            Image(systemName: "waveform")
+                .font(.system(size: 9, weight: .semibold))
+        }
+    }
+
+    private var accessibilityValue: String {
+        if let songName = player.autoMixIncomingSongName {
+            return "正在过渡到\(songName)，\(progressPercent)%"
+        }
+        return "\(progressPercent)%"
+    }
+
+    private var progressPercent: Int {
+        Int((player.autoMixTransitionProgress ?? 0) * 100)
     }
 }
 

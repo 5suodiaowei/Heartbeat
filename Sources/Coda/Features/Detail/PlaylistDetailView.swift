@@ -228,42 +228,24 @@ struct PlaylistDetailView: View {
         }
     }
 
-    /// Menu content for the cover; only built for the owner's own NetEase
-    /// playlists (the only ones with a cover-change API). Nil otherwise,
-    /// and the tap then falls through to coverTapFallback below.
-    /// Same native Menu as the avatar's: the hero overlays it on the
-    /// artwork with a transparent label, so the cover stays visible
-    /// while the menu is open.
-    private var coverMenuContent: (() -> AnyView)? {
+    /// Tap the cover to open the photo library directly, no menu in
+    /// between. Only the owner's own NetEase playlists (the only ones
+    /// with a cover-change API) open the picker; unsupported platforms
+    /// get the same toast the old tap handler showed; other people's
+    /// playlists, favorites and "我喜欢" are not tappable at all.
+    /// On macOS there is no picker, so supported platforms have no
+    /// tap action.
+    private var coverTapAction: (() -> Void)? {
+        guard isOwnPlaylist, !isLikedPlaylist else { return nil }
         #if os(iOS)
-        guard isOwnPlaylist, !isLikedPlaylist, account.provider.supportsPlaylistCoverUpdate else { return nil }
-        return { AnyView(coverPhotoSourceMenu) }
+        if account.provider.supportsPlaylistCoverUpdate { return { showCoverLibrary = true } }
         #else
-        return nil
+        if account.provider.supportsPlaylistCoverUpdate { return nil }
         #endif
-    }
-
-    /// Tap fallback when the cover has no menu: unsupported platforms get
-    /// the same toast the old tap handler showed; other people's playlists,
-    /// favorites and "我喜欢" are not tappable at all.
-    private var coverTapFallback: (() -> Void)? {
-        guard isOwnPlaylist, !isLikedPlaylist, !account.provider.supportsPlaylistCoverUpdate else { return nil }
         return { ToastCenter.shared.show(String(localized: "当前平台不支持在 Heartbeat 内更换封面，请在官方 App 内修改")) }
     }
 
     #if os(iOS)
-    @ViewBuilder
-    private var coverPhotoSourceMenu: some View {
-        Button {
-            // Present after the menu finishes dismissing: setting the
-            // picker state while the menu is still closing leaves the
-            // picker stuck until the next touch.
-            DispatchQueue.main.async { showCoverLibrary = true }
-        } label: {
-            Label("从相册选择", systemImage: "photo.on.rectangle")
-        }
-    }
-
     private func handlePickedCoverImage(_ image: UIImage) {
         pickedCoverImage = image
         showCoverCrop = true
@@ -499,8 +481,7 @@ struct PlaylistDetailView: View {
             avatarURL: detail.creator?.avatarUrl,
             metadataText: "\(detail.trackCount) 首歌曲 · \(Formatters.playCount(detail.playCount)) 次播放",
             filter: $model.filter, searchFocused: $searchFocused,
-            onArtworkTap: coverTapFallback,
-            artworkMenuContent: coverMenuContent,
+            onArtworkTap: coverTapAction,
             artworkMenuAccessibilityLabel: String(localized: "更换封面")
         ) {
             detailActions(detail)

@@ -984,6 +984,19 @@ struct NowPlayingView: View {
                 .padding(.trailing, layout.horizontalInset)
         }
         .frame(width: size.width, height: contentHeight, alignment: .top)
+        .overlay(alignment: .topTrailing) {
+            // Fullscreen skyline lyrics entry: detached from the lyrics
+            // column so long lyric lines can never cover it. It hangs on
+            // the whole landscape page instead — 16pt from the content top
+            // and 8pt from the screen's trailing edge, outside the column.
+            // Only while the lyrics panel is up and there are lyrics.
+            if iPadPanel == .lyrics && playlistTrack == nil,
+               let lines = player.lyrics?.lines, !lines.isEmpty {
+                skylineEntryButton
+                    .padding(.top, 16)
+                    .padding(.trailing, 8)
+            }
+        }
         .padding(.top, layout.top)
         .padding(.bottom, layout.verticalInset)
         .frame(width: size.width, height: size.height, alignment: .top)
@@ -1054,22 +1067,6 @@ struct NowPlayingView: View {
                     highlightedLyricID: skylineHighlightedLyricID,
                     onExit: { showsSkylineLyrics = false }
                 )
-            }
-        }
-        .overlay(alignment: .topTrailing) {
-            // Fullscreen skyline lyrics entry: MeloX's 40pt circle button
-            // at the top-trailing corner of the whole lyrics column, kept
-            // 16pt from the top and 20pt from the trailing edge so it never
-            // touches the edge or the lyrics. Only while the lyrics panel
-            // is up and there are lyrics to show.
-            // NOTE: this must stay on the column, not on the controls group
-            // below — that group is only as tall as the bottom control bar,
-            // so anchoring there used to land the button mid-screen.
-            if iPadPanel == .lyrics && playlistTrack == nil,
-               let lines = player.lyrics?.lines, !lines.isEmpty {
-                skylineEntryButton
-                    .padding(.top, 16)
-                    .padding(.trailing, 20)
             }
         }
     }
@@ -2160,9 +2157,30 @@ struct NowPlayingScrubber: View {
         // Keep quality controls outside the seek gesture's subtree.
         .overlay(alignment: .bottom) {
             if showsQualityControl {
+                #if os(iOS)
+                Group {
+                    if player.isAutoMixTransitioning {
+                        // Handover running: the "混音中" pill takes the
+                        // quality control's slot, same as the portrait
+                        // time row (MeloX swaps the same way, same
+                        // 0.25s animation). macOS has no handover
+                        // status on its player, so this stays iOS-only.
+                        AutoMixTransitionStatusPill()
+                    } else {
+                        NowPlayingQualityControl()
+                    }
+                }
+                // MeloX's `.smooth(duration: 0.25)`; the spring below
+                // is the codebase's iOS 16 fallback for it (see
+                // PortraitPageMotion.smooth).
+                .animation(.spring(response: 0.25, dampingFraction: 1), value: player.isAutoMixTransitioning)
+                .frame(width: 148, height: 24)
+                .contentShape(Rectangle())
+                #else
                 NowPlayingQualityControl()
                     .frame(width: 148, height: 24)
                     .contentShape(Rectangle())
+                #endif
             }
         }
         .accessibilityElement(children: .contain)

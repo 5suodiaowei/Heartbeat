@@ -27,6 +27,8 @@ struct NowPlayingFlowingLightBackground: View {
     let isPlaying: Bool
     /// Freeze the animation on its last frame (a Menu is open over it).
     let frozen: Bool
+    /// Origin for the mesh clock (see `playbackTime` below).
+    @State private var animationOrigin = Date()
 
     var body: some View {
         let colors = meshColors
@@ -40,9 +42,19 @@ struct NowPlayingFlowingLightBackground: View {
                 paused: pausesAnimation
             )
         ) { context in
+            // Relative time, not absolute: the mesh phase is
+            // `playbackTime * slope`, and the absolute reference time
+            // (~8e8 s) makes the phase so large that any speed change
+            // teleports the mesh to an unrelated configuration instead
+            // of smoothly changing the drift rate — dragging the speed
+            // slider reads as nothing happening. Time since this view
+            // appeared (reset on song change, like MeloX's
+            // song-position clock) stays small, so the mesh speeds up
+            // smoothly. (MeloX times the mesh from the song position,
+            // a small number.)
             let playbackTime = accessibilityReduceMotion
                 ? 0
-                : context.date.timeIntervalSinceReferenceDate
+                : context.date.timeIntervalSince(animationOrigin)
             let vignettePulse = vignettePulse
 
             ZStack {
@@ -70,6 +82,9 @@ struct NowPlayingFlowingLightBackground: View {
                     pulse: vignettePulse
                 )
             }
+        }
+        .onChange(of: songID) { _, _ in
+            animationOrigin = Date()
         }
     }
 
