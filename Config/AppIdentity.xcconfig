@@ -1,0 +1,6 @@
+// Shared product identity. Do not put signing credentials in this file.
+CODA_APP_NAME = Heartbeat
+CODA_BUNDLE_IDENTIFIER = com.5suodiaowei.heartbeat
+CODA_DEVELOPMENT_BUNDLE_IDENTIFIER = $(CODA_BUNDLE_IDENTIFIER).dev
+CODA_REPOSITORY = 5suodiaowei/Heartbeat
+CODA_DEVELOPER_NAME = 5suodiaowei
