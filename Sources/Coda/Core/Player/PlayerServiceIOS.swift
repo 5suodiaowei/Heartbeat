@@ -1772,7 +1772,7 @@ final class PlayerService: ObservableObject {
             // retrying every tick.
             if crossfade == nil, plan != nil {
                 let pair = (outgoing: currentID ?? -1, incoming: nextTrack.id)
-                if smartArmRetryUsedFor != pair {
+                if smartArmRetryUsedFor.map({ $0 != pair }) ?? true {
                     smartArmRetryUsedFor = pair
                     autoMixCoordinator.cancel()
                 }
