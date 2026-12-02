@@ -20,6 +20,10 @@ struct LyricLine: Identifiable, Hashable {
     /// Per-word timings for karaoke highlighting; nil when only line-level
     /// (lrc) timing is available.
     var words: [LyricWord]?
+    /// True when `words` came from evenly-split pseudo timings (see
+    /// `TimedLyricLine.makePseudoSyllables`), not from real word timings.
+    /// The word-jump toggle still gates these; real timings always wipe.
+    var wordsArePseudo = false
 }
 
 struct ParsedLyrics: Hashable {
@@ -64,11 +68,18 @@ enum LyricsParser {
     }
 
     private static func adapt(_ line: TimedLyricLine, id: Int, wordTiming: Bool) -> LyricLine {
-        LyricLine(id: id, time: line.time, text: line.text,
+        // Lines with no per-word timing get evenly-split pseudo timings, so
+        // they wipe word by word instead of lighting up whole. The portrait
+        // column still gates the wipe on the word-jump toggle; the skyline
+        // view treats these like real-timed lines.
+        let pseudo = line.syllables.isEmpty
+        let syllables = pseudo ? line.makePseudoSyllables() : line.syllables
+        let words: [LyricWord]? = wordTiming && !syllables.isEmpty ? syllables.map {
+            LyricWord(text: $0.text, start: $0.startTime, duration: $0.endTime - $0.startTime)
+        } : nil
+        return LyricLine(id: id, time: line.time, text: line.text,
             translation: line.translation, romaji: line.romanization,
-            words: wordTiming && !line.syllables.isEmpty ? line.syllables.map {
-                LyricWord(text: $0.text, start: $0.startTime, duration: $0.endTime - $0.startTime)
-            } : nil)
+            words: words, wordsArePseudo: pseudo && words != nil)
     }
 
     /// Credit and notice lines ("作词：X", "Producer: Y", "Lyrics by Z",

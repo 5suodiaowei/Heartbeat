@@ -75,6 +75,14 @@ enum NeteaseAPI {
         _ = try client.decoded(CodeOnly.self, from: data)
     }
 
+    /// SMS code on an isolated client, for adding an account without touching the active session.
+    static func sendSMSCode(phone: String, countryCode: String = "86", using isolated: NeteaseClient) async throws {
+        let data = try await isolated.api("/sms/captcha/sent",
+                                           ["ctcode": countryCode, "cellphone": phone,
+                                            "secrete": "music_middleuser_pclogin"])
+        _ = try isolated.decoded(CodeOnly.self, from: data)
+    }
+
     /// Phone-number login with an SMS code (upstream: `/api/w/login/cellphone`).
     /// Auth cookies arrive via Set-Cookie.
     static func loginCellphone(phone: String, captcha: String, countryCode: String = "86") async throws {
@@ -85,6 +93,18 @@ enum NeteaseAPI {
                                            "captcha": captcha, "remember": "true"])
         _ = try client.decoded(CodeOnly.self, from: data)
         guard client.isLoggedIn else {
+            throw NeteaseAPIError.business(code: -1, message: String(localized: "登录失败，请重试"))
+        }
+    }
+
+    /// Phone login on an isolated client, for adding an account without touching the active session.
+    static func loginCellphone(phone: String, captcha: String, countryCode: String = "86", using isolated: NeteaseClient) async throws {
+        let data = try await isolated.api("/w/login/cellphone",
+                                           ["type": "1", "https": "true",
+                                            "phone": phone, "countrycode": countryCode,
+                                            "captcha": captcha, "remember": "true"])
+        _ = try isolated.decoded(CodeOnly.self, from: data)
+        guard isolated.isLoggedIn else {
             throw NeteaseAPIError.business(code: -1, message: String(localized: "登录失败，请重试"))
         }
     }

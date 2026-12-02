@@ -3,6 +3,14 @@ import Foundation
 /// Downloaded audio on disk plus the SQLite index that describes it. Every
 /// file arrives whole from a finished transfer, is verified in a staging
 /// directory and only then becomes playable.
+/// What a manual download-storage repair removed, for the result message.
+struct OfflineRepairResult {
+    let missingRecords: Int
+    let unregisteredFiles: Int
+
+    var repairedAnything: Bool { missingRecords > 0 || unregisteredFiles > 0 }
+}
+
 actor OfflineStore {
     static let shared = OfflineStore(directory: CodaPaths.applicationSupport.appendingPathComponent("Offline", isDirectory: true))
 
@@ -289,11 +297,38 @@ actor OfflineStore {
         }
     }
 
+    /// Re-run the open-time self-healing on demand (MeloX's "修复下载存储"):
+    /// recover interrupted verifications, discard deletion tombstones and
+    /// partial files, drop unretained records whose files are gone, and
+    /// delete audio/staging files with no record.
+    func repair() async throws -> OfflineRepairResult {
+        let db = try preparedDatabase()
+        let unregisteredFiles = try heal(database: db)
+        var missingRecords = 0
+        for record in try db.allRecords() where record.state == .missing && record.retainedBy.isEmpty {
+            try db.remove(id: record.id)
+            missingRecords += 1
+        }
+        return OfflineRepairResult(missingRecords: missingRecords, unregisteredFiles: unregisteredFiles)
+    }
+
+    /// Reclaim space left by deleted records (SQLite VACUUM).
+    func vacuum() async throws {
+        try preparedDatabase().vacuum()
+    }
+
     private func preparedDatabase() throws -> OfflineAudioDatabase {
         if let database { return database }
         try makeDirectory(directory)
         let db = try OfflineAudioDatabase(url: directory.appendingPathComponent("index.sqlite"))
-        // Recover interrupted verifications and discard deletion tombstones.
+        _ = try heal(database: db)
+        database = db
+        return db
+    }
+
+    /// Recover interrupted verifications and discard deletion tombstones.
+    /// Returns the number of unregistered audio/staging files removed.
+    private func heal(database db: OfflineAudioDatabase) throws -> Int {
         for var record in try db.allRecords() {
             switch record.state {
             case .deleting:
@@ -329,21 +364,22 @@ actor OfflineStore {
                 break
             }
         }
-        try removeOrphans(database: db)
-        database = db
-        return db
+        return try removeOrphans(database: db)
     }
 
-    private func removeOrphans(database: OfflineAudioDatabase) throws {
+    private func removeOrphans(database: OfflineAudioDatabase) throws -> Int {
         guard let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey],
-                                                         options: [.skipsHiddenFiles]) else { return }
+                                                         options: [.skipsHiddenFiles]) else { return 0 }
+        var removed = 0
         for case let url as URL in files {
             guard ["audio", "staging"].contains(url.deletingLastPathComponent().lastPathComponent),
                   (try url.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
             let id = url.deletingPathExtension().lastPathComponent
             guard id.count == 64, id.allSatisfy({ $0.isASCII && $0.isHexDigit }), try database.record(id: id) == nil else { continue }
             try FileManager.default.removeItem(at: url)
+            removed += 1
         }
+        return removed
     }
 
     private func audioURL(_ record: OfflineAudioRecord) -> URL {

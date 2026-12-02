@@ -45,35 +45,6 @@ enum LyricLongToneEmphasis {
             characterIndex: 0,
             characterCount: 1
         )
-
-        func expansionOffset(
-            layoutDirection: LayoutDirection,
-            glyphBounds: CGRect
-        ) -> CGSize {
-            guard envelope > 0, expansionAmount > 0 else {
-                return .zero
-            }
-
-            let count = max(characterCount, 1)
-            var index = min(max(characterIndex, 0), count - 1)
-            if layoutDirection == .rightToLeft {
-                index = count - index - 1
-            }
-
-            let distanceFromCenter = Double(count - 1) * 0.5
-                - Double(index)
-            let em = max(glyphBounds.height, 1)
-            let intensity = CGFloat(envelope * expansionAmount)
-            return CGSize(
-                width: -intensity
-                    * Metrics.horizontalOffsetRatio
-                    * em
-                    * CGFloat(distanceFromCenter),
-                height: -intensity
-                    * Metrics.verticalOffsetRatio
-                    * em
-            )
-        }
     }
 
     static func state(

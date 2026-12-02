@@ -29,6 +29,10 @@ final class OfflineAudioDatabase {
 
     deinit { sqlite3_close(handle) }
 
+    /// Reclaim space left by deleted records (SQLite VACUUM). Must not run
+    /// inside a transaction; OfflineStore serializes all access on its actor.
+    func vacuum() throws { try execute("VACUUM") }
+
     func save(_ record: OfflineAudioRecord) throws {
         let data = try JSONEncoder().encode(record)
         try statement("INSERT INTO assets VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload") { stmt in

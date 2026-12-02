@@ -68,160 +68,400 @@ private func formatStorageBytes(_ bytes: Int64) -> String {
 }
 
 /// The storage breakdown, opened from Settings > 存储空间 > 存储详情.
-/// The deletion dialog is hosted on this Form, since iOS dismisses
-/// Section-hosted presentations when the List re-renders.
+/// MeloX-style: overview, items, cache cleanup and destructive sections.
 @MainActor
 struct StorageSpaceDetailView: View {
     @ObservedObject var model: StorageSpaceModel
-    @Binding var pendingDeletion: StorageItem?
     let onManageDownloads: () -> Void
 
     var body: some View {
-        Form {
-            Group {
-                Section {
-                    VStack(alignment: .leading, spacing: Theme.Spacing.control) {
-                        if let capacity = model.snapshot?.device {
-                            ViewThatFits(in: .horizontal) {
-                                HStack(alignment: .firstTextBaseline) {
-                                    Text(deviceName).font(Theme.Typography.cardTitle)
-                                    Spacer()
-                                    capacityText(capacity)
-                                }
-                                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                                    Text(deviceName).font(Theme.Typography.cardTitle)
-                                    capacityText(capacity)
-                                }
-                            }
-                            StorageCapacityBar(capacity: capacity, appBytes: model.snapshot?.appBytes ?? 0)
-                        } else if model.isLoading {
-                            HStack { ProgressView(); Text("正在计算存储空间…").foregroundStyle(.secondary) }
-                        } else {
-                            Text("暂时无法读取设备容量").foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, Theme.Spacing.tight)
-
-                    LabeledContent {
-                        Text(model.snapshot.map { formatStorageBytes($0.appBytes) } ?? "—")
-                            .font(Theme.Typography.body.weight(.semibold)).monospacedDigit()
-                    } label: {
-                        Label(model.snapshot?.partial == true ? String(localized: "已统计的 Heartbeat 占用") : String(localized: "Heartbeat 占用"),
-                              systemImage: "internaldrive")
-                    }
-
-                    Button(action: onManageDownloads) {
-                        HStack {
-                            Label("已下载", systemImage: "arrow.down.circle")
-                            Spacer()
-                            Text(size(.downloads)).foregroundStyle(.secondary).monospacedDigit()
-                            DisclosureChevron()
-                        }
-                        .foregroundStyle(.primary)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("storageManageDownloads")
-
-                    ForEach(StorageItem.visible, id: \.self) { item in
-                        itemRow(item)
-                    }
-
-                    if let message = model.message ?? (model.snapshot?.partial == true ? String(localized: "部分存储信息不可用") : nil) {
-                        Text(message).font(Theme.Typography.caption).foregroundStyle(.secondary).accessibilityAddTraits(.updatesFrequently)
-                    }
-                } footer: {
-                    VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                        if let other = model.snapshot?.otherAccountDownloads, other > 0 {
-                            Text("其他账号的下载占用 \(formatStorageBytes(other))。")
-                        }
-                        Text("可删除的项目会在需要时重新获取或生成；最近 10 分钟内写入的歌曲与临时文件会暂时保留。账号资料在退出登录后删除，下载索引随已下载歌曲一同删除。")
-                    }
-                    .font(Theme.Typography.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            .pageFormRows()
+        List {
+            overviewSection
+            storageItemsSection
+            cacheCleanupSection
+            maintenanceSection
+            destructiveSection
         }
-        .pageFormStyle()
-        .nativeTabBarScrolling()
+        #if os(iOS)
+        .listStyle(.insetGrouped)
+        #endif
         .navigationTitle("存储空间")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .confirmationDialog(pendingDeletion.map { String(localized: "删除\($0.title)？") } ?? "",
-                            isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }),
-                            titleVisibility: .visible, presenting: pendingDeletion) { item in
-            Button("删除", role: .destructive) { Task { await model.clear(item) } }
-            Button("取消", role: .cancel) {}
-        } message: { item in
-            Text(item.detail)
+        .pageFormStyle()
+        .nativeTabBarScrolling()
+        .refreshable {
+            await model.reload()
+        }
+        .toolbar {
+            ToolbarItem(placement: refreshToolbarPlacement) {
+                Button {
+                    Task { await model.reload() }
+                } label: {
+                    if model.isLoading {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+                .disabled(model.isLoading || model.isBusy)
+                .accessibilityLabel("重新统计存储空间")
+            }
+        }
+        .task {
+            await model.reload()
+        }
+        .alert(
+            "存储操作失败",
+            isPresented: Binding(
+                get: { model.errorMessage != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        model.errorMessage = nil
+                    }
+                }
+            )
+        ) {
+            Button("确定", role: .cancel) {
+                model.errorMessage = nil
+            }
+        } message: {
+            Text(model.errorMessage ?? "未知错误")
         }
     }
 
-    private var busy: Bool { model.isLoading || model.isClearing }
-    private var deviceName: String {
-        #if os(macOS)
-        return "Mac"
-        #else
-        return UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
-        #endif
-    }
-    private func size(_ category: StorageCategory) -> String {
-        guard let snapshot = model.snapshot, !snapshot.unavailableCategories.contains(category) else { return "—" }
-        return formatStorageBytes(snapshot[category])
-    }
-    private func capacityText(_ capacity: DeviceStorageCapacity) -> some View {
-        Text("已用 \(formatStorageBytes(capacity.used))，共 \(formatStorageBytes(capacity.total))")
-            .font(Theme.Typography.secondary).foregroundStyle(.secondary).monospacedDigit()
-    }
-    private func bytes(_ item: StorageItem) -> Int64? {
-        guard let snapshot = model.snapshot else { return nil }
-        switch item {
-        case .cache(let category):
-            return snapshot.unavailableCategories.contains(category) ? nil : snapshot[category]
-        case .appData(let kind):
-            return snapshot.unavailableCategories.contains(.appData) ? nil : snapshot.appData[kind] ?? 0
-        }
-    }
-    private func isClearing(_ item: StorageItem) -> Bool {
-        switch item {
-        case .cache(let category): model.clearingCategory == category
-        case .appData(let kind): model.clearingAppData == kind
-        }
-    }
-    private func itemRow(_ item: StorageItem) -> some View {
-        let size = bytes(item)
-        return HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.control) {
-            // The detail sits in the label title so it aligns under the title, not the icon.
-            Label {
-                VStack(alignment: .leading, spacing: Theme.Spacing.micro) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(item.title)
-                        Spacer()
-                        Text(size.map(formatStorageBytes) ?? "—").monospacedDigit().foregroundStyle(.secondary)
+    #if os(iOS)
+    private var refreshToolbarPlacement: ToolbarItemPlacement { .topBarTrailing }
+    #else
+    private var refreshToolbarPlacement: ToolbarItemPlacement { .primaryAction }
+    #endif
+
+    private var overviewSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    Image(systemName: "internaldrive.fill")
+                        .font(.title2)
+                        .foregroundStyle(.tint)
+                        .frame(width: 34, height: 34)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Heartbeat 管理的内容")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+
+                        if model.hasLoadedUsage {
+                            Text(formatStorageBytes(model.totalManagedBytes))
+                                .font(.title2.weight(.semibold))
+                                .contentTransition(.numericText())
+                        } else {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
                     }
-                    Text(item.detail)
-                        .font(Theme.Typography.caption)
+                }
+
+                deviceCapacityView
+            }
+            .padding(.vertical, 6)
+
+            LabeledContent("可重新生成的缓存", value: formatStorageBytes(model.reclaimableCacheBytes))
+
+            if let operationMessage = model.operationMessage {
+                Label(operationMessage, systemImage: "checkmark.circle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            if model.snapshot?.partial == true {
+                Text("部分存储信息不可用")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("总览")
+        } footer: {
+            Text("统计包含下载、本地数据库、网络缓存和临时播放文件，不包含 App 本体与系统管理的其他空间。")
+        }
+    }
+
+    @ViewBuilder
+    private var deviceCapacityView: some View {
+        if let total = model.deviceTotalBytes,
+           let available = model.deviceAvailableBytes,
+           total > 0 {
+            let used = max(total - available, 0)
+
+            ProgressView(
+                value: Double(used),
+                total: Double(total)
+            )
+            .tint(Theme.accent)
+
+            HStack {
+                Text("设备已使用 \(formatStorageBytes(used))")
+                Spacer()
+                Text("可用 \(formatStorageBytes(available))")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private var storageItemsSection: some View {
+        Section("存储项目") {
+            Button(action: onManageDownloads) {
+                HStack {
+                    storageUsageRow(
+                        title: "下载与自动缓存",
+                        subtitle: "\(model.downloadsSongCount) 首歌",
+                        systemImage: "arrow.down.circle.fill",
+                        byteCount: model.downloadsByteCount
+                    )
+                    DisclosureChevron()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            storageUsageRow(
+                title: "网络与图片缓存",
+                subtitle: "封面与网络响应，可按需重新获取",
+                systemImage: "photo.stack",
+                byteCount: model.networkByteCount
+            )
+
+            storageUsageRow(
+                title: "临时播放文件",
+                subtitle: "自动混音分析与歌词附件",
+                systemImage: "waveform.path",
+                byteCount: model.temporaryByteCount
+            )
+
+            storageUsageRow(
+                title: "本地数据库",
+                subtitle: "下载记录与自动缓存计数",
+                systemImage: "cylinder.split.1x2",
+                byteCount: model.databaseByteCount
+            )
+        }
+    }
+
+    private var cacheCleanupSection: some View {
+        Section {
+            cleanupButton(
+                action: .allCaches,
+                title: "清理所有可重建缓存",
+                subtitle: "网络、图片和非活动临时文件",
+                systemImage: "eraser",
+                byteCount: model.reclaimableCacheBytes
+            )
+
+            cleanupButton(
+                action: .networkCache,
+                title: "清理网络与图片缓存",
+                subtitle: "之后浏览时会按需重新获取",
+                systemImage: "photo.on.rectangle.angled",
+                byteCount: model.networkCacheBytes
+            )
+
+            cleanupButton(
+                action: .temporaryFiles,
+                title: "清理临时播放文件",
+                subtitle: "保留正在使用的文件",
+                systemImage: "waveform",
+                byteCount: model.temporaryFilesBytes
+            )
+
+            cleanupButton(
+                action: .musicCache,
+                title: "清理歌曲缓存",
+                subtitle: "最近播放的歌曲缓存",
+                systemImage: "music.note",
+                byteCount: model.musicCacheByteCount
+            )
+        } header: {
+            Text("缓存清理")
+        } footer: {
+            Text("缓存清理不会删除已下载歌曲、收藏、账号信息或播放队列。正在使用的文件可能会被保留或立即重新生成。")
+        }
+    }
+
+    /// MeloX's 维护 section. Two of its three rows have Heartbeat
+    /// equivalents: the download store self-heals on open, so the repair
+    /// re-runs that healing and drops unretained records whose files are
+    /// gone; the database is a plain SQLite file, so it takes a VACUUM.
+    /// MeloX's third row, 重置自动缓存计数, has no equivalent here:
+    /// Heartbeat caches every played song at once and evicts by file date,
+    /// it never counts plays to decide what to cache.
+    private var maintenanceSection: some View {
+        Section {
+            cleanupButton(
+                action: .repairDownloads,
+                title: "修复下载存储",
+                subtitle: "清除缺失记录与未登记文件",
+                systemImage: "wrench.and.screwdriver.fill",
+                byteCount: nil
+            )
+
+            cleanupButton(
+                action: .optimizeDatabase,
+                title: "压缩本地数据库",
+                subtitle: "回收已删除记录留下的空间",
+                systemImage: "cylinder.split.1x2",
+                byteCount: model.databaseByteCount
+            )
+        } header: {
+            Text("维护")
+        }
+    }
+
+    private var destructiveSection: some View {
+        Section {
+            Button(role: .destructive) {
+                model.confirmation = .allDownloads
+            } label: {
+                operationLabel(
+                    action: .allDownloads,
+                    title: "删除所有下载",
+                    subtitle: "同时取消正在进行的下载任务",
+                    systemImage: "trash",
+                    byteCount: model.downloadedBytes
+                )
+            }
+            .disabled(
+                model.isBusy
+                    || (model.downloadedSongCount == 0 && !model.hasActiveDownloads)
+            )
+            .confirmationDialog(
+                StorageCleanupAction.allDownloads.title,
+                isPresented: confirmationIsPresented(for: .allDownloads),
+                titleVisibility: .visible
+            ) {
+                Button(
+                    StorageCleanupAction.allDownloads.confirmButtonTitle,
+                    role: .destructive
+                ) {
+                    Task { await model.perform(.allDownloads) }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text(StorageCleanupAction.allDownloads.confirmationMessage)
+            }
+        } header: {
+            Text("危险操作")
+        } footer: {
+            Text("删除的歌曲文件无法恢复，但不会影响各平台的收藏和歌单。")
+        }
+    }
+
+    private func storageUsageRow(
+        title: String,
+        subtitle: String,
+        systemImage: String,
+        byteCount: Int64?
+    ) -> some View {
+        LabeledContent {
+            Text(byteCount.map(formatStorageBytes) ?? "—")
+                .foregroundStyle(.secondary)
+                .contentTransition(.numericText())
+        } label: {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    Text(subtitle)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             } icon: {
-                Image(systemName: item.icon)
-            }
-            if item.isDeletable {
-                if isClearing(item) {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Button("删除", role: .destructive) { pendingDeletion = item }
-                        .buttonStyle(.borderless)
-                        .disabled(busy || (size ?? 0) == 0)
-                        .accessibilityLabel(Text("删除\(item.title)"))
-                }
+                Image(systemName: systemImage)
+                    .foregroundStyle(.tint)
             }
         }
-        .accessibilityElement(children: .contain)
+    }
+
+    private func cleanupButton(
+        action: StorageCleanupAction,
+        title: String,
+        subtitle: String,
+        systemImage: String,
+        byteCount: Int64?
+    ) -> some View {
+        Button {
+            model.confirmation = action
+        } label: {
+            operationLabel(
+                action: action,
+                title: title,
+                subtitle: subtitle,
+                systemImage: systemImage,
+                byteCount: byteCount
+            )
+        }
+        .disabled(model.isBusy)
+        .confirmationDialog(
+            action.title,
+            isPresented: confirmationIsPresented(for: action),
+            titleVisibility: .visible
+        ) {
+            Button(
+                action.confirmButtonTitle,
+                role: .destructive
+            ) {
+                Task { await model.perform(action) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(action.confirmationMessage)
+        }
+    }
+
+    private func operationLabel(
+        action: StorageCleanupAction,
+        title: String,
+        subtitle: String,
+        systemImage: String,
+        byteCount: Int64?
+    ) -> some View {
+        HStack(spacing: 12) {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: systemImage)
+            }
+
+            Spacer(minLength: 8)
+
+            if model.activeOperation == action {
+                ProgressView()
+                    .controlSize(.small)
+            } else if let byteCount {
+                Text(formatStorageBytes(byteCount))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func confirmationIsPresented(
+        for action: StorageCleanupAction
+    ) -> Binding<Bool> {
+        Binding(
+            get: { model.confirmation == action },
+            set: { isPresented in
+                if !isPresented,
+                   model.confirmation == action {
+                    model.confirmation = nil
+                }
+            }
+        )
     }
 }
 
@@ -237,7 +477,7 @@ private struct StorageSpaceHost: ViewModifier {
     func body(content: Content) -> some View {
         content
             .task(id: scenePhase) {
-                if scenePhase == .active, !model.isClearing {
+                if scenePhase == .active, !model.isBusy {
                     await model.reload()
                 }
             }
@@ -261,78 +501,5 @@ private struct StorageSpaceHost: ViewModifier {
 extension View {
     func storageSpaceHost(model: StorageSpaceModel, automaticLimitMB: Binding<Int?>) -> some View {
         modifier(StorageSpaceHost(model: model, automaticLimitMB: automaticLimitMB))
-    }
-}
-
-extension StorageItem {
-    var title: String {
-        switch self {
-        case .cache(.imageCache): String(localized: "图片缓存")
-        case .cache: String(localized: "歌曲缓存")
-        case .appData(let kind): kind.title
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .cache(.imageCache): String(localized: "浏览时加载的封面与图片。删除后保留已下载歌曲的封面。")
-        case .cache: String(localized: "暂存最近播放的歌曲，包括汽水音乐解密后的音频，不含已下载音乐。")
-        case .appData(let kind): kind.detail
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .cache(.imageCache): "photo.on.rectangle"
-        case .cache: "music.note"
-        case .appData(let kind): kind.icon
-        }
-    }
-}
-
-extension AppDataKind {
-    var title: String {
-        switch self {
-        case .temporary: String(localized: "临时文件")
-        case .library: String(localized: "歌单与曲库快照")
-        case .networkCache: String(localized: "网络缓存")
-        case .analysis: String(localized: "音频分析")
-        case .models: String(localized: "人声分离模型")
-        case .diagnostics: String(localized: "诊断记录")
-        case .offlineIndex: String(localized: "下载索引")
-        case .account: String(localized: "账号资料")
-        case .application: String(localized: "应用本体")
-        case .other: String(localized: "设置与其他")
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .temporary: String(localized: "未完成或中断的网络下载、上传等临时文件，可放心删除。")
-        case .library: String(localized: "已打开歌单与平台曲库目录的本地副本，用于加快加载和离线浏览。删除后联网时重新获取。")
-        case .networkCache: String(localized: "系统保存的接口响应。删除后部分页面首次加载会稍慢。")
-        case .analysis: String(localized: "自动混音为播放过的歌曲计算的节拍与响度分析。删除后在需要时重新分析。")
-        case .models: String(localized: "已停用的增强过渡曾下载的模型文件，可放心删除。")
-        case .diagnostics: String(localized: "播放过渡采样、调试记录与登录诊断，仅用于排查问题。")
-        case .offlineIndex: String(localized: "已下载歌曲的索引、歌词与封面，删除下载时一并移除。")
-        case .account: String(localized: "登录凭据、账号信息与设备标识，退出登录后删除。")
-        case .application: String(localized: "Heartbeat 程序本身，卸载应用后释放。")
-        case .other: String(localized: "偏好设置、播放队列与系统生成的启动快照。")
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .temporary: "clock.arrow.circlepath"
-        case .library: "music.note.list"
-        case .networkCache: "network"
-        case .analysis: "waveform"
-        case .models: "cpu"
-        case .diagnostics: "stethoscope"
-        case .offlineIndex: "list.bullet.rectangle"
-        case .account: "person.crop.circle"
-        case .application: "app"
-        case .other: "gearshape"
-        }
     }
 }

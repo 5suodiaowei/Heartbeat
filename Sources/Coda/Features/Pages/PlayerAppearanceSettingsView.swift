@@ -2,8 +2,7 @@
 // Adapted from MeloX 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
 // MeloX's version reads `AppSettings` from the environment; this one
 // reads Heartbeat's `SettingsManager`. The flowing-light style is Coda's
-// fluid background, which follows the music's onsets; the beat vignette
-// follows the live bass level.
+// fluid background, which follows the music's onsets.
 
 import SwiftUI
 
@@ -24,32 +23,17 @@ struct PlayerAppearanceSettingsView: View {
 
                 valueSlider(
                     title: String(localized: "背景色彩"),
-                    value: $settings.playerBackgroundSaturation,
-                    range: 0.4...1.2,
+                    value: settings.playerBackgroundStyle == .blurredArtwork
+                        ? $settings.playerBackgroundSaturation
+                        : $settings.flowingLightSaturation,
+                    range: 0...2.0,
                     step: 0.05,
-                    valueText: percentText(settings.playerBackgroundSaturation)
+                    valueText: percentText(settings.playerBackgroundStyle == .blurredArtwork
+                        ? settings.playerBackgroundSaturation
+                        : settings.flowingLightSaturation)
                 )
 
-                if settings.playerBackgroundStyle != .blurredArtwork {
-                    valueSlider(
-                        title: String(localized: "动态速度"),
-                        value:
-                            $settings
-                                .playerBackgroundMotionIntensity,
-                        range: 0.4...1.4,
-                        step: 0.1,
-                        valueText: percentText(settings.playerBackgroundMotionIntensity)
-                    )
-
-                    if settings.playerBackgroundStyle == .flowingLight {
-                        Toggle(
-                            String(localized: "重拍暗角"),
-                            isOn:
-                                $settings
-                                    .playerBackgroundBeatEffectsEnabled
-                        )
-                    }
-                } else {
+                if settings.playerBackgroundStyle == .blurredArtwork {
                     valueSlider(
                         title: String(localized: "背景模糊"),
                         value: $settings.playerBackgroundBlur,
@@ -93,9 +77,9 @@ struct PlayerAppearanceSettingsView: View {
     private var backgroundFooter: String {
         switch settings.playerBackgroundStyle {
         case .flowingLight:
-            String(localized: "流动光影是封面驱动的流体背景，随音乐节拍起伏；色彩与速度滑杆实时生效。开启“重拍暗角”后暗角会随音乐低音响应；效果遵循系统的“减少动态效果”和“调暗闪烁光线”设置。")
+            String(localized: "流动光影是封面驱动的流体背景，随音乐节拍起伏；色彩滑杆实时生效。效果遵循系统的“减少动态效果”设置。")
         case .blurredArtwork:
-            String(localized: "模糊封面保留原有背景效果。背景选项会实时生效。")
+            String(localized: "Apple Music 保留原有背景效果。背景选项会实时生效。")
         }
     }
 

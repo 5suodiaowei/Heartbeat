@@ -139,25 +139,6 @@ struct ByteBuffer {
         return T(data: storage[index ..< index + sizeOfInteger]).bigEndian
     }
 
-    // Read a float value from the buffer
-    mutating func getFloat() throws -> Float {
-        let sizeOfFloat = MemoryLayout<UInt32>.size
-        guard sizeOfFloat <= bytesAvailable else {
-            throw ByteBuffer.Error.eof
-        }
-        offset += sizeOfFloat
-        return Float(data: Data(storage.subdata(in: offset - sizeOfFloat ..< offset).reversed()))
-    }
-
-    // Read a double value from the buffer
-    mutating func getDouble() throws -> Double {
-        let sizeOfDouble = MemoryLayout<UInt64>.size
-        guard sizeOfDouble <= bytesAvailable else {
-            throw ByteBuffer.Error.eof
-        }
-        offset += sizeOfDouble
-        return Double(data: Data(storage.subdata(in: offset - sizeOfDouble ..< offset).reversed()))
-    }
 }
 
 // Extension to provide conformance to ExpressibleByIntegerLiteral for easy conversion between integers and Data

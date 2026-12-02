@@ -22,6 +22,8 @@ final class ExploreViewModel: ObservableObject {
     @Published var hasMore = true
     @Published private var qqCategories: [ExploreCategoryChip] = []
     @Published private(set) var qqCategoriesFailed = false
+    /// QQ's real category titles from the API, for the search browse cards.
+    var qqCategoryTitles: [String] { qqCategories.map(\.title) }
     private let qqCategoryRefresh = PanelRefreshGate()
     private var offset = 0
     private var highQualityBefore = 0
@@ -114,8 +116,14 @@ final class ExploreViewModel: ObservableObject {
             restore(selectedCategory)
         }
         // 各平台分类不同（酷狗没有“全部”），当前分类不存在时回到该平台的第一个分类。
+        // QQ 的真实分类来自接口：先拉一份再校验，否则刚点的 QQ 分类会被当成不存在而跳回“全部”。
+        if MusicProviderContext.shared.current == .qq {
+            await refreshQQCategories(force: force)
+        }
         let chips = categoryChips(for: MusicProviderContext.shared.current)
-        if !chips.contains(where: { $0.id == selectedCategory }) {
+        // 浏览卡片按标题导航，所以标题匹配也算有效分类；只认内部 id 会把
+        // QQ 分类标题当成不存在，跳回“全部”，每个标签就都显示同一份歌单。
+        if !chips.contains(where: { $0.id == selectedCategory || $0.title == selectedCategory }) {
             selectedCategory = chips.first?.id ?? "全部"
             restore(selectedCategory)
         }
@@ -130,7 +138,8 @@ final class ExploreViewModel: ObservableObject {
         let category = selectedCategory
         let binding = MusicProviderContext.shared.authenticationKey
         let provider = MusicProviderContext.shared.current
-        let qqCategoryID = provider == .qq ? qqCategories.first { $0.id == category }?.qqCategoryID : nil
+        // 浏览卡片按标题导航（"qq-category-123" 只是内部 id），所以按标题也能找到对应的 QQ 分类。
+        let qqCategoryID = provider == .qq ? qqCategories.first { $0.id == category || $0.title == category }?.qqCategoryID : nil
         let bodianCategory = provider == .bodian ? BodianMusicAPI.playlistCategories.first { $0.name == category }?.id : nil
         let kugouSort = provider == .kugou ? KugouMusicAPI.PlaylistSort.allCases.first { $0.title == category } : nil
         let requestedOffset = reset ? 0 : offset

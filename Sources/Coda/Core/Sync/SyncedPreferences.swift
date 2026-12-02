@@ -86,7 +86,7 @@ extension SettingsManager {
             case (Keys.highestQuality, .boolean(let value)): alwaysHighestAudioQuality = value
             case (Keys.showTranslation, .boolean(let value)): showLyricsTranslation = value
             case (Keys.verbatimLyrics, .boolean): break // Word-by-word lyrics are always enabled.
-            case (Keys.mainWindowAmbientBackground, .boolean): break // Main interface tint has been removed.
+            case (Keys.mainWindowAmbientBackground, .boolean(let value)): showMainWindowAmbientBackground = value
             case (Keys.mainWindowAmbientBackgroundIntensity, .number(let value)): mainWindowAmbientBackgroundIntensity = value
             default: break
             }

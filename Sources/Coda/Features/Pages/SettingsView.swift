@@ -6,7 +6,6 @@ struct SettingsView: View {
     @StateObject private var accountsPresentation = MusicAccountsPresentation()
     @Environment(\.openDestination) private var openDestination
     @StateObject private var storageModel = StorageSpaceModel()
-    @State private var pendingStorageDeletion: StorageItem?
     @State private var automaticCacheLimitMB: Int?
     @State private var showsDisclaimer = false
     @StateObject private var customSourcesPresentation = CustomSourcesPresentation()
@@ -112,6 +111,10 @@ struct SettingsView: View {
                     Text("跟随系统会根据设备外观自动切换浅色和深色主题。")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
+                    Toggle("主界面环境背景", isOn: $settings.showMainWindowAmbientBackground)
+                    Text("主界面背景随封面颜色变化。")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 #if os(iOS)
@@ -128,14 +131,6 @@ struct SettingsView: View {
                         Label("全屏天际歌词", systemImage: "rectangle.landscape.rotate")
                     }
                     .pageFormNavigationRow()
-                    Toggle("歌词逐字跳动", isOn: $settings.lyricsWordJumpEnabled)
-                    Text("关闭后歌词将整句提亮。")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                    Toggle("允许与其他应用同时播放", isOn: $settings.allowMixWithOtherApps)
-                    Text("开启后，打开其他应用的音频不会打断正在播放的歌曲。")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
                 }
                 #endif
 
@@ -197,7 +192,7 @@ struct SettingsView: View {
                 OpenSourceLicensesView()
             case .storage:
                 // On iPhone the sheet's openDestination closes settings first.
-                StorageSpaceDetailView(model: storageModel, pendingDeletion: $pendingStorageDeletion) {
+                StorageSpaceDetailView(model: storageModel) {
                     openDestination(.downloaded)
                 }
             #if os(iOS)

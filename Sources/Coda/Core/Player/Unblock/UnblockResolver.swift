@@ -17,6 +17,8 @@ enum UnblockResolver {
         let source: ResolvedAudioSource?
         /// Sources that were tried and failed, plus the one returned.
         let attemptedSources: Set<AudioSourceID>
+        /// The first third-party failure reason, if any source failed with one.
+        let failureReason: Error?
     }
 
     static let sourceTimeout: TimeInterval = 8
@@ -46,22 +48,25 @@ enum UnblockResolver {
         let ordered = await order(usable)
 
         var attempted = Set<AudioSourceID>()
+        var failureReason: Error?
         if !ordered.isEmpty {
-            let (winner, failed) = await race(ordered, query: query, quality: quality)
+            let (winner, failed, raceError) = await race(ordered, query: query, quality: quality)
             attempted.formUnion(failed)
+            failureReason = raceError
             if let winner {
                 attempted.insert(winner.id)
-                return Resolution(source: winner, attemptedSources: attempted)
+                return Resolution(source: winner, attemptedSources: attempted, failureReason: nil)
             }
         }
 
         guard purpose == .playback, allowOfficial, lastSource.id != origin, !excluded.contains(lastSource.id),
               !Task.isCancelled, await lastSource.isAvailable()
-        else { return Resolution(source: nil, attemptedSources: attempted) }
+        else { return Resolution(source: nil, attemptedSources: attempted, failureReason: failureReason) }
         attempted.insert(lastSource.id)
-        let stream = await attempt(lastSource, query: query, quality: quality, timeout: qishuiTimeout)
+        let (stream, lastError) = await attempt(lastSource, query: query, quality: quality, timeout: qishuiTimeout)
+        if failureReason == nil { failureReason = lastError }
         return Resolution(source: stream.map { ResolvedAudioSource(id: lastSource.id, url: $0.url, quality: $0.quality, bitrate: $0.bitrate, title: $0.title) },
-                          attemptedSources: attempted)
+                          attemptedSources: attempted, failureReason: failureReason)
     }
 
     /// The tiers the source serving a gray track offers, for the quality menu.
@@ -86,17 +91,18 @@ enum UnblockResolver {
     }
 
     private enum State { case pending, failed, found(UnblockStream) }
-    private enum Event { case finished(Int, UnblockStream?), deadline }
+    private enum Event { case finished(Int, UnblockStream?, Error?), deadline }
 
     private static func race(
         _ sources: [any UnblockSource],
         query: UnblockQuery,
         quality: AudioQuality
-    ) async -> (ResolvedAudioSource?, Set<AudioSourceID>) {
+    ) async -> (ResolvedAudioSource?, Set<AudioSourceID>, Error?) {
         await withTaskGroup(of: Event.self) { group in
             for (index, source) in sources.enumerated() {
                 group.addTask {
-                    .finished(index, await attempt(source, query: query, quality: quality, timeout: sourceTimeout))
+                    let (stream, error) = await attempt(source, query: query, quality: quality, timeout: sourceTimeout)
+                    return .finished(index, stream, error)
                 }
             }
             group.addTask {
@@ -107,24 +113,27 @@ enum UnblockResolver {
 
             var states = Array(repeating: State.pending, count: sources.count)
             var failed = Set<AudioSourceID>()
+            var errors = [Int: Error]()
             for await event in group {
-                guard case .finished(let index, let stream) = event else { break }
+                guard case .finished(let index, let stream, let error) = event else { break }
                 if let stream { states[index] = .found(stream) } else {
                     states[index] = .failed
                     failed.insert(sources[index].id)
+                    if let error { errors[index] = error }
                 }
                 // The first source in order decides once everything before it failed.
                 for (position, state) in states.enumerated() {
                     if case .found(let stream) = state {
                         return (ResolvedAudioSource(id: sources[position].id, url: stream.url,
                                                     quality: stream.quality, bitrate: stream.bitrate,
-                                                    title: stream.title), failed)
+                                                    title: stream.title), failed, nil)
                     }
                     if case .pending = state { break }
                 }
                 if !states.contains(where: { if case .pending = $0 { return true }; return false }) { break }
             }
-            return (nil, failed)
+            let firstError = errors.sorted(by: { $0.key < $1.key }).first?.value
+            return (nil, failed, firstError)
         }
     }
 
@@ -134,19 +143,25 @@ enum UnblockResolver {
         query: UnblockQuery,
         quality: AudioQuality,
         timeout: TimeInterval
-    ) async -> UnblockStream? {
-        if await UnblockFailureMemory.shared.remembersMiss(source.id, query) { return nil }
+    ) async -> (stream: UnblockStream?, error: Error?) {
+        if await UnblockFailureMemory.shared.remembersMiss(source.id, query) { return (nil, nil) }
         do {
             let stream = try await withTimeout(timeout) { try await source.resolve(query, quality: quality) }
             if stream == nil, !Task.isCancelled {
                 await UnblockFailureMemory.shared.rememberMiss(source.id, query)
             }
-            return stream
+            return (stream, nil)
         } catch {
-            if !Task.isCancelled {
-                log.error("source=\(source.id.rawValue, privacy: .public) operation=resolve error=\(error.localizedDescription, privacy: .public)")
+            if Task.isCancelled { return (nil, nil) }
+            log.error("source=\(source.id.rawValue, privacy: .public) operation=resolve error=\(error.localizedDescription, privacy: .public)")
+            // A provider error is a definitive miss (no copy / broken reply):
+            // remember it like a clean miss, and carry it as the failure reason.
+            // Anything else (network, timeout) means "try again later".
+            if error is AudioSourceProviderError {
+                await UnblockFailureMemory.shared.rememberMiss(source.id, query)
+                return (nil, error)
             }
-            return nil
+            return (nil, nil)
         }
     }
 

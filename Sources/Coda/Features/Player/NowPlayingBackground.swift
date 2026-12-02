@@ -3,9 +3,12 @@
 // MeloX's version reads `AppSettings` from the environment; this one
 // reads Heartbeat's `SettingsManager`. The flowing-light style is Coda's
 // Metal fluid background (see NowPlayingFluidBackground.swift), with the
-// colour and speed sliders wired into its shader uniforms and motion
-// clock; the blurred-artwork style is unchanged.
+// colour slider wired into its shader saturation; the motion clock runs
+// at Coda's fixed speed; the blurred-artwork style adds a dark-corner
+// vignette and a bottom legibility gradient over the blurred cover, so
+// white controls stay readable on bright artwork.
 
+import QuartzCore
 import SwiftUI
 
 /// Player background, switching on the `playerBackgroundStyle` setting:
@@ -14,19 +17,8 @@ struct NowPlayingBackground: View {
     @EnvironmentObject private var settings: SettingsManager
     @Environment(\.accessibilityReduceMotion)
     private var accessibilityReduceMotion
-    @Environment(\.self) private var environmentValues
-    /// `accessibilityDimFlashingLights` is iOS 17+; the app still supports
-    /// iOS 16, where the setting doesn't exist, so it reads as false there.
-    private var accessibilityDimFlashingLights: Bool {
-        if #available(iOS 17.0, *) {
-            return environmentValues.accessibilityDimFlashingLights
-        } else {
-            return false
-        }
-    }
-    @Environment(\.isLuminanceReduced)
-    private var isLuminanceReduced
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme)
+    private var colorScheme
 
     let artworkURL: URL?
     let isPlaying: Bool
@@ -34,9 +26,10 @@ struct NowPlayingBackground: View {
     var frozen: Bool = false
 
     /// Artwork image and extracted colours for the fluid background,
-    /// loaded from the artwork URL.
+    /// loaded from the artwork URL. The palette transition interpolates
+    /// the colours over 0.8s on a song change instead of jumping.
     @State private var fluidArtwork: PlatformImage?
-    @State private var fluidColors = ArtworkColors.fallback
+    @State private var paletteTransition = ArtworkPaletteTransition()
 
     init(
         artworkURL: URL?,
@@ -55,14 +48,6 @@ struct NowPlayingBackground: View {
 
                 backgroundContent(in: proxy.size)
                     .transition(.opacity)
-
-                Color.black.opacity(backgroundVeilOpacity)
-
-                LinearGradient(
-                    colors: legibilityGradientColors,
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
             }
             .frame(
                 width: proxy.size.width,
@@ -92,20 +77,14 @@ struct NowPlayingBackground: View {
             NowPlayingFluidBackground(
                 artwork: fluidArtwork,
                 artworkKey: artworkURL?.absoluteString,
-                colors: fluidColors,
+                paletteTransition: paletteTransition,
                 playing: isPlaying && !frozen,
-                saturation: effectiveSaturation,
-                speed: settings.playerBackgroundMotionIntensity
+                saturation: flowingLightSaturation
             )
             .frame(
                 width: size.width,
                 height: size.height
             )
-            .overlay {
-                NowPlayingRhythmicVignette(
-                    pulse: vignettePulse
-                )
-            }
 
         case .blurredArtwork:
             blurredArtworkBackground(in: size)
@@ -137,46 +116,57 @@ struct NowPlayingBackground: View {
                     .saturation(
                         effectiveSaturation
                     )
+                    .overlay {
+                        RadialGradient(
+                            gradient: Gradient(stops: [
+                                .init(color: vignetteColor.opacity(0), location: 0.5),
+                                .init(color: vignetteColor.opacity(0.5), location: 1.0),
+                            ]),
+                            center: .center,
+                            startRadius: min(size.width, size.height) * 0.5,
+                            endRadius: max(size.width, size.height) * 0.7
+                        )
+                    }
+                    // Bottom legibility gradient: bright artwork stays bright
+                    // up top, but the controls row sits on a dark base.
+                    .overlay {
+                        LinearGradient(
+                            colors: [
+                                .black.opacity(0.04),
+                                .black.opacity(0.12),
+                                .black.opacity(0.48),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
             }
         }
     }
 
-    /// Slider value (0.4...1.2) remapped so the direction reads
+    /// Slider value (0...2.0) remapped so the direction reads
     /// clearly: the raw value is too narrow on dark artwork — the
     /// low end still looks coloured and the high end barely more
     /// vivid, which reads as the slider working backwards. Squaring
-    /// keeps 100% at 1.0, pulls the low end to near-grey (0.16) and
-    /// pushes the high end to clearly vivid (1.44). Bigger slider =
+    /// keeps 100% at 1.0, pulls the low end to grey (0) and pushes
+    /// the high end to clearly vivid (4.0). Bigger slider =
     /// more colour, smaller = greyer.
     private var effectiveSaturation: Double {
         let value = settings.playerBackgroundSaturation
         return value * value
     }
 
-    private var backgroundVeilOpacity: Double {
-        switch settings.playerBackgroundStyle {
-        case .flowingLight:
-            0.02
-        case .blurredArtwork:
-            0.10
-        }
+    /// Vignette colour for the blurred-artwork style: dark corners in
+    /// dark mode, light corners in light mode.
+    private var vignetteColor: Color {
+        colorScheme == .dark ? .black : .white
     }
 
-    private var legibilityGradientColors: [Color] {
-        switch settings.playerBackgroundStyle {
-        case .flowingLight:
-            [
-                .black.opacity(0.015),
-                .black.opacity(0.05),
-                .black.opacity(0.36),
-            ]
-        case .blurredArtwork:
-            [
-                .black.opacity(0.04),
-                .black.opacity(0.12),
-                .black.opacity(0.48),
-            ]
-        }
+    /// Flowing-light saturation, squared the same way as
+    /// `effectiveSaturation`; 100% is Coda's saturation.
+    private var flowingLightSaturation: Double {
+        let value = settings.flowingLightSaturation
+        return value * value
     }
 
     private var fluidArtworkTaskID: FluidArtworkTaskID {
@@ -188,23 +178,6 @@ struct NowPlayingBackground: View {
         )
     }
 
-    /// Bass-band level as the beat pulse for the rhythmic vignette.
-    /// The fluid background itself already follows the music's onsets;
-    /// the vignette is the extra darkening the "重拍暗角" switch controls.
-    private var vignettePulse: Double {
-        guard settings.playerBackgroundBeatEffectsEnabled,
-              isPlaying,
-              !frozen,
-              !accessibilityReduceMotion,
-              !accessibilityDimFlashingLights,
-              !isLuminanceReduced,
-              scenePhase == .active
-        else {
-            return 0
-        }
-        return Double(PlaybackAudioSpectrumSnapshot.live.low)
-    }
-
     private func loadFluidArtwork() async {
         guard settings.playerBackgroundStyle
             == .flowingLight else {
@@ -212,20 +185,24 @@ struct NowPlayingBackground: View {
         }
         guard let artworkURL else {
             fluidArtwork = nil
-            fluidColors = .fallback
+            paletteTransition.transition(to: .fallback, at: CACurrentMediaTime(), allowsAnimation: !accessibilityReduceMotion)
             return
         }
         guard let image = await ImageCache.shared.image(for: artworkURL),
               !Task.isCancelled
         else {
             fluidArtwork = nil
-            fluidColors = .fallback
+            paletteTransition.transition(to: .fallback, at: CACurrentMediaTime(), allowsAnimation: !accessibilityReduceMotion)
             return
         }
         fluidArtwork = image
-        fluidColors = ArtworkPalette.extract(
-            from: image,
-            cacheKey: artworkURL.absoluteString
+        paletteTransition.transition(
+            to: ArtworkPalette.extract(
+                from: image,
+                cacheKey: artworkURL.absoluteString
+            ),
+            at: CACurrentMediaTime(),
+            allowsAnimation: !accessibilityReduceMotion
         )
     }
 }

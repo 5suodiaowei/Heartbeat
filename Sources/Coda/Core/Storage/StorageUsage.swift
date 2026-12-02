@@ -4,45 +4,11 @@ enum StorageCategory: String, CaseIterable, Hashable {
     case imageCache, musicCache, downloads, appData
 }
 
-/// What sits inside the "应用数据" total, so the page can say what each part is
-/// and offer to delete the parts that are safe to rebuild.
+/// What sits inside the "应用数据" total.
+/// MeloX-style storage page measures and clears by category, so the old
+/// per-row deletable flags are gone.
 enum AppDataKind: String, CaseIterable, Hashable {
     case temporary, library, networkCache, analysis, models, diagnostics, offlineIndex, account, application, other
-
-    /// Removing these only costs a refetch, a re-analysis or a re-download.
-    var isDeletable: Bool {
-        switch self {
-        case .temporary, .library, .networkCache, .analysis, .models, .diagnostics: true
-        default: false
-        }
-    }
-
-    /// Kinds the current platform can produce.
-    static var visible: [AppDataKind] {
-        #if os(macOS)
-        // The Mac temporary folder is shared with other apps, so it is not counted.
-        allCases.filter { $0 != .temporary }
-        #else
-        allCases.filter { $0 != .analysis && $0 != .models }
-        #endif
-    }
-}
-
-/// One row of the storage breakdown: a cache or a part of app data.
-enum StorageItem: Hashable {
-    case cache(StorageCategory)
-    case appData(AppDataKind)
-
-    static var visible: [StorageItem] {
-        [.cache(.musicCache), .cache(.imageCache)] + AppDataKind.visible.map { .appData($0) }
-    }
-
-    var isDeletable: Bool {
-        switch self {
-        case .cache: true
-        case .appData(let kind): kind.isDeletable
-        }
-    }
 }
 
 struct AppDataLocation: Hashable {
@@ -58,15 +24,6 @@ struct AudioStorageFile {
 struct DeviceStorageCapacity: Equatable {
     let total: Int64
     let available: Int64
-    var used: Int64 { max(0, total - max(0, min(total, available))) }
-
-    /// A single common denominator keeps every bar segment truthful.
-    func fractions(appBytes: Int64) -> [Double] {
-        guard total > 0 else { return [0, 0, 1] }
-        let app = max(0, min(used, appBytes))
-        let other = max(0, used - app)
-        return [Double(app) / Double(total), Double(other) / Double(total), Double(total - used) / Double(total)]
-    }
 }
 
 struct StorageUsageSnapshot {

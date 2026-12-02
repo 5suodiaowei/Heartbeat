@@ -239,14 +239,6 @@ final class MusicAccountManager: ObservableObject {
         let title = item.membership?.membership.rawValue ?? MusicMembership.unknown.rawValue
         return failedMembershipIDs.contains(item.id) && item.membership != nil ? title + "（待更新）" : title
     }
-    func selectProvider(_ provider: MusicProvider) async throws {
-        guard !isSwitching, provider != AccountStore.shared.provider else { return }
-        if let saved = accounts.last(where: { $0.provider == provider }) { try await select(saved); return }
-        try rememberCurrent()
-        isSwitching = true
-        defer { isSwitching = false }
-        await activate(provider)
-    }
     /// Whether the active platform is already being browsed without an account.
     func isBrowsingAsGuest(_ provider: MusicProvider) -> Bool {
         AccountStore.shared.provider == provider && !AccountStore.shared.isLoggedIn

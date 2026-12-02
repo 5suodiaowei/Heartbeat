@@ -8,6 +8,12 @@ struct ExploreCategoryView: View {
     let category: String
     private var phoneLayout = PhonePageLayout()
     @StateObject private var model = ExploreViewModel()
+    /// One token per entry: the stagger cache keys cards by id and only
+    /// animates each id once, so without this a category whose list never
+    /// changes (e.g. Kugou's fixed 40) would pop in fully formed on every
+    /// visit after the first. A fresh token per entry replays the entrance
+    /// every time, like NetEase's shifting hot list does naturally.
+    @State private var entryToken = UUID()
 
     init(category: String) { self.category = category }
 
@@ -25,7 +31,7 @@ struct ExploreCategoryView: View {
                                           subtitle: playlist.creator?.nickname)
                         }
                         .buttonStyle(.plain)
-                        .staggeredAppearance(index: index % 10, id: "explore-category-\(playlist.id)")
+                        .staggeredAppearance(index: index % 10, id: "explore-category-\(playlist.id)-\(entryToken.uuidString.prefix(8))")
                     }
                 }
                 .padding(.horizontal, phoneLayout.contentInset)

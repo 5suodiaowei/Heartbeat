@@ -49,6 +49,15 @@ struct ScenePreservingScrollView<Content: View>: View {
 
     var body: some View {
         ScrollView(axes, showsIndicators: showsIndicators) {
+            #if os(iOS)
+            // Zero-height probe at the top of the content; its anchor drives
+            // the progressive top-bar blur (clear at the scroll edge, fading
+            // in as the page scrolls). Horizontal shelves don't scroll
+            // vertically, so they get no probe.
+            if axes.contains(.vertical) {
+                Color.clear.frame(height: 0).topBarScrollProbe()
+            }
+            #endif
             content()
                 #if os(iOS)
                 .background(SceneScrollProbe(position: position,

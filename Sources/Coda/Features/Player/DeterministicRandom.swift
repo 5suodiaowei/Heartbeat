@@ -11,15 +11,7 @@ enum DeterministicRandom {
         return value
     }
 
-    static func splitMix64(_ seed: UInt64) -> UInt64 {
-        mixed(seed &+ 0x9E3779B97F4A7C15)
-    }
-
     static func unit(_ seed: UInt64) -> CGFloat {
         CGFloat(mixed(seed) % 10_000) / 10_000
-    }
-
-    static func closedUnit(_ seed: UInt64) -> CGFloat {
-        CGFloat(mixed(seed) % 10_000) / 9_999
     }
 }

@@ -44,6 +44,15 @@ struct PlaybackAudioSettingsView: View {
                         Text(mode.title).tag(mode)
                     }
                 }
+
+                Toggle("歌词逐字跳动", isOn: $settings.lyricsWordJumpEnabled)
+                Text("关闭后歌词将整句提亮。")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("允许与其他应用同时播放", isOn: $settings.allowMixWithOtherApps)
+                Text("开启后，打开其他应用的音频不会打断正在播放的歌曲。")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
             } header: {
                 Text("播放")
             } footer: {

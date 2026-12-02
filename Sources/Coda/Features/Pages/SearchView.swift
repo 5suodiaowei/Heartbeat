@@ -259,6 +259,7 @@ final class SearchViewModel: ObservableObject {
 struct SearchView: View {
     private var phoneLayout = PhonePageLayout()
     @StateObject private var model: SearchViewModel
+    @StateObject private var exploreModel = ExploreViewModel()
     @State private var searchText: String = ""
     @State private var searchKeywords: [String] = []
     @FocusState private var searchFocused: Bool
@@ -330,6 +331,11 @@ struct SearchView: View {
         .task(id: "\(model.tab.rawValue):\(searchText)") {
             do { try await Task.sleep(nanoseconds: 400_000_000) } catch { return }
             await model.load(tab: model.tab)
+        }
+        // QQ 的真实分类来自接口：切到 QQ 时拉一份，浏览类别就有了 QQ 的分类卡片。
+        .task(id: MusicProviderContext.shared.current.rawValue) {
+            guard MusicProviderContext.shared.current == .qq else { return }
+            await exploreModel.refreshQQCategories()
         }
         .task(id: "\(MusicProviderContext.shared.current.rawValue):keywords:\(searchText)") {
             searchKeywords = []
@@ -511,7 +517,9 @@ struct SearchView: View {
         let provider = MusicProviderContext.shared.current
         var names = ["排行榜"]
         if provider == .netease { names.append("播客") }
-        names += provider.exploreCategories.filter { $0 != "全部" && $0 != "排行榜" && $0 != "推荐歌单" && $0 != "精品歌单" && $0 != "官方" }
+        let excluded = ["全部", "排行榜", "推荐歌单", "精品歌单", "官方"]
+        names += provider.exploreCategories.filter { !excluded.contains($0) }
+        if provider == .qq { names += exploreModel.qqCategoryTitles.filter { !excluded.contains($0) } }
         return names.map { SearchBrowseCategory(name: $0) }
     }
 
@@ -728,6 +736,33 @@ private struct SearchBrowseCategory: Identifiable {
     var systemImage: String { Self.style(for: name).icon }
     var colors: [Color] { Self.style(for: name).colors }
 
+    /// Gradient pairs for category names with no curated style (e.g. QQ's
+    /// API categories). Picked by a stable hash of the name, so each card
+    /// keeps its own colour and new categories don't all land on one.
+    private static let fallbackGradients: [[Color]] = [
+        [.orange, .red],
+        [.pink, .red],
+        [.purple, .pink],
+        [.indigo, .purple],
+        [.blue, .indigo],
+        [.cyan, .blue],
+        [.teal, .cyan],
+        [.green, .teal],
+        [.mint, .green],
+        [.brown, .orange],
+    ]
+
+    private static func fallbackColors(for name: String) -> [Color] {
+        // FNV-1a over the unicode scalars: stable across launches, unlike
+        // String.hashValue, so a card never changes colour on its own.
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for scalar in name.unicodeScalars {
+            hash ^= UInt64(scalar.value)
+            hash &*= 1_099_511_628_211
+        }
+        return fallbackGradients[Int(hash % UInt64(fallbackGradients.count))]
+    }
+
     private static func style(for name: String) -> (icon: String, colors: [Color]) {
         switch name {
         case "排行榜": return ("chart.bar.fill", [.orange, .red])
@@ -750,7 +785,7 @@ private struct SearchBrowseCategory: Identifiable {
         case "工作": return ("laptopcomputer", [.teal, .cyan])
         case "放松": return ("leaf.fill", [.mint, .blue])
         case "夜晚": return ("moon.stars.fill", [.indigo, .purple])
-        default: return ("music.note", [.blue, .purple])
+        default: return ("music.note", fallbackColors(for: name))
         }
     }
 }

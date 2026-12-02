@@ -988,6 +988,18 @@ final class DownloadManager: ObservableObject {
         try? await metadata.pruneUnused(audio: store, protectedTracks: protected)
     }
 
+    /// MeloX's "修复下载存储": re-run the offline store's self-healing and
+    /// drop unretained records whose files are gone, then prune metadata no
+    /// download, pending download or cached song needs.
+    func repairStorage() async throws -> OfflineRepairResult {
+        let result = try await store.repair()
+        var protected = Dictionary(grouping: catalog.jobs.filter { !$0.owners.isEmpty && $0.status != .complete }, by: \.accountScope)
+            .mapValues { Set($0.map(\.track.id)) }
+        if let scope = accountScope { protected[scope, default: []].formUnion(cachedTrackIDs) }
+        try? await metadata.pruneUnused(audio: store, protectedTracks: protected, force: true)
+        return result
+    }
+
     func refreshCachedTracks() async {
         let ids = await cachedTracks()
         guard ids != cachedTrackIDs else { return }

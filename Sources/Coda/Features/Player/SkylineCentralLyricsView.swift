@@ -67,6 +67,21 @@ struct SkylineCentralLyricsView: View {
                 .scaleEffect(role == .next ? previewScale : 1)
                 .blur(radius: role == .previous ? max(currentLyricFontSize * 0.12, 7) : 0)
                 .opacity(opacity(for: role))
+                // The outgoing line shares the entrance spring (≤0.46s) with the
+                // entering line, and a spring fades slowly at first while the karaoke
+                // wipe keeps every glyph at full brightness — so the old line hangs
+                // behind the new one as a bright blurred backdrop for ~0.6s (MeloX's
+                // per-glyph line dims as it leaves). Fade the outgoing line out on
+                // its own fast ease-out so it clears before the new line is established;
+                // the entrance keeps MeloX's smooth timing.
+                .animation(
+                    accessibilityReduceMotion
+                        ? nil
+                        : role == .previous
+                            ? .easeOut(duration: 0.25)
+                            : skylineSmoothAnimation(duration: entranceDuration(at: activeIndex)),
+                    value: role
+                )
                 .layoutValue(key: SkylineLyricRoleKey.self, value: role)
                 .transition(
                     .asymmetric(
@@ -244,9 +259,13 @@ private struct SkylineCentralLyricText: View {
 
     /// Real word timings when the line has them; evenly-split pseudo
     /// timings while word-jump is on; nil otherwise, so the whole line
-    /// lights up at once.
+    /// lights up at once. Pseudo timings baked into the line still obey
+    /// the toggle — only real timings wipe with it off.
     private var effectiveWords: [LyricWord]? {
-        if let words = line.words, !words.isEmpty { return words }
+        if let words = line.words, !words.isEmpty {
+            if line.wordsArePseudo, !usesPseudoTiming { return nil }
+            return words
+        }
         guard usesPseudoTiming else { return nil }
         return pseudoWords
     }

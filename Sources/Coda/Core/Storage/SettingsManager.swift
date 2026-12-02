@@ -166,14 +166,12 @@ final class SettingsManager: ObservableObject {
         static let cellularQuality = "settings.cellularAudioQuality"
         /// Player background style (flowing light / blurred artwork).
         static let playerBackgroundStyle = "settings.playerBackgroundStyle"
-        /// Motion speed of the player background, 0.4...1.4.
-        static let playerBackgroundMotionIntensity = "settings.playerBackgroundMotionIntensity"
-        /// Whether the flowing-light background darkens on strong beats.
-        static let playerBackgroundBeatEffectsEnabled = "settings.playerBackgroundBeatEffectsEnabled"
         /// Blur radius of the blurred-artwork background.
         static let playerBackgroundBlur = "settings.playerBackgroundBlur"
-        /// Colour saturation of the player background, 0.4...1.2.
+        /// Colour saturation of the blurred-artwork background, 0...2.0.
         static let playerBackgroundSaturation = "settings.playerBackgroundSaturation"
+        /// Colour saturation of the flowing-light background, 0...2.0.
+        static let flowingLightSaturation = "settings.flowingLightSaturation"
         /// Whether the cover shrinks while the song is paused.
         static let shrinksPausedArtwork = "settings.shrinksPausedArtwork"
         /// When the player page keeps the screen awake.
@@ -231,24 +229,19 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(playerBackgroundStyle.rawValue, forKey: Keys.playerBackgroundStyle) }
     }
 
-    /// Motion speed of the player background, 0.4...1.4.
-    @Published var playerBackgroundMotionIntensity: Double {
-        didSet { UserDefaults.standard.set(playerBackgroundMotionIntensity, forKey: Keys.playerBackgroundMotionIntensity) }
-    }
-
-    /// Whether the flowing-light background darkens on strong beats.
-    @Published var playerBackgroundBeatEffectsEnabled: Bool {
-        didSet { UserDefaults.standard.set(playerBackgroundBeatEffectsEnabled, forKey: Keys.playerBackgroundBeatEffectsEnabled) }
-    }
-
     /// Blur radius of the blurred-artwork background.
     @Published var playerBackgroundBlur: Double {
         didSet { UserDefaults.standard.set(playerBackgroundBlur, forKey: Keys.playerBackgroundBlur) }
     }
 
-    /// Colour saturation of the player background, 0.4...1.2.
+    /// Colour saturation of the blurred-artwork background, 0...2.0.
     @Published var playerBackgroundSaturation: Double {
         didSet { UserDefaults.standard.set(playerBackgroundSaturation, forKey: Keys.playerBackgroundSaturation) }
+    }
+
+    /// Colour saturation of the flowing-light background, 0...2.0.
+    @Published var flowingLightSaturation: Double {
+        didSet { UserDefaults.standard.set(flowingLightSaturation, forKey: Keys.flowingLightSaturation) }
     }
 
     /// Whether the cover shrinks while the song is paused.
@@ -468,8 +461,15 @@ final class SettingsManager: ObservableObject {
     nonisolated static let defaultAudioCacheLimit: Int64 = 2_147_483_648  // 2 GB
     #endif
 
-    /// Retained for compatibility with existing views and older sync records.
-    @Published private(set) var showMainWindowAmbientBackground = false
+    /// Show the current artwork's colours as a soft tint behind the main interface.
+    @Published var showMainWindowAmbientBackground: Bool {
+        didSet {
+            UserDefaults.standard.set(
+                showMainWindowAmbientBackground,
+                forKey: Keys.mainWindowAmbientBackground
+            )
+        }
+    }
 
     /// Multiplier applied to the main interface's artwork tint.
     @Published var mainWindowAmbientBackgroundIntensity: Double {
@@ -484,12 +484,12 @@ final class SettingsManager: ObservableObject {
         let defaults = UserDefaults.standard
         audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init(rawValue:)) ?? .exhigh
         cellularQuality = defaults.string(forKey: Keys.cellularQuality).flatMap(AudioQuality.init(rawValue:)) ?? .exhigh
-        playerBackgroundStyle = defaults.string(forKey: Keys.playerBackgroundStyle).flatMap(PlayerBackgroundStyle.init(rawValue:)) ?? .flowingLight
-        let storedMotionIntensity = defaults.object(forKey: Keys.playerBackgroundMotionIntensity) as? Double ?? 1.0
-        playerBackgroundMotionIntensity = min(max(storedMotionIntensity, 0.4), 1.4)
-        playerBackgroundBeatEffectsEnabled = defaults.object(forKey: Keys.playerBackgroundBeatEffectsEnabled) as? Bool ?? false
-        playerBackgroundBlur = defaults.object(forKey: Keys.playerBackgroundBlur) as? Double ?? 20
-        playerBackgroundSaturation = defaults.object(forKey: Keys.playerBackgroundSaturation) as? Double ?? 1.0
+        playerBackgroundStyle = defaults.string(forKey: Keys.playerBackgroundStyle).flatMap(PlayerBackgroundStyle.init(rawValue:)) ?? .blurredArtwork
+        playerBackgroundBlur = defaults.object(forKey: Keys.playerBackgroundBlur) as? Double ?? 35
+        let storedSaturation = defaults.object(forKey: Keys.playerBackgroundSaturation) as? Double ?? 0.7
+        playerBackgroundSaturation = min(max(storedSaturation, 0), 2.0)
+        let storedFlowingLightSaturation = defaults.object(forKey: Keys.flowingLightSaturation) as? Double ?? 1.0
+        flowingLightSaturation = min(max(storedFlowingLightSaturation, 0), 2.0)
         shrinksPausedArtwork = defaults.object(forKey: Keys.shrinksPausedArtwork) as? Bool ?? true
         playerScreenAwakeMode = defaults.string(forKey: Keys.playerScreenAwakeMode).flatMap(PlayerScreenAwakeMode.init(rawValue:)) ?? .lyrics
         volumeControlMode = defaults.string(forKey: Keys.volumeControlMode).flatMap(PlaybackVolumeControlMode.init(rawValue:)) ?? .system
@@ -532,10 +532,11 @@ final class SettingsManager: ObservableObject {
         outputDeviceUID = defaults.string(forKey: Keys.outputDevice) ?? ""
         #endif
         desktopLyricsCentered = defaults.object(forKey: Keys.desktopLyricsCentered) as? Bool ?? false
-        defaults.set(false, forKey: Keys.mainWindowAmbientBackground)
+        showMainWindowAmbientBackground =
+            defaults.object(forKey: Keys.mainWindowAmbientBackground) as? Bool ?? false
         let storedAmbientBackgroundIntensity = defaults.object(
             forKey: Keys.mainWindowAmbientBackgroundIntensity
-        ) as? Double ?? 1
+        ) as? Double ?? 1.25
         mainWindowAmbientBackgroundIntensity = min(
             max(storedAmbientBackgroundIntensity, Self.mainWindowAmbientBackgroundIntensityRange.lowerBound),
             Self.mainWindowAmbientBackgroundIntensityRange.upperBound

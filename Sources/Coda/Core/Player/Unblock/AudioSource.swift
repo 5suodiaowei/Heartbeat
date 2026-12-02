@@ -139,10 +139,10 @@ enum AudioSourceProviderError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidResponse: return "Invalid audio-source response"
-        case .invalidURL: return "Invalid audio-source URL"
-        case .missingBitrate: return "Audio-source response has no bitrate"
-        case .missingStreamURL: return "Audio-source response has no stream URL"
+        case .invalidResponse: return "音源返回无效"
+        case .invalidURL: return "音源链接无效"
+        case .missingBitrate: return "音源没有返回码率"
+        case .missingStreamURL: return "音源没有返回播放链接"
         }
     }
 }

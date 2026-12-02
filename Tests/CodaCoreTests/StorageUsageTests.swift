@@ -21,15 +21,6 @@ struct StorageUsageTests {
         return Int64(info.totalFileAllocatedSize ?? info.fileAllocatedSize ?? info.fileSize ?? 0)
     }
 
-    @Test func storageBarUsesOneCapacityAndClampsInvalidInputs() {
-        let capacity = DeviceStorageCapacity(total: 100, available: 20)
-        #expect(capacity.fractions(appBytes: 10) == [0.1, 0.7, 0.2])
-        #expect(capacity.fractions(appBytes: 200) == [0.8, 0, 0.2])
-        #expect(DeviceStorageCapacity(total: 100, available: 200).fractions(appBytes: 50) == [0, 0, 1])
-        #expect(DeviceStorageCapacity(total: 0, available: 0).fractions(appBytes: 1) == [0, 0, 1])
-        #expect(DeviceStorageCapacity(total: 100, available: -10).fractions(appBytes: 25) == [0.25, 0.75, 0])
-    }
-
     @Test func separatesStorageWithoutCountingOverlappingRootsOrSymlinks() async throws {
         let base = root()
         defer { try? FileManager.default.removeItem(at: base) }

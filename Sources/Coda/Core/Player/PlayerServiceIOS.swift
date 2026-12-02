@@ -2232,6 +2232,9 @@ final class PlayerService: ObservableObject {
                                 skipsLocalCopies: Bool = false,
                                 resumeAt: TimeInterval = 0) async {
         let settings = SettingsManager.shared
+        // The first third-party failure reason in this load, for the
+        // unplayable toast when nothing can serve the song.
+        var unblockFailureReason: Error?
         // Resolve the real highest tier before choosing a local cache key. A
         // lower-tier prefetch must never silently override "always highest".
         var highestSource: SongURLData?
@@ -2295,7 +2298,9 @@ final class PlayerService: ObservableObject {
         // have nothing for this track, the official attempt below is the
         // fallback to the logged-in account's platform.
         if !settings.enableOfficialSource {
-            if await resolveAndLoadUnblocked(track, generation: generation, resumeAt: resumeAt) { return }
+            let unblocked = await resolveAndLoadUnblocked(track, generation: generation, resumeAt: resumeAt)
+            if unblockFailureReason == nil { unblockFailureReason = unblocked.failureReason }
+            if unblocked.loaded { return }
             guard generation == resolveGeneration else { return }
         }
 
@@ -2344,7 +2349,9 @@ final class PlayerService: ObservableObject {
 
         // NetEase refused the request. Try other providers.
         if resolvedURL == nil || data?.freeTrialInfo != nil {
-            if await resolveAndLoadUnblocked(track, generation: generation, resumeAt: resumeAt) { return }
+            let unblocked = await resolveAndLoadUnblocked(track, generation: generation, resumeAt: resumeAt)
+            if unblockFailureReason == nil { unblockFailureReason = unblocked.failureReason }
+            if unblocked.loaded { return }
         }
         guard generation == resolveGeneration else { return }
 
@@ -2356,7 +2363,7 @@ final class PlayerService: ObservableObject {
             ) {
                 return
             }
-            handleUnplayable(track, reason: qishuiRefusal?.localizedDescription)
+            handleUnplayable(track, reason: qishuiRefusal?.localizedDescription ?? unblockFailureReason?.localizedDescription)
             return
         }
 
@@ -2375,10 +2382,10 @@ final class PlayerService: ObservableObject {
         generation: Int,
         requiresActivePlayback: Bool = false,
         resumeAt: TimeInterval = 0
-    ) async -> Bool {
+    ) async -> (loaded: Bool, failureReason: Error?) {
         guard generation == resolveGeneration,
               !requiresActivePlayback || isPlaying
-        else { return false }
+        else { return (false, nil) }
 
         let resolution = await UnblockResolver.resolve(
             track,
@@ -2386,10 +2393,10 @@ final class PlayerService: ObservableObject {
             excluding: attemptedUnblockSources
         )
         attemptedUnblockSources.formUnion(resolution.attemptedSources)
-        guard let unblocked = resolution.source else { return false }
+        guard let unblocked = resolution.source else { return (false, resolution.failureReason) }
         guard generation == resolveGeneration,
               !requiresActivePlayback || isPlaying
-        else { return false }
+        else { return (false, nil) }
 
         currentUnblockSourceID = unblocked.id
         unblockSource = unblocked.displayName
@@ -2407,9 +2414,9 @@ final class PlayerService: ObservableObject {
             generation: generation,
             resumeAt: resumeAt
         )
-        guard case .loaded = loadResult else { return false }
+        guard case .loaded = loadResult else { return (false, nil) }
 
-        return true
+        return (true, nil)
     }
 
     private func handleUnplayable(_ track: Track, reason explicitReason: String? = nil) {
@@ -2630,15 +2637,15 @@ final class PlayerService: ObservableObject {
         }
 
         Task {
-            let loaded = await resolveAndLoadUnblocked(
+            let unblocked = await resolveAndLoadUnblocked(
                 track,
                 generation: generation,
                 requiresActivePlayback: true
             )
             guard isPlaying else { return }
-            guard loaded else {
+            guard unblocked.loaded else {
                 guard generation == resolveGeneration else { return }
-                handleUnplayable(track)
+                handleUnplayable(track, reason: unblocked.failureReason?.localizedDescription)
                 return
             }
         }
@@ -2680,9 +2687,10 @@ final class PlayerService: ObservableObject {
                 return
             }
             Task {
-                guard await resolveAndLoadUnblocked(track, generation: generation) else {
+                let unblocked = await resolveAndLoadUnblocked(track, generation: generation)
+                guard unblocked.loaded else {
                     guard generation == resolveGeneration else { return }
-                    handleUnplayable(track)
+                    handleUnplayable(track, reason: unblocked.failureReason?.localizedDescription)
                     return
                 }
             }

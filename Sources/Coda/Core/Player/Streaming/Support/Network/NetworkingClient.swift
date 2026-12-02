@@ -130,12 +130,6 @@ extension NetworkingClient: StreamTaskProvider {
             tasks[request] ?? nil
         }
     }
-
-    func sessionTask(for stream: NetworkDataStream) -> URLSessionTask? {
-        tasksLock.withLock {
-            tasks[stream] ?? nil
-        }
-    }
 }
 
 // MARK: Helper

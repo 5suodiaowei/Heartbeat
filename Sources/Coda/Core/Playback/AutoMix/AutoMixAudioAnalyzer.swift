@@ -33,8 +33,6 @@ nonisolated struct AutoMixTrackAnalysis: Sendable {
     let midFrequencyRatios: [Float]
     let highFrequencyRatios: [Float]
     let spectralNovelty: [Float]
-    let modelBeatActivations: [Float]
-    let modelDownbeatActivations: [Float]
     let featureStatistics: BeatNetFeatureStatistics
     let finalAllZeroSegmentCount: Int
     let analyzedSegmentCount: Int
@@ -83,24 +81,6 @@ nonisolated struct AutoMixTrackAnalysis: Sendable {
     ) -> Float {
         value(
             in: spectralNovelty,
-            at: absoluteTime
-        )
-    }
-
-    func beatActivation(
-        at absoluteTime: TimeInterval
-    ) -> Float {
-        value(
-            in: modelBeatActivations,
-            at: absoluteTime
-        )
-    }
-
-    func downbeatActivation(
-        at absoluteTime: TimeInterval
-    ) -> Float {
-        value(
-            in: modelDownbeatActivations,
             at: absoluteTime
         )
     }
@@ -438,8 +418,6 @@ actor AutoMixAudioAnalyzer {
         var midFrequencyRatios = energy
         var highFrequencyRatios = energy
         var spectralNovelty = energy
-        var modelBeatActivations = energy
-        var modelDownbeatActivations = energy
         var beats: [TimeInterval] = []
         var downbeats: [TimeInterval] = []
         var bpmWeightedSum = 0.0
@@ -482,16 +460,6 @@ actor AutoMixAudioAnalyzer {
             copy(
                 segment.spectralNovelty,
                 into: &spectralNovelty,
-                at: startFrame
-            )
-            copy(
-                segment.modelBeatActivations,
-                into: &modelBeatActivations,
-                at: startFrame
-            )
-            copy(
-                segment.modelDownbeatActivations,
-                into: &modelDownbeatActivations,
                 at: startFrame
             )
             let segmentEnd = min(
@@ -556,10 +524,6 @@ actor AutoMixAudioAnalyzer {
                 highFrequencyRatios,
             spectralNovelty:
                 spectralNovelty,
-            modelBeatActivations:
-                modelBeatActivations,
-            modelDownbeatActivations:
-                modelDownbeatActivations,
             featureStatistics:
                 BeatNetFeatureStatistics(
                     merging:
@@ -921,10 +885,6 @@ nonisolated private enum BeatNetTemporalDecoder {
                 highFrequencyRatios,
             spectralNovelty:
                 spectralNovelty,
-            modelBeatActivations:
-                beatActivations,
-            modelDownbeatActivations:
-                downbeatActivations,
             featureStatistics:
                 featureStatistics,
             finalAllZeroSegmentCount:

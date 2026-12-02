@@ -115,16 +115,6 @@ enum IMusicDismissPolicy {
         completed && active && !requestedDismissal && dismissalRevision == currentRevision
     }
 
-    static func interactiveProgress(translation: CGFloat, height: CGFloat) -> CGFloat {
-        guard translation.isFinite, height.isFinite, height > 0 else { return 0 }
-        return min(max(translation / (height * 0.75), 0), 1)
-    }
-
-    static func interactiveOffset(translation: CGFloat, height: CGFloat) -> CGFloat {
-        guard translation.isFinite, height.isFinite, height > 0 else { return 0 }
-        return min(max(translation, 0), height * 0.75)
-    }
-
     static func shouldBeginPan(velocity: CGPoint) -> Bool {
         velocity.x.isFinite && velocity.y.isFinite
             && velocity.y > 0 && velocity.y > abs(velocity.x) * 1.25

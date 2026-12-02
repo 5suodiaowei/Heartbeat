@@ -118,14 +118,20 @@ struct NeteaseUnblockSource: UnblockSource {
         let data = try await client.eapi("/song/enhance/player/url/v1", [
             "ids": "[\(songID)]", "level": basicQuality(quality).rawValue, "encodeType": "flac",
         ])
-        let streams = try client.decoded(NeteaseAPI.SongURLResponse.self, from: data).data
+        let streams: [SongURLData]
+        do {
+            streams = try client.decoded(NeteaseAPI.SongURLResponse.self, from: data).data
+        } catch {
+            throw AudioSourceProviderError.invalidResponse
+        }
         guard let stream = streams.first(where: { $0.id == songID }),
-              stream.code == nil || stream.code == 200,
-              stream.freeTrialInfo == nil,
-              let address = stream.url
-        else { return nil }
+              stream.code == nil || stream.code == 200
+        else { throw AudioSourceProviderError.invalidResponse }
+        guard stream.freeTrialInfo == nil else { return nil }
+        guard let address = stream.url else { throw AudioSourceProviderError.missingStreamURL }
+        guard !address.isEmpty else { throw AudioSourceProviderError.missingStreamURL }
         let secureAddress = address.replacingOccurrences(of: "http://", with: "https://")
-        guard let url = URL(string: secureAddress) else { return nil }
+        guard let url = URL(string: secureAddress) else { throw AudioSourceProviderError.invalidURL }
         var served = stream.resolvedAudioQuality
         // NetEase sometimes labels CD-class FLAC as Hi-Res; the header decides.
         if let reported = served, [.lossless, .hires].contains(reported) {
@@ -155,7 +161,8 @@ struct QQUnblockSource: UnblockSource {
               let result = try await api.songURLResult(songmid: mid, mediaMid: song.qqMediaMid,
                                                        quality: providerQuality(quality))
         else { return nil }
-        guard let url = URL(string: result.url.replacingOccurrences(of: "http://", with: "https://")) else { return nil }
+        guard !result.url.isEmpty else { throw AudioSourceProviderError.missingStreamURL }
+        guard let url = URL(string: result.url.replacingOccurrences(of: "http://", with: "https://")) else { throw AudioSourceProviderError.invalidURL }
         // QQ reports file sizes, not bitrates; estimate like its own quality menu.
         let rates = (try? await api.averageBitrates(songmid: mid)) ?? [:]
         let title = result.quality.map {
@@ -200,7 +207,8 @@ struct KugouUnblockSource: UnblockSource {
               let result = try await api.songURLResult(song: song, quality: providerQuality(quality))
         else { return nil }
         // KuGou signs some CDN URLs over HTTP; keep the scheme it gave.
-        guard let url = URL(string: result.url) else { return nil }
+        guard !result.url.isEmpty else { throw AudioSourceProviderError.missingStreamURL }
+        guard let url = URL(string: result.url) else { throw AudioSourceProviderError.invalidURL }
         let served = result.quality.flatMap { AudioQuality(rawValue: $0.rawValue) }
         return UnblockStream(url: url, quality: served,
                              title: result.title ?? served.map { AudioQualityOption.unifiedTitle(quality: $0) })
@@ -247,7 +255,8 @@ struct QishuiUnblockSource: UnblockSource {
         } catch QishuiError.unavailable {
             return nil
         }
-        guard let url = URL(string: resource.url) else { return nil }
+        guard !resource.url.isEmpty else { throw AudioSourceProviderError.missingStreamURL }
+        guard let url = URL(string: resource.url) else { throw AudioSourceProviderError.invalidURL }
         let title = AudioQualityOption.unifiedTitle(
             quality: resource.level, reportedBitrate: resource.bitrate.map(Double.init),
             byteCount: Double(resource.size), durationSeconds: Double(resource.durationMS) / 1000)
