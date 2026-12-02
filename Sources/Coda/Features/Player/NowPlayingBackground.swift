@@ -1,52 +1,43 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Adapted from MeloX 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
 // MeloX's version reads `AppSettings` from the environment; this one
-// reads Heartbeat's `SettingsManager`. The Apple Music backdrop needs
-// iOS 17+ (SwiftUI shaders) and flowing light needs iOS 18+
-// (MeshGradient); below those the blurred-artwork style is used instead,
-// so the setting still shows a background on the iOS 16 target.
+// reads Heartbeat's `SettingsManager`. The flowing-light style is Coda's
+// Metal fluid background (see NowPlayingFluidBackground.swift), with the
+// colour and speed sliders wired into its shader uniforms and motion
+// clock; the blurred-artwork style is unchanged.
 
 import SwiftUI
 
 /// Player background, switching on the `playerBackgroundStyle` setting:
-/// Apple Music (shader mesh), flowing light (cover palette mesh), or
-/// blurred artwork. Replaces the old Coda Metal fluid background.
+/// flowing light (Coda's fluid background) or blurred artwork.
 struct NowPlayingBackground: View {
     @EnvironmentObject private var settings: SettingsManager
     @Environment(\.accessibilityReduceMotion)
     private var accessibilityReduceMotion
+    @Environment(\.accessibilityDimFlashingLights)
+    private var accessibilityDimFlashingLights
+    @Environment(\.isLuminanceReduced)
+    private var isLuminanceReduced
+    @Environment(\.scenePhase) private var scenePhase
 
     let artworkURL: URL?
-    let songID: Int
-    let isBehindLyrics: Bool
     let isPlaying: Bool
     /// Freeze the animation on its last frame (a Menu is open over it).
     var frozen: Bool = false
 
-    @State private var flowingLightPalette:
-        ArtworkFlowingLightPalette
+    /// Artwork image and extracted colours for the fluid background,
+    /// loaded from the artwork URL.
+    @State private var fluidArtwork: PlatformImage?
+    @State private var fluidColors = ArtworkColors.fallback
 
     init(
         artworkURL: URL?,
-        songID: Int,
-        isBehindLyrics: Bool,
         isPlaying: Bool,
         frozen: Bool = false
     ) {
         self.artworkURL = artworkURL
-        self.songID = songID
-        self.isBehindLyrics = isBehindLyrics
         self.isPlaying = isPlaying
         self.frozen = frozen
-        _flowingLightPalette = State(
-            initialValue:
-                ArtworkAccentColorProvider
-                    .cachedDetailAssets(
-                        for: artworkURL
-                    )?
-                    .flowingLightPalette
-                    ?? .fallback
-        )
     }
 
     var body: some View {
@@ -79,8 +70,8 @@ struct NowPlayingBackground: View {
                 : .easeInOut(duration: 0.55),
             value: settings.playerBackgroundStyle
         )
-        .task(id: paletteTaskID) {
-            await loadFlowingLightPalette()
+        .task(id: fluidArtworkTaskID) {
+            await loadFluidArtwork()
         }
     }
 
@@ -89,50 +80,23 @@ struct NowPlayingBackground: View {
         in size: CGSize
     ) -> some View {
         switch settings.playerBackgroundStyle {
-        case .appleMusicBackdrop:
-            if #available(iOS 17, macOS 14, *) {
-                NowPlayingAppleMusicBackground(
-                    artworkURL: artworkURL,
-                    isBehindLyrics: isBehindLyrics,
-                    motionIntensity:
-                        settings.playerBackgroundMotionIntensity,
-                    saturation:
-                        effectiveSaturation,
-                    audioResponseEnabled:
-                        settings
-                            .playerBackgroundAudioResponseEnabled,
-                    isPlaying: isPlaying,
-                    frozen: frozen
-                )
-                .frame(
-                    width: size.width,
-                    height: size.height
-                )
-            } else {
-                blurredArtworkBackground(in: size)
-            }
-
         case .flowingLight:
-            if #available(iOS 18, macOS 15, *) {
-                NowPlayingFlowingLightBackground(
-                    palette: flowingLightPalette,
-                    songID: songID,
-                    motionIntensity:
-                        settings.playerBackgroundMotionIntensity,
-                    saturation:
-                        effectiveSaturation,
-                    beatEffectsEnabled:
-                        settings
-                            .playerBackgroundBeatEffectsEnabled,
-                    isPlaying: isPlaying,
-                    frozen: frozen
+            NowPlayingFluidBackground(
+                artwork: fluidArtwork,
+                artworkKey: artworkURL?.absoluteString,
+                colors: fluidColors,
+                playing: isPlaying && !frozen,
+                saturation: effectiveSaturation,
+                speed: settings.playerBackgroundMotionIntensity
+            )
+            .frame(
+                width: size.width,
+                height: size.height
+            )
+            .overlay {
+                NowPlayingRhythmicVignette(
+                    pulse: vignettePulse
                 )
-                .frame(
-                    width: size.width,
-                    height: size.height
-                )
-            } else {
-                blurredArtworkBackground(in: size)
             }
 
         case .blurredArtwork:
@@ -154,7 +118,7 @@ struct NowPlayingBackground: View {
                         height: size.height
                     )
                     .clipped()
-                    .scaleEffect(1.35)
+                    .scaleEffect(1.0)
                     .blur(
                         radius:
                             CGFloat(
@@ -183,8 +147,6 @@ struct NowPlayingBackground: View {
 
     private var backgroundVeilOpacity: Double {
         switch settings.playerBackgroundStyle {
-        case .appleMusicBackdrop:
-            0
         case .flowingLight:
             0.02
         case .blurredArtwork:
@@ -194,11 +156,6 @@ struct NowPlayingBackground: View {
 
     private var legibilityGradientColors: [Color] {
         switch settings.playerBackgroundStyle {
-        case .appleMusicBackdrop:
-            [
-                .clear,
-                .clear,
-            ]
         case .flowingLight:
             [
                 .black.opacity(0.015),
@@ -214,9 +171,8 @@ struct NowPlayingBackground: View {
         }
     }
 
-    private var paletteTaskID:
-        NowPlayingBackgroundPaletteTaskID {
-        NowPlayingBackgroundPaletteTaskID(
+    private var fluidArtworkTaskID: FluidArtworkTaskID {
+        FluidArtworkTaskID(
             artworkURL: artworkURL,
             usesFlowingLight:
                 settings.playerBackgroundStyle
@@ -224,36 +180,49 @@ struct NowPlayingBackground: View {
         )
     }
 
-    private func loadFlowingLightPalette() async {
+    /// Bass-band level as the beat pulse for the rhythmic vignette.
+    /// The fluid background itself already follows the music's onsets;
+    /// the vignette is the extra darkening the "重拍暗角" switch controls.
+    private var vignettePulse: Double {
+        guard settings.playerBackgroundBeatEffectsEnabled,
+              isPlaying,
+              !frozen,
+              !accessibilityReduceMotion,
+              !accessibilityDimFlashingLights,
+              !isLuminanceReduced,
+              scenePhase == .active
+        else {
+            return 0
+        }
+        return Double(PlaybackAudioSpectrumSnapshot.live.low)
+    }
+
+    private func loadFluidArtwork() async {
         guard settings.playerBackgroundStyle
             == .flowingLight else {
             return
         }
-        let assets =
-            await ArtworkAccentColorProvider
-                .shared
-                .detailAssets(
-                    for: artworkURL,
-                    fallbackPrefersDarkAppearance: true
-                )
-        guard !Task.isCancelled,
-              assets.flowingLightPalette
-                != flowingLightPalette else {
+        guard let artworkURL else {
+            fluidArtwork = nil
+            fluidColors = .fallback
             return
         }
-        withAnimation(
-            accessibilityReduceMotion
-                ? nil
-                : .easeInOut(duration: 0.8)
-        ) {
-            flowingLightPalette =
-                assets.flowingLightPalette
+        guard let image = await ImageCache.shared.image(for: artworkURL),
+              !Task.isCancelled
+        else {
+            fluidArtwork = nil
+            fluidColors = .fallback
+            return
         }
+        fluidArtwork = image
+        fluidColors = ArtworkPalette.extract(
+            from: image,
+            cacheKey: artworkURL.absoluteString
+        )
     }
 }
 
-private struct NowPlayingBackgroundPaletteTaskID:
-    Equatable {
+private struct FluidArtworkTaskID: Equatable {
     let artworkURL: URL?
     let usesFlowingLight: Bool
 }

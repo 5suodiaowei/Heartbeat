@@ -15,7 +15,6 @@
 		9A106882EF37DD3B21B5269C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5AAAA9C1D5EBB7F61ACFB5B0 /* Assets.xcassets */; };
 		B110ACC32CC00FF008127E5A /* COPYING in Resources */ = {isa = PBXBuildFile; fileRef = F5E2B88CF2AA16179D9F69E8 /* COPYING */; };
 		D9F91CD66CD84FCA9C9D1BF7 /* ThirdPartyNotices in Resources */ = {isa = PBXBuildFile; fileRef = AC5271E2EF9EB2DAABE700F6 /* ThirdPartyNotices */; };
-		EEC01548CDEDCCC2B2F4A878 /* AppleMusicBackdropShaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = 5E192250FF10CE1343C17B2C /* AppleMusicBackdropShaders.metal */; };
 		F0DD9710241D4A0C3C2100D9 /* CodaCore in Frameworks */ = {isa = PBXBuildFile; productRef = 132004D72BE5242D792F7076 /* CodaCore */; };
 		F8599876FBD0CC842D0B5E84 /* CarPlayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D3392DE1AE24C9863DD9E48 /* CarPlayTests.swift */; };
 /* End PBXBuildFile section */
@@ -34,7 +33,6 @@
 		4F4C6821CD0A5450563AE1EF /* HeartbeatCoreTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = HeartbeatCoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		5AAAA9C1D5EBB7F61ACFB5B0 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		5D3392DE1AE24C9863DD9E48 /* CarPlayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayTests.swift; sourceTree = "<group>"; };
-		5E192250FF10CE1343C17B2C /* AppleMusicBackdropShaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = ../Sources/Coda/Features/Player/AppleMusicBackdrop/AppleMusicBackdropShaders.metal; sourceTree = SOURCE_ROOT; };
 		71BE902DF48C9652E0BC1163 /* Heartbeat.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Heartbeat.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		779EB0DAAFDB96CBE879E3D4 /* HeartbeatUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = HeartbeatUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		9373E05B26972465C6776B13 /* Coda */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Coda; path = ..; sourceTree = SOURCE_ROOT; };
@@ -120,7 +118,6 @@
 				AC5271E2EF9EB2DAABE700F6 /* ThirdPartyNotices */,
 				5D46298E6845D184A4E9C2E8 /* Sources */,
 				C3535CB1FDC3F907DC5A5D96 /* Tests */,
-				5E192250FF10CE1343C17B2C /* AppleMusicBackdropShaders.metal */,
 			);
 			name = Coda;
 			path = ..;
@@ -331,7 +328,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				579F287B9B2563ECED9A522E /* HeartbeatApp.swift in Sources */,
-				EEC01548CDEDCCC2B2F4A878 /* AppleMusicBackdropShaders.metal in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

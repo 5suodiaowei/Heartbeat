@@ -164,14 +164,12 @@ final class SettingsManager: ObservableObject {
         static let quality = "settings.audioQuality"
         /// Playback tier on a metered (cellular) connection.
         static let cellularQuality = "settings.cellularAudioQuality"
-        /// Player background style (Apple Music / flowing light / blurred artwork).
+        /// Player background style (flowing light / blurred artwork).
         static let playerBackgroundStyle = "settings.playerBackgroundStyle"
         /// Motion speed of the player background, 0.4...1.4.
         static let playerBackgroundMotionIntensity = "settings.playerBackgroundMotionIntensity"
         /// Whether the flowing-light background darkens on strong beats.
         static let playerBackgroundBeatEffectsEnabled = "settings.playerBackgroundBeatEffectsEnabled"
-        /// Whether the Apple Music background responds to the music.
-        static let playerBackgroundAudioResponseEnabled = "settings.playerBackgroundAudioResponseEnabled"
         /// Blur radius of the blurred-artwork background.
         static let playerBackgroundBlur = "settings.playerBackgroundBlur"
         /// Colour saturation of the player background, 0.4...1.2.
@@ -241,11 +239,6 @@ final class SettingsManager: ObservableObject {
     /// Whether the flowing-light background darkens on strong beats.
     @Published var playerBackgroundBeatEffectsEnabled: Bool {
         didSet { UserDefaults.standard.set(playerBackgroundBeatEffectsEnabled, forKey: Keys.playerBackgroundBeatEffectsEnabled) }
-    }
-
-    /// Whether the Apple Music background responds to the music.
-    @Published var playerBackgroundAudioResponseEnabled: Bool {
-        didSet { UserDefaults.standard.set(playerBackgroundAudioResponseEnabled, forKey: Keys.playerBackgroundAudioResponseEnabled) }
     }
 
     /// Blur radius of the blurred-artwork background.
@@ -491,12 +484,11 @@ final class SettingsManager: ObservableObject {
         let defaults = UserDefaults.standard
         audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init(rawValue:)) ?? .exhigh
         cellularQuality = defaults.string(forKey: Keys.cellularQuality).flatMap(AudioQuality.init(rawValue:)) ?? .exhigh
-        playerBackgroundStyle = defaults.string(forKey: Keys.playerBackgroundStyle).flatMap(PlayerBackgroundStyle.init(rawValue:)) ?? .appleMusicBackdrop
+        playerBackgroundStyle = defaults.string(forKey: Keys.playerBackgroundStyle).flatMap(PlayerBackgroundStyle.init(rawValue:)) ?? .flowingLight
         let storedMotionIntensity = defaults.object(forKey: Keys.playerBackgroundMotionIntensity) as? Double ?? 1.0
         playerBackgroundMotionIntensity = min(max(storedMotionIntensity, 0.4), 1.4)
         playerBackgroundBeatEffectsEnabled = defaults.object(forKey: Keys.playerBackgroundBeatEffectsEnabled) as? Bool ?? false
-        playerBackgroundAudioResponseEnabled = defaults.object(forKey: Keys.playerBackgroundAudioResponseEnabled) as? Bool ?? false
-        playerBackgroundBlur = defaults.object(forKey: Keys.playerBackgroundBlur) as? Double ?? 90
+        playerBackgroundBlur = defaults.object(forKey: Keys.playerBackgroundBlur) as? Double ?? 20
         playerBackgroundSaturation = defaults.object(forKey: Keys.playerBackgroundSaturation) as? Double ?? 1.0
         shrinksPausedArtwork = defaults.object(forKey: Keys.shrinksPausedArtwork) as? Bool ?? true
         playerScreenAwakeMode = defaults.string(forKey: Keys.playerScreenAwakeMode).flatMap(PlayerScreenAwakeMode.init(rawValue:)) ?? .lyrics

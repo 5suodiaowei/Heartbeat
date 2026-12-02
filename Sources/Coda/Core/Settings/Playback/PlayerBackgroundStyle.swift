@@ -5,7 +5,6 @@ import Foundation
 
 /// Player background style, from the player-appearance settings page.
 enum PlayerBackgroundStyle: String, CaseIterable, Identifiable {
-    case appleMusicBackdrop
     case flowingLight
     case blurredArtwork
 
@@ -13,8 +12,6 @@ enum PlayerBackgroundStyle: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .appleMusicBackdrop:
-            String(localized: "Apple Music")
         case .flowingLight:
             String(localized: "流动光影")
         case .blurredArtwork:

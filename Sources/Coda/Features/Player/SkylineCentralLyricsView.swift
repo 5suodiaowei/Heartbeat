@@ -197,9 +197,11 @@ private struct SkylineCentralLyricText: View {
 
     @ViewBuilder
     private func lyricRow(color: Color) -> some View {
-        // The karaoke wipe draws the current line on its own: the base
-        // text stays only as the row's geometry, exactly like the
-        // portrait page (.opacity(karaoke ? 0 : 1) there). Drawing the
+        // The karaoke wipe draws the current line on its own — and the
+        // outgoing line too, so its glow fades with the row instead of
+        // being swapped for the bright base text at the role change.
+        // The base text stays only as the row's geometry, exactly like
+        // the portrait page (.opacity(karaoke ? 0 : 1) there). Drawing the
         // base bright AND the wipe bright doubles every sung glyph —
         // the wipe lifts sung glyphs by size * 0.065 (~3.5pt at 54pt)
         // and keeps them lifted once sung, so the lifted bright copy
@@ -207,7 +209,7 @@ private struct SkylineCentralLyricText: View {
         // lifted, which is why only the lit characters showed the
         // double. (An empty line keeps its base: the wipe draws
         // nothing for it, and the base is the "♪" placeholder.)
-        let overlayWords = role == .current ? effectiveWords : nil
+        let overlayWords = role == .current || role == .previous ? effectiveWords : nil
         let karaokeDrawsLine = overlayWords.map { !$0.isEmpty } ?? false
         LyricText(
             line: line,

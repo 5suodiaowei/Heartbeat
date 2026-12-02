@@ -151,7 +151,7 @@ struct AutoMixConfiguration: Equatable {
 /// 智能混音设置改编自 MeloX 的 AutoMixPreferences（GPL-3.0-only，见 ThirdPartyNotices/MeloX.md）。
 @MainActor
 final class AutoMixPreferences: ObservableObject {
-    static let defaultMode: AutoMixMode = .smart
+    static let defaultMode: AutoMixMode = .fixed
     static let defaultTransitionBars: AutoMixTransitionBars = .eight
     static let defaultTailCutBars: AutoMixTailCutBars = .four
     static let defaultFixedDuration = 8.0

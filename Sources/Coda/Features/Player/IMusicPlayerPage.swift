@@ -453,22 +453,20 @@ struct IMusicPlayerPage: View {
 
     private var artworkBackdrop: some View {
         // The background style comes from the player-appearance
-        // setting: Apple Music shader mesh, flowing light from the
-        // cover palette, or blurred artwork. The page chrome is
+        // setting: flowing light (Coda's fluid background) or blurred
+        // artwork. The page chrome is
         // white-on-dark by design, so the background is forced dark
         // like the rest of the page instead of following the system
         // theme. While a menu is open the background freezes on its
         // last frame: the menu is a live-blur card, and an animated
         // layer under it forces the blur to be recomputed for the
         // whole card on every animation frame — that's the stutter.
-        // A frozen backdrop (like Apple Music's static gradient)
+        // A frozen backdrop (a still frame of the fluid background)
         // lets the blur be computed once and the animation become a
         // cheap transform. The flow resumes exactly where it stopped
         // when the menu closes.
         NowPlayingBackground(
             artworkURL: player.currentTrack?.album.picUrl.flatMap(URL.init(string:)),
-            songID: player.currentTrack?.id ?? 0,
-            isBehindLyrics: showLyricsOnMobile,
             isPlaying: player.isPlaying,
             frozen: isPlayerMenuOpen
         )
@@ -1911,6 +1909,18 @@ private struct IMusicVolumeControl: View {
         }
     }
 
+    /// Live update while dragging: independent mode moves only the audio
+    /// gain (no publish, no UserDefaults write), so the drag doesn't
+    /// re-evaluate the whole player page on every tick; system mode is
+    /// already cheap — its StateObject is owned by this control alone.
+    private func setLive(_ value: Float) {
+        if settings.volumeControlMode == .independent {
+            player.setVolumeLive(value)
+        } else {
+            set(value)
+        }
+    }
+
     var body: some View {
         HStack(spacing: 11) {
             Image(systemName: "speaker.fill")
@@ -1941,7 +1951,15 @@ private struct IMusicVolumeControl: View {
             .onAppear { volume.startTracking() }
             .onDisappear { volume.stopTracking() }
             .onChange(of: isTouching) { touching in
-                if !touching { dragStartLevel = nil }
+                if !touching, dragStartLevel != nil {
+                    // Cancelled drag (onEnded never ran): put the live gain
+                    // back to the committed volume so the engine and the
+                    // published value agree again.
+                    if settings.volumeControlMode == .independent {
+                        player.setVolumeLive(level)
+                    }
+                    dragStartLevel = nil
+                }
             }
             .accessibilityElement()
             .accessibilityLabel("音量")
@@ -1981,7 +1999,7 @@ private struct IMusicVolumeControl: View {
             dragStartLevel = Float(level)
         }
         dragLevel = draggedLevel(for: value.translation.width, width: width)
-        set(dragLevel)
+        setLive(dragLevel)
     }
 
     private func handleVolumeDragEnded(_ value: DragGesture.Value, width: CGFloat) {

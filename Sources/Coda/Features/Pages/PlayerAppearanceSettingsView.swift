@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Adapted from MeloX 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
 // MeloX's version reads `AppSettings` from the environment; this one
-// reads Heartbeat's `SettingsManager`. The flowing-light footer is
-// reworded: Heartbeat has no beat-analysis pipeline, so the vignette
-// follows the live bass level, not Onset/Beat/Downbeat triggers.
+// reads Heartbeat's `SettingsManager`. The flowing-light style is Coda's
+// fluid background, which follows the music's onsets; the beat vignette
+// follows the live bass level.
 
 import SwiftUI
 
@@ -47,13 +47,6 @@ struct PlayerAppearanceSettingsView: View {
                             isOn:
                                 $settings
                                     .playerBackgroundBeatEffectsEnabled
-                        )
-                    } else {
-                        Toggle(
-                            String(localized: "随音乐响应"),
-                            isOn:
-                                $settings
-                                    .playerBackgroundAudioResponseEnabled
                         )
                     }
                 } else {
@@ -99,10 +92,8 @@ struct PlayerAppearanceSettingsView: View {
 
     private var backgroundFooter: String {
         switch settings.playerBackgroundStyle {
-        case .appleMusicBackdrop:
-            String(localized: "Apple Music 背景由公开的 SwiftUI 与 Metal API 实现；可选的音乐响应默认关闭，效果遵循“减少动态效果”和“调暗闪烁光线”设置。")
         case .flowingLight:
-            String(localized: "流动光影会从封面提取颜色；100% 是增强后的流动基准。开启“重拍暗角”后会随音乐低音响应；效果遵循系统的“减少动态效果”和“调暗闪烁光线”设置。")
+            String(localized: "流动光影是封面驱动的流体背景，随音乐节拍起伏；色彩与速度滑杆实时生效。开启“重拍暗角”后暗角会随音乐低音响应；效果遵循系统的“减少动态效果”和“调暗闪烁光线”设置。")
         case .blurredArtwork:
             String(localized: "模糊封面保留原有背景效果。背景选项会实时生效。")
         }

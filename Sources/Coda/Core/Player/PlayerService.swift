@@ -211,6 +211,14 @@ final class PlayerService: ObservableObject {
         }
     }
 
+    /// Live volume update while a slider is being dragged: moves the output
+    /// gain without publishing, so the player page is not re-evaluated on
+    /// every drag tick (same split as the iOS service). Callers commit the
+    /// final value to `volume` on drag end.
+    func setVolumeLive(_ value: Float) {
+        engine.outputVolume = min(max(value, 0), 1)
+    }
+
     @Published private(set) var isFMMode = false
     /// The QQ listening mode FM is playing; nil is the regular FM feed.
     @Published private(set) var qqFMSceneID: String?

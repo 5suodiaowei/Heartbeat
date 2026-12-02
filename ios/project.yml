@@ -17,13 +17,6 @@ targets:
     platform: iOS
     sources:
       - path: "../Sources/iOS&iPadOS/HeartbeatApp.swift"
-      # The Apple Music backdrop Metal shaders must be compiled into the
-      # app target so they land in the app bundle's default.metallib:
-      # SwiftUI's ShaderLibrary resolves against the default library, and
-      # the copy inside the CodaCore SwiftPM target does not reach it.
-      # (Without this, the Apple Music style renders as plain dark blurred
-      # artwork — indistinguishable from the blurred-artwork style.)
-      - path: ../Sources/Coda/Features/Player/AppleMusicBackdrop/AppleMusicBackdropShaders.metal
       - path: Heartbeat/Assets.xcassets
         buildPhase: resources
       - path: ../ThirdPartyNotices

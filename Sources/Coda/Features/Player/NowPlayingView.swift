@@ -75,6 +75,10 @@ struct NowPlayingView: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var playerVoiceOverEnabled
     #endif
     @State private var showLyricsOnMobile = false
+    /// Live volume while the landscape/iPad slider is dragged; the rail
+    /// renders this instead of `player.volume` so the thumb follows the
+    /// finger without publishing every tick (see `setVolumeLive`).
+    @State private var dragVolume: Float?
     private enum IPadPanel { case lyrics, queue, comments }
     @State private var iPadPanel: IPadPanel = .lyrics
     @State private var iPadComments: SongCommentsStore?
@@ -231,8 +235,6 @@ struct NowPlayingView: View {
     private var backdrop: some View {
         NowPlayingBackground(
             artworkURL: player.currentTrack?.album.picUrl.flatMap(URL.init(string:)),
-            songID: player.currentTrack?.id ?? 0,
-            isBehindLyrics: iPadPanel == .lyrics,
             isPlaying: player.isPlaying
         )
         .environment(\.colorScheme, backgroundColorScheme)
@@ -1398,13 +1400,16 @@ struct NowPlayingView: View {
                 EmptyView()
             case .independent:
                 // App gain, independent of the system volume (and remembered).
+                // Live during the drag, committed once on end: publishing
+                // `player.volume` on every tick re-evaluates the whole page.
                 HStack(spacing: Theme.Spacing.control) {
                     Image(systemName: "speaker.fill").font(.system(size: 13))
-                    PlayerSlider(fraction: Double(player.volume), trackHeight: trackHeight,
-                                 onChanged: { player.volume = Float($0) },
-                                 onEnded: { player.volume = Float($0) })
+                    PlayerSlider(fraction: Double(dragVolume ?? player.volume), trackHeight: trackHeight,
+                                 onChanged: { dragVolume = Float($0); player.setVolumeLive(Float($0)) },
+                                 onEnded: { player.volume = Float($0); dragVolume = nil },
+                                 onCancelled: { player.setVolumeLive(player.volume); dragVolume = nil })
                         .frame(height: rowHeight)
-                    PlayerVolumeIcon(volume: Double(player.volume))
+                    PlayerVolumeIcon(volume: Double(dragVolume ?? player.volume))
                 }
                 .frame(height: rowHeight)
             case .system:
