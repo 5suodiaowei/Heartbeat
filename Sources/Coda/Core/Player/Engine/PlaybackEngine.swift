@@ -10,8 +10,7 @@ import os
 ///
 /// 计划本身也在里面，而且是**引擎跑的那一份**：`resolvePlanLocked` 可能在调度
 /// 时把够不着的计划降级成尾部淡出或 gapless，调用方手上留着的却是降级*前*的，
-/// 所以「刚才到底放了什么」只有引擎说得清。AutoMix 调试面板拿它回看刚听到的
-/// 那一秒；除此之外没有别的消费者。
+/// 所以「刚才到底放了什么」只有引擎说得清；这个结构就是它说出来的那份记录。
 struct TransitionOutcome: Sendable {
     enum Path: String, Sendable {
         /// 预渲染切片顶掉了实时叠加。
@@ -1368,9 +1367,7 @@ final class PlaybackEngine: @unchecked Sendable {
     /// transition running, and the only way to see it while it is happening is
     /// to read both decks at the same instant — two `effectSnapshot` calls are
     /// two hops and can straddle a tick, which is exactly the moment in
-    /// question. Everything here is a plain load; the caller (the AutoMix debug
-    /// panel, only while its window is open) polls it at 5 Hz, and nothing
-    /// polls it otherwise.
+    /// question. Everything here is a plain load, read in one queue hop.
     struct DeckGainSnapshot: Sendable, Equatable {
         var rate: Float = 1
         /// Where a glide is heading, when the rate is being ramped or released.
@@ -1880,12 +1877,12 @@ final class PlaybackEngine: @unchecked Sendable {
             : userOutputVolume
     }
 
-    /// Turn the master limiter on or off (`AutoMixOverrides.enableMasterLimiter`).
+    /// Turn the master limiter on or off.
     ///
     /// Bypass, not surgery: the node stays wired (see `masterLimiter`), so this
     /// is safe under a running graph and mid-song. What it costs when it moves
     /// is a step of at most 1 dB on the master — the ceiling compensation going
-    /// on or off — which is why it is a debug override written between songs
+    /// on or off — which is why it is written between songs
     /// and not something automation touches.
     func setMasterLimiter(_ enabled: Bool) {
         queue.async {
@@ -1904,13 +1901,10 @@ final class PlaybackEngine: @unchecked Sendable {
         }
     }
 
-    /// **Pin the head compensation**, overriding the self-calibrating estimate
-    /// (`AutoMixOverrides.headLatencyCompensationMS`). Nil hands the seam back
-    /// to what the machine has measured.
+    /// **Pin the head compensation**, overriding the self-calibrating estimate.
+    /// Nil hands the seam back to what the machine has measured.
     ///
-    /// Its own engine call rather than a read of the debug model, for the same
-    /// reason `setMasterLimiter` is: the engine has no business knowing the
-    /// panel exists, and a value pushed at it can be logged at the moment it
+    /// Its own engine call: a value pushed at it can be logged at the moment it
     /// changes rather than sampled at some later arm.
     private var headLatencyPinMS: Double?
 

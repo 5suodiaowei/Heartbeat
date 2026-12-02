@@ -311,7 +311,7 @@ struct TrackRow: View {
                         Text(" / ")
                     }
                     Button {
-                        openDestination(.artist(artist.id))
+                        openDestination(.artist(artist.id, artist.name))
                     } label: {
                         Text(artist.name)
                     }
@@ -548,7 +548,7 @@ struct TrackRow: View {
         }
         ForEach(track.artists.filter { $0.id != 0 && !$0.name.isEmpty }.prefix(3)) { artist in
             Button("查看歌手：\(artist.name)") {
-                openDestination(.artist(artist.id))
+                openDestination(.artist(artist.id, artist.name))
             }
         }
         Divider()
@@ -641,7 +641,10 @@ final class SpectrumBarsView: PlatformView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    deinit { timer?.invalidate() }
+    deinit {
+        if animating { AudioSpectrum.releaseSpectrum() }
+        timer?.invalidate()
+    }
 
     /// `NSView.layer` is optional; `UIView.layer` is not.
     private var hostLayer: CALayer? { layer }
@@ -684,6 +687,7 @@ final class SpectrumBarsView: PlatformView {
 
     private func start() {
         guard timer == nil else { return }
+        AudioSpectrum.demandSpectrum()
         startedAt = CACurrentMediaTime()
         // Common mode so the bars keep moving while a list is being scrolled.
         let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
@@ -696,6 +700,7 @@ final class SpectrumBarsView: PlatformView {
     private func stop() {
         timer?.invalidate()
         timer = nil
+        AudioSpectrum.releaseSpectrum()
         apply(scaleForAll: Self.minHeight / Self.maxHeight)
     }
 

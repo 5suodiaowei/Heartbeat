@@ -206,26 +206,12 @@ import Foundation
         #expect(LoudnessCompensation.trimDB(for: analysis(loudness: -8), enabled: false) == 0)
     }
 
-    // MARK: - The house level (`enableBodyLevel`)
+    // MARK: - The house level (raised target)
 
-    /// The shipped target is the one the struct still defaults to; the raised
-    /// one is reached only through the planner config the override writes.
-    @Test func theRaisedTargetIsOptInAndOnlyMovesTheTarget() {
+    /// The shipped target is the one the struct still defaults to.
+    @Test func theShippedTargetIsFourteenLUFS() {
         #expect(LoudnessCompensation.Config.standard.targetLUFS == -14)
         #expect(TransitionPlanner.Config.standard.loudnessTargetLUFS == -14)
-        var overrides = AutoMixOverrides()
-        overrides.enableBodyLevel = true
-        let config = AutoMixDebugOverrides.plannerConfig(.standard, overrides: overrides)
-        #expect(config.loudnessTargetLUFS == AutoMixDebugOverrides.bodyLevelTargetLUFS)
-        #expect(config.loudnessConfig.targetLUFS == -11)
-        // Everything else about the compensation is untouched: only the house
-        // level moves, so the clip guard and the caps still read as they did.
-        #expect(config.loudnessConfig.maxBoostDB
-                == LoudnessCompensation.Config.standard.maxBoostDB)
-        #expect(config.loudnessConfig.peakCeilingDBFS
-                == LoudnessCompensation.Config.standard.peakCeilingDBFS)
-        #expect(config.loudnessConfig.downmixPeakAllowanceDB
-                == LoudnessCompensation.Config.standard.downmixPeakAllowanceDB)
     }
 
     /// The corpus quantiles from the doc comment on
@@ -235,8 +221,7 @@ import Foundation
     /// granted). The raised target is worth exactly 3 dB on every one of them,
     /// and lands the typical track inside [−3, 0] dB where −14 put it near −5.
     @Test func theRaisedTargetLiftsTypicalMaterialByThreeDecibels() {
-        let raised = LoudnessCompensation.Config.targeting(
-            AutoMixDebugOverrides.bodyLevelTargetLUFS)
+        let raised = LoudnessCompensation.Config.targeting(-11)
         // (loudness LUFS, trim at −14, trim at −11) — min / p10 / median / p90.
         let corpus: [(Double, Double, Double)] = [
             (-13.3, -0.70, 0.00),   // the quietest master in the cache

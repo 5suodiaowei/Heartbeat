@@ -110,7 +110,7 @@ enum Destination: Hashable {
     case playlist(Int)
     case radarPlaylist(Int)
     case album(Int)
-    case artist(Int)
+    case artist(Int, String?)
     case user(Int)
     case artistSection(Int, ArtistSection)
     case daily
@@ -131,6 +131,7 @@ enum Destination: Hashable {
     case podcastCategory(PodcastCategory)
     case podcastProgram(PodcastProgram)
     case songRecognition
+    case listenTogether
 }
 
 extension Destination {
@@ -227,8 +228,8 @@ struct DestinationsModifier: ViewModifier {
             PlaylistDetailView(playlistID: id, recommendationContext: .radar)
         case .album(let id):
             AlbumDetailView(albumID: id)
-        case .artist(let id):
-            ArtistDetailView(artistID: id)
+        case .artist(let id, let seedName):
+            ArtistDetailView(artistID: id, seedName: seedName)
         case .user(let id):
             UserProfilePageView(userID: id)
         case .artistSection(let id, let section):
@@ -270,6 +271,12 @@ struct DestinationsModifier: ViewModifier {
         case .songRecognition:
             #if os(iOS)
             SongRecognitionView()
+            #else
+            EmptyView()
+            #endif
+        case .listenTogether:
+            #if os(iOS)
+            ListenTogetherView()
             #else
             EmptyView()
             #endif

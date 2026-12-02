@@ -46,36 +46,45 @@ final class StorageSpaceModel: ObservableObject {
         }
         #if os(iOS)
         let temporary = [AppDataLocation(kind: .temporary, url: FileManager.default.temporaryDirectory)]
+        let lockScreenArtwork = [AppDataLocation(kind: .lockScreenArtwork, url: CodaPaths.lockScreenArtworks)]
         #else
         let temporary: [AppDataLocation] = []
+        let lockScreenArtwork: [AppDataLocation] = []
         #endif
-        return temporary
+        return temporary + lockScreenArtwork
             + at(.library, support, "playlists", "platform-catalog.json")
             + at(.networkCache, network, "Cache.db", "Cache.db-shm", "Cache.db-wal", "fsCachedData")
-            + at(.analysis, support, "Analysis")
-            + at(.models, support, "Models")
-            + at(.diagnostics, support, "Diagnostics", "seamtraces", "taps", "automix-feedback.jsonl")
+            + at(.diagnostics, support, "Diagnostics", "seamtraces", "taps")
             + at(.offlineIndex, support, "Offline")
             + at(.account, support, "cookies.json", "account-snapshot.json", "device-id")
             + [AppDataLocation(kind: .application, url: Bundle.main.bundleURL)]
     }
 
-    /// Files written this recently may belong to a song that is playing or a
-    /// download in flight, so clearing leaves them for the next time.
+    /// Files written this recently may belong to a song that is playing, so
+    /// the song-cache clear leaves them for the next time. Only the Qishui
+    /// song-cache clear still uses this window; the temp clear has its own
+    /// much shorter one below, because ten minutes kept every file from a
+    /// playback session and the button could not clean anything right
+    /// after playing.
     static let inUseWindow: TimeInterval = 10 * 60
+
+    /// The temp clear keeps files touched this recently. A download
+    /// write in flight keeps updating its mtime, so anything older
+    /// is not being written right now and is safe to delete.
+    static let tempInUseWindow: TimeInterval = 60
 
     var isBusy: Bool { activeOperation != nil }
 
-    // MARK: - MeloX-style usage, mapped onto Heartbeat's snapshot
+    // MARK: - usage, mapped onto Heartbeat's snapshot
 
     /// Downloaded songs plus auto-cached played songs: both are songs on
-    /// disk, which is what MeloX's "下载与自动缓存" row counts.
+    /// disk, which is what 上游的 "下载与自动缓存" row counts.
     var downloadsBytes: Int64 {
         guard let snapshot else { return 0 }
         return snapshot[.downloads] + snapshot[.musicCache]
     }
 
-    /// URLCache files plus the image cache: MeloX's "网络与图片缓存"
+    /// URLCache files plus the image cache: 上游的 "网络与图片缓存"
     /// clears both together, so they are measured together too.
     var networkCacheBytes: Int64 {
         guard let snapshot else { return 0 }
@@ -86,17 +95,23 @@ final class StorageSpaceModel: ObservableObject {
         snapshot?.appData[.temporary] ?? 0
     }
 
-    /// The download index (index.sqlite + metadata), MeloX's "本地数据库".
+    /// The iOS 26 Lock Screen fullscreen-artwork videos. Zero on macOS,
+    /// where the feature does not exist.
+    var lockScreenArtworkBytes: Int64 {
+        snapshot?.appData[.lockScreenArtwork] ?? 0
+    }
+
+    /// The download index (index.sqlite + metadata), 上游的 "本地数据库".
     var databaseBytes: Int64 {
         snapshot?.appData[.offlineIndex] ?? 0
     }
 
     var totalManagedBytes: Int64 {
-        downloadsBytes + networkCacheBytes + temporaryFilesBytes + databaseBytes
+        downloadsBytes + networkCacheBytes + temporaryFilesBytes + databaseBytes + lockScreenArtworkBytes
     }
 
     var reclaimableCacheBytes: Int64 {
-        networkCacheBytes + temporaryFilesBytes
+        networkCacheBytes + temporaryFilesBytes + lockScreenArtworkBytes
     }
 
     var deviceTotalBytes: Int64? { snapshot?.device?.total }
@@ -144,13 +159,14 @@ final class StorageSpaceModel: ObservableObject {
         return temporaryFilesBytes
     }
 
+    var lockScreenArtworkByteCount: Int64? {
+        guard let snapshot, !snapshot.unavailableCategories.contains(.appData) else { return nil }
+        return lockScreenArtworkBytes
+    }
+
     var databaseByteCount: Int64? {
         guard let snapshot, !snapshot.unavailableCategories.contains(.appData) else { return nil }
         return databaseBytes
-    }
-
-    private var analysisBytes: Int64 {
-        snapshot?.appData[.analysis] ?? 0
     }
 
     func perform(_ action: StorageCleanupAction) async {
@@ -158,26 +174,37 @@ final class StorageSpaceModel: ObservableObject {
         activeOperation = action
         operationMessage = nil
         defer { activeOperation = nil }
+        // Bytes the clear calls actually deleted. The message is
+        // computed after the reload below, but NOT from the snapshot
+        // delta between clear and reload: caches regrow in between,
+        // so the delta under-reports — and a zero or negative delta
+        // used to be reported as "still in use, kept" even when files
+        // had just been deleted. The temp clear keeps recently
+        // touched files and the lock-screen clear spares the video on
+        // screen, so those are already reflected in what the clear
+        // calls return.
+        var cleanedBytes: Int64?
         do {
             switch action {
             case .allCaches:
-                let networkBytes = networkCacheBytes
-                let temporaryBytes = temporaryFilesBytes + analysisBytes
-                try await clearNetworkAndImageCaches()
-                try await clearTemporaryFiles()
-                operationMessage = String(localized: "已清理约 \(ByteCountFormatter.string(fromByteCount: networkBytes + temporaryBytes, countStyle: .file))")
+                let network = try await clearNetworkAndImageCaches()
+                let temporary = try await clearTemporaryFiles()
+                let lockScreen = try await clearLockScreenArtwork()
+                cleanedBytes = network + temporary + lockScreen
             case .networkCache:
-                let byteCount = networkCacheBytes
-                try await clearNetworkAndImageCaches()
-                operationMessage = String(localized: "已清理 \(ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file)) 网络与图片缓存")
+                cleanedBytes = try await clearNetworkAndImageCaches()
             case .temporaryFiles:
-                let byteCount = temporaryFilesBytes + analysisBytes
-                try await clearTemporaryFiles()
-                operationMessage = String(localized: "已清理 \(ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file)) 临时文件")
+                let keptBytes = temporaryFilesBytes
+                let deleted = try await clearTemporaryFiles()
+                operationMessage = deleted > 0
+                    ? String(localized: "已清理 \(ByteCountFormatter.string(fromByteCount: deleted, countStyle: .file)) 临时文件")
+                    : keptBytes > 0
+                        ? String(localized: "没有清理到临时文件，\(ByteCountFormatter.string(fromByteCount: keptBytes, countStyle: .file)) 正在使用，已保留")
+                        : String(localized: "没有可清理的临时文件")
+            case .lockScreenArtwork:
+                cleanedBytes = try await clearLockScreenArtwork()
             case .musicCache:
-                let byteCount = snapshot?[.musicCache] ?? 0
-                try await clearMusicCache()
-                operationMessage = String(localized: "已清理 \(ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file)) 歌曲缓存")
+                cleanedBytes = try await clearMusicCache()
             case .repairDownloads:
                 let result = try await DownloadManager.shared.repairStorage()
                 if result.repairedAnything {
@@ -202,45 +229,93 @@ final class StorageSpaceModel: ObservableObject {
                 operationMessage = String(localized: "已删除 \(count) 首本地歌曲")
             }
             await reload()
+            // The byte-reporting actions get their message here, from
+            // what the clear calls actually deleted. The other actions
+            // already set theirs above.
+            if operationMessage == nil, let cleaned = cleanedBytes {
+                switch action {
+                case .allCaches:
+                    operationMessage = cleaned > 0
+                        ? String(localized: "已清理 \(ByteCountFormatter.string(fromByteCount: cleaned, countStyle: .file))")
+                        : String(localized: "没有可清理的缓存")
+                case .networkCache:
+                    operationMessage = cleaned > 0
+                        ? String(localized: "已清理 \(ByteCountFormatter.string(fromByteCount: cleaned, countStyle: .file)) 网络与图片缓存")
+                        : String(localized: "没有可清理的网络与图片缓存")
+                case .lockScreenArtwork:
+                    operationMessage = cleaned > 0
+                        ? String(localized: "已清理 \(ByteCountFormatter.string(fromByteCount: cleaned, countStyle: .file)) 锁屏封面缓存")
+                        : String(localized: "没有可清理的锁屏封面缓存")
+                case .musicCache:
+                    operationMessage = cleaned > 0
+                        ? String(localized: "已清理 \(ByteCountFormatter.string(fromByteCount: cleaned, countStyle: .file)) 歌曲缓存")
+                        : String(localized: "没有可清理的歌曲缓存")
+                default:
+                    break
+                }
+            }
         } catch {
             errorMessage = error.localizedDescription
             await reload()
         }
     }
 
-    /// MeloX's network-cache clear: the URLCache entries and files, plus the
+    /// network-cache clear: the URLCache entries and files, plus the
     /// image cache (Heartbeat's artwork cache). The song cache and downloads
     /// are deliberately untouched here; they belong to the downloads row.
-    private func clearNetworkAndImageCaches() async throws {
-        try await clearKind(.networkCache)
+    /// Returns the bytes actually deleted, measured around the clear.
+    private func clearNetworkAndImageCaches() async throws -> Int64 {
+        let networkDeleted = try await clearKind(.networkCache)
+        let imagesBefore = Self.allocatedSize(ofDirectory: images.directory)
         try await images.clear()
+        let imagesAfter = Self.allocatedSize(ofDirectory: images.directory)
+        return networkDeleted + max(0, imagesBefore - imagesAfter)
     }
 
-    /// MeloX's temporary-files clear: the tmp folder (keeping files written
-    /// in the last 10 minutes and the Qishui audio folder) plus the AutoMix
-    /// analysis cache, which MeloX clears alongside it.
-    private func clearTemporaryFiles() async throws {
+    /// temporary-files clear: the tmp folder (keeping files touched in the
+    /// last minute and the Qishui audio folder). Returns the bytes
+    /// actually deleted, so the message reports the real result.
+    private func clearTemporaryFiles() async throws -> Int64 {
         try await clearKind(.temporary)
-        try await clearKind(.analysis)
     }
 
-    /// The song cache is not part of MeloX's cleanup set — MeloX's auto-cache
+    /// Lock Screen fullscreen-artwork clear: the cached videos, except the
+    /// one currently showing on the Lock Screen (the store spares it, so
+    /// clearing never drops the video that is playing). No-op on macOS
+    /// and below iOS 26, where the feature does not exist.
+    /// Returns the bytes actually deleted.
+    private func clearLockScreenArtwork() async throws -> Int64 {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            return await LockScreenArtworkStore.shared.clearCache()
+        }
+        #endif
+        return 0
+    }
+
+    /// The song cache is not part of cleanup set — auto-cache
     /// lives in Downloads — but Heartbeat stores it separately, so it gets
     /// its own button. Removes the player cache plus decrypted Qishui audio
     /// older than the in-use window, then refreshes the cached-track list.
-    private func clearMusicCache() async throws {
+    /// Returns the bytes actually deleted, measured around the clear.
+    private func clearMusicCache() async throws -> Int64 {
         do {
             #if os(macOS)
+            let before = await EngineAudioCache.shared.totalUsageBytes()
             await EngineAudioCache.shared.removeAll()
+            let audioDeleted = max(0, before - (await EngineAudioCache.shared.totalUsageBytes()))
             #else
+            let before = Self.allocatedSize(ofDirectory: AudioCache.shared.directory)
             try await AudioCache.shared.clear()
+            let audioDeleted = max(0, before - Self.allocatedSize(ofDirectory: AudioCache.shared.directory))
             #endif
             let cutoff = Date().addingTimeInterval(-Self.inUseWindow)
-            let failed = await Task.detached(priority: .userInitiated) {
+            let (failed, qishuiDeleted) = await Task.detached(priority: .userInitiated) {
                 Self.remove([QishuiAudio.directory], keepingModifiedAfter: cutoff)
             }.value
             if failed { throw StorageCleanupError(message: String(localized: "部分数据未能删除")) }
             await DownloadManager.shared.refreshCachedTracks()
+            return audioDeleted + qishuiDeleted
         } catch let error as StorageCleanupError {
             throw error
         } catch {
@@ -250,24 +325,47 @@ final class StorageSpaceModel: ObservableObject {
 
     /// Deletes one rebuildable kind of app data. Folders are emptied rather
     /// than removed, so stores that created them at launch keep writing.
-    private func clearKind(_ kind: AppDataKind) async throws {
+    /// Returns the bytes actually deleted.
+    private func clearKind(_ kind: AppDataKind) async throws -> Int64 {
         if kind == .networkCache { URLCache.shared.removeAllCachedResponses() }
         let urls = Self.appDataLocations.filter { $0.kind == kind }.map(\.url)
-        let keepAfter: Date? = kind == .temporary ? Date().addingTimeInterval(-Self.inUseWindow) : nil
-        let failed = await Task.detached(priority: .userInitiated) {
+        let keepAfter: Date? = kind == .temporary ? Date().addingTimeInterval(-Self.tempInUseWindow) : nil
+        let (failed, deletedBytes) = await Task.detached(priority: .userInitiated) {
             Self.remove(urls, keepingModifiedAfter: keepAfter, sparing: kind == .temporary ? [QishuiAudio.directory] : [])
         }.value
         if failed { throw StorageCleanupError(message: String(localized: "部分数据未能删除")) }
+        return deletedBytes
     }
 
     /// Empties folders and removes files. With a cutoff, recently written
     /// files are kept, and folders are entered rather than removed whole.
-    nonisolated static func remove(_ urls: [URL], keepingModifiedAfter cutoff: Date? = nil, sparing: [URL] = []) -> Bool {
+    /// Returns whether anything failed, and the bytes actually deleted
+    /// (allocated size, the same measure the storage page shows).
+    nonisolated static func remove(_ urls: [URL], keepingModifiedAfter cutoff: Date? = nil, sparing: [URL] = []) -> (failed: Bool, deletedBytes: Int64) {
         let manager = FileManager.default
         let spared = Set(sparing.map(\.standardizedFileURL.path))
         var failed = false
+        var deletedBytes: Int64 = 0
+        func size(of url: URL) -> Int64 {
+            var isDirectory: ObjCBool = false
+            guard manager.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return 0 }
+            if !isDirectory.boolValue {
+                return Self.allocatedSize(of: url)
+            }
+            var total: Int64 = 0
+            guard let enumerator = manager.enumerator(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: [], errorHandler: nil) else { return total }
+            for case let file as URL in enumerator {
+                if (try? file.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { continue }
+                total += Self.allocatedSize(of: file)
+            }
+            return total
+        }
         func delete(_ target: URL) {
-            do { try manager.removeItem(at: target) } catch {
+            let bytes = size(of: target)
+            do {
+                try manager.removeItem(at: target)
+                deletedBytes += bytes
+            } catch {
                 if (error as NSError).code != NSFileNoSuchFileError { failed = true }
             }
         }
@@ -290,7 +388,34 @@ final class StorageSpaceModel: ObservableObject {
             guard manager.fileExists(atPath: url.path, isDirectory: &isDirectory) else { continue }
             if isDirectory.boolValue { empty(url) } else { delete(url) }
         }
-        return failed
+        return (failed, deletedBytes)
+    }
+
+    /// One file's allocated size, the same measure the storage reader
+    /// shows, so a clear reports the same number the row drops by.
+    nonisolated private static func allocatedSize(of url: URL) -> Int64 {
+        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .fileSizeKey]
+        let values = try? url.resourceValues(forKeys: keys)
+        return Int64(max(0, values?.totalFileAllocatedSize ?? values?.fileAllocatedSize ?? values?.fileSize ?? 0))
+    }
+
+    /// Allocated bytes under a file or directory (0 when it does not
+    /// exist), the same measure the storage reader shows. Used to
+    /// measure what a clear actually removed, around the clear itself.
+    nonisolated static func allocatedSize(ofDirectory url: URL) -> Int64 {
+        let manager = FileManager.default
+        var isDirectory: ObjCBool = false
+        guard manager.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return 0 }
+        if !isDirectory.boolValue { return allocatedSize(of: url) }
+        var total: Int64 = 0
+        guard let enumerator = manager.enumerator(
+            at: url, includingPropertiesForKeys: [.isDirectoryKey], options: [], errorHandler: nil
+        ) else { return total }
+        for case let file as URL in enumerator {
+            if (try? file.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { continue }
+            total += allocatedSize(of: file)
+        }
+        return total
     }
 
     func reload() async {
@@ -314,6 +439,7 @@ enum StorageCleanupAction: String, Identifiable {
     case allCaches
     case networkCache
     case temporaryFiles
+    case lockScreenArtwork
     case musicCache
     case repairDownloads
     case optimizeDatabase
@@ -325,6 +451,7 @@ enum StorageCleanupAction: String, Identifiable {
         case .allCaches: String(localized: "清理所有可重建缓存？")
         case .networkCache: String(localized: "清理网络与图片缓存？")
         case .temporaryFiles: String(localized: "清理临时播放文件？")
+        case .lockScreenArtwork: String(localized: "清理锁屏封面缓存？")
         case .musicCache: String(localized: "清理歌曲缓存？")
         case .repairDownloads: String(localized: "修复下载存储？")
         case .optimizeDatabase: String(localized: "压缩本地数据库？")
@@ -342,9 +469,15 @@ enum StorageCleanupAction: String, Identifiable {
 
     var confirmationMessage: String {
         switch self {
-        case .allCaches: String(localized: "将清除可重新生成的网络、图片和非活动临时文件，不会影响收藏、账号数据或播放队列。")
+        case .allCaches:
+            #if os(iOS)
+            String(localized: "将清除可重新生成的网络、图片、锁屏封面和非活动临时文件，不会影响收藏、账号数据或播放队列。")
+            #else
+            String(localized: "将清除可重新生成的网络、图片和非活动临时文件，不会影响收藏、账号数据或播放队列。")
+            #endif
         case .networkCache: String(localized: "封面和网络响应会在之后使用时重新获取。")
-        case .temporaryFiles: String(localized: "将清理自动混音分析、歌词附件等临时内容；正在使用的文件会保留或按需重新生成。")
+        case .temporaryFiles: String(localized: "将清理歌词附件等临时内容；正在使用的文件会保留或按需重新生成。")
+        case .lockScreenArtwork: String(localized: "将删除已缓存的锁屏全屏封面视频，之后播放时会按需重新生成；正在锁屏上显示的封面不会被删除。")
         case .musicCache: String(localized: "将清除最近播放歌曲的本地缓存，不含已下载歌曲；之后播放时会重新获取。")
         case .repairDownloads: String(localized: "将清除缺失的下载记录与未登记的文件，不会删除正常下载。")
         case .optimizeDatabase: String(localized: "将回收已删除记录留下的空间，不会删除任何数据。")

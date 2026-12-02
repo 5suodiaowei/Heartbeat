@@ -45,7 +45,7 @@ enum UnblockResolver {
         let allowOfficial = SettingsManager.officialSourceEnabled
         let usable = parallelSources.filter { $0.id.isImported || allowOfficial }
             .filter { $0.id != origin && !excluded.contains($0.id) }
-        let ordered = await order(usable)
+        let ordered = await order(usable, officialFirst: allowOfficial)
 
         var attempted = Set<AudioSourceID>()
         var failureReason: Error?
@@ -78,16 +78,18 @@ enum UnblockResolver {
         return AudioQualityOption.unified(options)
     }
 
-    /// Imported sources first; then platforms with a saved account
-    /// before anonymous ones.
-    private static func order(_ sources: [any UnblockSource]) async -> [any UnblockSource] {
+    /// Official source on: platforms with a saved account first, then
+    /// imported sources, then anonymous ones. Off: only imported sources
+    /// reach here, so the order is unchanged.
+    private static func order(_ sources: [any UnblockSource], officialFirst: Bool) async -> [any UnblockSource] {
         var signedIn: [any UnblockSource] = []
         var anonymous: [any UnblockSource] = []
         for source in sources {
             if source.id.isImported { continue }
             if await source.isSignedIn() { signedIn.append(source) } else { anonymous.append(source) }
         }
-        return sources.filter { $0.id.isImported } + signedIn + anonymous
+        let imported = sources.filter { $0.id.isImported }
+        return officialFirst ? signedIn + imported + anonymous : imported + signedIn + anonymous
     }
 
     private enum State { case pending, failed, found(UnblockStream) }

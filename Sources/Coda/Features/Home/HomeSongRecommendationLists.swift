@@ -146,7 +146,7 @@ final class HomeSongSuggestionsModel: ObservableObject {
         isSongLoading = true
         defer { if songGeneration == request { isSongLoading = false } }
         do {
-            let tracks = try await NeteaseAPI.similarSongs(id: track.id, limit: 12)
+            let tracks = try await NeteaseAPI.similarSongs(id: track.id, limit: 30)
             guard !Task.isCancelled, songGeneration == request else { return }
             seed = track
             songTracks = HomeSongSuggestionSelection.select([tracks], excluding: Set([track.id]))
@@ -181,7 +181,7 @@ final class HomeSongSuggestionsModel: ObservableObject {
         }
         guard let source else { return (nil, [], false) }
         do {
-            return (source, try await NeteaseAPI.similarSongs(id: source.id, limit: 12), false)
+            return (source, try await NeteaseAPI.similarSongs(id: source.id, limit: 30), false)
         } catch {
             return (source, [], true)
         }

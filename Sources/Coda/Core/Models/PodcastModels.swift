@@ -1,6 +1,6 @@
 import Foundation
 
-/// NetEase DJ radio (podcast) models, ported from MeloX's PodcastModels.
+/// NetEase DJ radio (podcast) models, ported from PodcastModels.
 /// The djradio endpoints are NetEase-only, so the podcast card only shows
 /// on the NetEase platform; other platforms never see these types.
 struct PodcastHost: Codable, Hashable, Identifiable {
@@ -252,7 +252,7 @@ extension Track {
     /// Build the playable track for a DJ program: the program's mainSong id
     /// carries the audio, while the name / host / radio are the program's own,
     /// so the player shows the episode (not the raw song record).
-    /// Mirrors MeloX's `PodcastProgram.playbackSong`.
+    /// Mirrors `PodcastProgram.playbackSong`.
     static func podcastPlaybackTrack(for program: PodcastProgram) -> Track? {
         guard let song = program.mainSong, song.id > 0 else { return nil }
         let hostName = program.host?.nickname.podcastNonempty ?? program.radio.name

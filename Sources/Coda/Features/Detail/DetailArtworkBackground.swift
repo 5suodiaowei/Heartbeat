@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Adapted from MeloX ArtworkAccentColorProvider.swift and PlaylistDetailContent.swift
+// Adapted from upstream ArtworkAccentColorProvider.swift and PlaylistDetailContent.swift
 // at 9c2f87b57b54ddbab76a4a53736f4840719a0947 (GPL-3.0-only).
-// Copyright MeloX contributors. See ThirdPartyNotices/MeloX.md.
+// Copyright upstream contributors. See ThirdPartyNotices/MeloX.md.
 import SwiftUI
 import CoreImage
 import CoreImage.CIFilterBuiltins

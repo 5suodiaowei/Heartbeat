@@ -44,7 +44,7 @@ struct HomeBrowseView: View {
                         }
                     case .artists:
                         ForEach(artists) { artist in
-                            NavigationLink(value: Destination.artist(artist.id)) {
+                            NavigationLink(value: Destination.artist(artist.id, artist.name)) {
                                 VStack(spacing: Theme.Spacing.small) {
                                     CachedAsyncImage(url: artist.picUrl?.resizedImageURL(384), animated: false)
                                         .aspectRatio(1, contentMode: .fit)

@@ -2,7 +2,7 @@ import AVFoundation
 import CryptoKit
 import Foundation
 
-// Protocol flow referenced from MeloX/Core/Cloud and Core/Networking at
+// Protocol flow referenced from upstream/Core/Cloud and Core/Networking at
 // 9c2f87b57b54ddbab76a4a53736f4840719a0947 (GPL-3.0-only).
 extension NeteaseAPI {
     /// Keep every stage bound to the login that selected the file.

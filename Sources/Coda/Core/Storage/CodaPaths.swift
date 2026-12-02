@@ -35,6 +35,14 @@ enum CodaPaths {
             .appendingPathComponent(identifier, isDirectory: true)
     }
 
+    /// The iOS 26 Lock Screen fullscreen-artwork videos, cached by
+    /// `LockScreenArtworkStore` and measured/cleared by the storage page.
+    /// iOS only in practice; the folder is simply never written on macOS.
+    static var lockScreenArtworks: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("LockScreenArtworks", isDirectory: true)
+    }
+
     static var storageRoots: [URL] {
         if isOfflineUITest { return [applicationSupport] }
         #if os(iOS)

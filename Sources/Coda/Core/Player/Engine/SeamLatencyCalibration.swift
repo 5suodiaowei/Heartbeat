@@ -20,7 +20,7 @@ import Foundation
 /// The number is not a constant of the software. It depends on the device's
 /// buffer size and sample rate, so it is stored, defaulted to the field value,
 /// and then *re-measured by every seam that plays* — see `SeamOffsetMeter`.
-/// A manual pin (`AutoMixOverrides.headLatencyCompensationMS`) overrides it
+/// A manual pin (via `setHeadLatencyPin`) overrides it
 /// outright, for the A/B that has to hold one regime still.
 struct SeamLatencyCalibration: Codable, Equatable, Sendable {
 

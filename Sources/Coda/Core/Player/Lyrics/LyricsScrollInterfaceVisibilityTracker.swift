@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Adapted from MeloX, GPL-3.0-only. See ThirdPartyNotices/MeloX.md.
+// Adapted from upstream, GPL-3.0-only. See ThirdPartyNotices/MeloX.md.
 import CoreGraphics
 
 struct LyricsScrollInterfaceVisibilityTracker {

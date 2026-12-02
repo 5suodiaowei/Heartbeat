@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Synchronization loop adapted from MeloX NowPlayingLyricSynchronizer.
+// Synchronization loop adapted from upstream NowPlayingLyricSynchronizer.
 // See ThirdPartyNotices/MeloX.md for source revision and integration changes.
 import Combine
 import Foundation

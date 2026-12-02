@@ -16,6 +16,11 @@ final class AccountStore: ObservableObject {
     @Published var isBootstrapped = false
 
     var isLoggedIn: Bool { hasAuthCookie && profile != nil }
+    /// NetEase login, independent of the platform tab currently open.
+    /// Listen Together is NetEase-only: its page must not show
+    /// "needs login" just because the user is browsing the QQ tab
+    /// while logged into NetEase.
+    var isNeteaseLoggedIn: Bool { NeteaseClient.shared.isLoggedIn }
     private var currentAuthenticationFingerprint: String? {
         if provider == .netease { return NeteaseClient.shared.authenticationFingerprint }
         guard hasAuthCookie else { return nil }

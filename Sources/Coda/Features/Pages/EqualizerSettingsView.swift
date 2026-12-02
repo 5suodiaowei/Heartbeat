@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Adapted from MeloX a41ea0e1 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
-// MeloX reads its strings from L10n; the copy here is written out in Chinese.
+// Adapted from upstream a41ea0e1 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
+// Upstream reads its strings from L10n; the copy here is written out in Chinese.
 
 import SwiftUI
 
 #if os(iOS)
-/// 10-band graphic equalizer page, following MeloX's `EqualizerSettingsView`.
+/// 10-band graphic equalizer page, following `EqualizerSettingsView`.
 /// The curve applies live: the player observes the preferences and moves the
 /// deck's EQ gains, so dragging a slider changes the sound of the song that
 /// is already playing.

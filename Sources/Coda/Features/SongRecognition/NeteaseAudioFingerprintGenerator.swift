@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Adapted from MeloX 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
-// The afp.js / afp.wasm.js runtime is copied verbatim from MeloX (itself
+// Adapted from Upstream 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
+// The afp.js / afp.wasm.js runtime is copied verbatim from upstream (itself
 // from NeteaseCloudMusicApi). The only change is resource lookup: the
 // CodaCore SPM bundle is tried first (same pattern as
-// QishuiPassportSession), then MeloX's Bundle.main candidates.
+// QishuiPassportSession), then Bundle.main candidates.
 
 import Foundation
 @preconcurrency import WebKit
@@ -12,6 +12,7 @@ enum NeteaseAudioFingerprintError: LocalizedError {
     case resourcesMissing
     case runtimeFailed(String)
     case invalidResult
+    case timedOut
 
     var errorDescription: String? {
         switch self {
@@ -21,6 +22,8 @@ enum NeteaseAudioFingerprintError: LocalizedError {
             String(localized: "指纹生成失败：\(message)")
         case .invalidResult:
             String(localized: "指纹无效")
+        case .timedOut:
+            String(localized: "指纹生成超时")
         }
     }
 }
@@ -34,11 +37,131 @@ final class NeteaseAudioFingerprintGenerator:
         CheckedContinuation<Void, Error>?
     private var isPrepared = false
 
+    // In-flight generation state. All of it is MainActor-isolated and
+    // every access runs on the MainActor — the work/timeout tasks are
+    // created as `@MainActor` tasks and cancellation hops back via a
+    // `@MainActor` task — so no lock is needed and no local `finished`
+    // flag is shared between tasks (the old shape). Each generation
+    // carries its own id, so a previous attempt's work or timeout
+    // firing late can never resume a newer generation.
+    private var generationID = 0
+    private var generationContinuation:
+        CheckedContinuation<String, Error>?
+    private var generationWorkTask: Task<Void, Never>?
+    private var generationFinished = false
+
+    // Same bound as the NetEase client's network requests
+    // (timeoutIntervalForRequest = 15). Generating a fingerprint
+    // from a clip of at most 15s normally takes well under a second;
+    // the timeout only fires when the WKWebView process is suspended,
+    // e.g. while the app is backgrounded in another app.
+    private static let generationTimeout = Duration.seconds(15)
+
     func generate(from samples: [Float]) async throws -> String {
         guard !samples.isEmpty else {
             throw NeteaseAudioFingerprintError.invalidResult
         }
 
+        // Race the whole generation — one-off runtime preparation
+        // plus the JS call — against the timeout. Both awaits can
+        // hang forever when the WebKit process is suspended while
+        // the app is backgrounded, and a TaskGroup would not help:
+        // it waits for its children, and a child suspended in the
+        // JS call never returns even when cancelled. The loser of
+        // this race is discarded by generation id, so the timeout
+        // actually unblocks the recognition loop.
+        //
+        // Cancelling the awaiting task is responsive too: it cancels
+        // the work task and tears the preparation down instead of
+        // waiting out the 15s timeout. Either way the preparation is
+        // reset (`isPrepared = false`, webView discarded), so the next
+        // recognition re-prepares cleanly instead of taking the
+        // `isPrepared` shortcut into a nil webView and failing with
+        // "指纹无效" on every retry until the app restarts.
+        generationID &+= 1
+        let currentGeneration = generationID
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                generationContinuation = continuation
+                generationFinished = false
+                generationWorkTask = Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    do {
+                        let fingerprint = try await generateUntimed(
+                            from: samples
+                        )
+                        finishGeneration(
+                            .success(fingerprint),
+                            generation: currentGeneration
+                        )
+                    } catch {
+                        finishGeneration(
+                            .failure(error),
+                            generation: currentGeneration
+                        )
+                    }
+                }
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: Self.generationTimeout)
+                    guard let self else { return }
+                    guard currentGeneration == generationID,
+                          !generationFinished else { return }
+                    generationWorkTask?.cancel()
+                    cancelPreparation()
+                    finishGeneration(
+                        .failure(NeteaseAudioFingerprintError.timedOut),
+                        generation: currentGeneration
+                    )
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.cancelGeneration(currentGeneration)
+            }
+        }
+    }
+
+    /// Resumes the awaiting `generate` exactly once. A stale
+    /// generation (a previous attempt's work or timeout firing after
+    /// a newer generation started) is ignored by id.
+    private func finishGeneration(
+        _ result: Result<String, Error>,
+        generation: Int
+    ) {
+        guard generation == generationID,
+              !generationFinished,
+              let continuation = generationContinuation else {
+            return
+        }
+        generationFinished = true
+        generationContinuation = nil
+        generationWorkTask = nil
+        switch result {
+        case .success(let fingerprint):
+            continuation.resume(returning: fingerprint)
+        case .failure(let error):
+            continuation.resume(throwing: error)
+        }
+    }
+
+    /// Tears an in-flight generation down: the work task is cancelled
+    /// and the preparation is reset, so the next recognition starts
+    /// from a clean preparation instead of failing with "指纹无效".
+    /// No-op for a stale or already finished generation.
+    private func cancelGeneration(_ generation: Int) {
+        guard generation == generationID,
+              !generationFinished else {
+            return
+        }
+        generationWorkTask?.cancel()
+        cancelPreparation()
+        finishGeneration(
+            .failure(CancellationError()),
+            generation: generation
+        )
+    }
+
+    private func generateUntimed(from samples: [Float]) async throws -> String {
         try await prepare()
         try Task.checkCancellation()
         guard let webView else {
@@ -207,6 +330,12 @@ final class NeteaseAudioFingerprintGenerator:
     }
 
     private func cancelPreparation() {
+        // The preparation is gone with the webView, so the prepared
+        // flag goes with it: otherwise the next generate() takes the
+        // `isPrepared` shortcut, finds a nil webView and fails with
+        // "指纹无效" on every retry until the app restarts. This is
+        // what the timeout and cancel paths both go through.
+        isPrepared = false
         webView?.stopLoading()
         webView = nil
         finishPreparation(.failure(CancellationError()))

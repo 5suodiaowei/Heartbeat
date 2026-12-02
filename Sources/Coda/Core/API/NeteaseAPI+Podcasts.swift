@@ -1,6 +1,6 @@
 import Foundation
 
-/// NetEase DJ radio (podcast) endpoints, ported from MeloX's
+/// NetEase DJ radio (podcast) endpoints, ported from 
 /// `NeteaseAPI+Podcasts.swift`. Each route and parameter mirrors the
 /// corresponding @neteaseapireborn/api dj_* module, which uses weapi.
 /// NetEase-only: every call requires the NetEase platform.
@@ -102,7 +102,7 @@ extension NeteaseAPI {
 
     /// weapi first; a few weapi routes come back HTTP 200 with an empty body
     /// over CFNetwork, so a decode failure retries the same route over eapi.
-    /// Same fallback MeloX uses in its podcastRequest.
+    /// Same fallback upstream uses in its podcastRequest.
     private static func podcastRequest<T: Decodable>(_ type: T.Type, _ path: String,
                                                      _ payload: [String: Any] = [:]) async throws -> T {
         try MusicProviderContext.shared.requireNetease()

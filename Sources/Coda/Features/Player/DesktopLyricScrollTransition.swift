@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Adapted from MeloX DesktopLyricsScrollView, AppleMusicLyricsLinePositionPlanner,
+// Adapted from upstream DesktopLyricsScrollView, AppleMusicLyricsLinePositionPlanner,
 // AppleMusicLyricsDynamicSpring, and LyricMovementTransition at 09713edb847a.
 // See ThirdPartyNotices/MeloX.md.
 #if os(macOS)
@@ -77,7 +77,7 @@ struct DesktopLyricScrollTransition {
             let startY = initialY[index] ?? frame.minY + originOffset
             let offset = startY - (frame.minY + scrollOffset)
             guard offset != 0 else { return nil }
-            // MeloX counts stagger slots from the previously positioned line
+            // Upstream counts stagger slots from the previously positioned line
             // when it is still mounted in either viewport.
             let lineOrder = originOrder.map { reverse ? $0 - order : order - $0 }
                 ?? (reverse ? participating.count - 1 - order : order)

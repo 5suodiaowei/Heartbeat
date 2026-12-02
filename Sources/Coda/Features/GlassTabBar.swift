@@ -205,7 +205,7 @@ struct IOSMiniPlayerBar: View {
         }
     }
 
-    // Cover, type, control sizes and spacing follow MeloX's iOS mini player.
+    // Cover, type, control sizes and spacing follow iOS mini player.
     private var content: some View {
         HStack(spacing: presentation.isInline ? 8 : 10) {
             Button(action: showNowPlaying) {
@@ -246,7 +246,7 @@ struct IOSMiniPlayerBar: View {
                 )
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
                 .shadow(color: .black.opacity(0.15), radius: 4, y: 1)
-                // Anchor for the iMusic player cover: the player expands
+                // Anchor for the player cover: the player expands
                 // from this artwork and collapses back into it.
                 .background {
                     #if os(iOS)

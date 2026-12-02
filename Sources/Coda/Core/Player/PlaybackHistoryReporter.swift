@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Playback submission sequencing adapted from MeloX a41ea0e1 (GPL-3.0-only).
+// Playback submission sequencing adapted from upstream a41ea0e1 (GPL-3.0-only).
 // See ThirdPartyNotices/MeloX.md.
 import Foundation
 import os.log

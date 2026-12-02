@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Adapted from MeloX a41ea0e1 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
-// MeloX's version uses the @Observable macro; this one is an ObservableObject
+// Adapted from upstream a41ea0e1 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
+// The upstream version uses the @Observable macro; this one is an ObservableObject
 // so it works on the iOS 16 deployment target.
 
 import Foundation
@@ -110,7 +110,7 @@ enum AudioEqualizerPreset: String, CaseIterable, Identifiable {
         }
     }
 
-    /// (preamp, per-band gains in band order). Values copied from MeloX.
+    /// (preamp, per-band gains in band order). Values copied from upstream.
     var values: (preamp: Double, gains: [Double])? {
         switch self {
         case .flat:

@@ -583,8 +583,6 @@
 "设置与其他" = "Settings & Other";
 "已打开歌单与平台曲库目录的本地副本，用于加快加载和离线浏览。删除后联网时重新获取。" = "Local copies of opened playlists and platform catalogs, for faster loading and offline browsing. Fetched again when online.";
 "系统保存的接口响应。删除后部分页面首次加载会稍慢。" = "Server responses saved by the system. Some pages may load more slowly the first time after deleting.";
-"自动混音为播放过的歌曲计算的节拍与响度分析。删除后在需要时重新分析。" = "Beat and loudness analysis AutoMix computed for played songs. Re-analyzed when needed.";
-"已停用的增强过渡曾下载的模型文件，可放心删除。" = "Model files downloaded for the retired enhanced transitions. Safe to delete.";
 "播放过渡采样、调试记录与登录诊断，仅用于排查问题。" = "Transition captures, debug traces, and sign-in diagnostics, used only for troubleshooting.";
 "已下载歌曲的索引、歌词与封面，删除下载时一并移除。" = "Index, lyrics, and artwork for downloaded songs, removed along with the downloads.";
 "登录凭据、账号信息与设备标识，退出登录后删除。" = "Sign-in credentials, account info, and device identifier, removed when you sign out.";

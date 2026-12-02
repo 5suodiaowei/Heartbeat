@@ -646,6 +646,7 @@ final class FluidBackgroundNativeView: PlatformView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
     deinit {
+        if running { AudioSpectrum.releaseSpectrum() }
         NotificationCenter.default.removeObserver(self)
         link?.invalidate()
         initialization?.cancel()
@@ -679,6 +680,9 @@ final class FluidBackgroundNativeView: PlatformView {
         }
         let redraw = self.running != running || self.increasedContrast != increasedContrast
             || self.reducedMotion != reduceMotion || (reduceMotion && targetDark != (dark ? 1 : 0))
+        if running != self.running {
+            if running { AudioSpectrum.demandSpectrum() } else { AudioSpectrum.releaseSpectrum() }
+        }
         self.running = running
         self.reducedMotion = reduceMotion
         self.increasedContrast = increasedContrast

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Adapted from MeloX a41ea0e1 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
+// Adapted from upstream a41ea0e1 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
 #if os(iOS) || CODA_STREAMING_TESTS
 @preconcurrency import AVFoundation
 

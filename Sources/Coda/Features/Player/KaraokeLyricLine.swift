@@ -198,6 +198,13 @@ final class KaraokeLineView: NSView {
             } else {
                 stopDisplayLink()
             }
+        } else if playing, displayLink == nil {
+            // The link only (re)starts on a playing transition. If it
+            // stopped for another reason (window detached, backgrounded)
+            // while playing stayed true, it never came back and the wipe
+            // froze with the line lit whole. Restart it whenever playing
+            // is true and the link is gone.
+            startDisplayLink()
         }
         // A running display link already redraws whenever the wipe moves.
         if typesettingChanged || playingChanged || revisionChanged || !playing { needsDisplay = true }
@@ -315,6 +322,13 @@ final class KaraokeLineView: UIView {
             } else {
                 stopDisplayLink()
             }
+        } else if playing, displayLink == nil {
+            // The link only (re)starts on a playing transition. If it
+            // stopped for another reason (window detached, backgrounded)
+            // while playing stayed true, it never came back and the wipe
+            // froze with the line lit whole. Restart it whenever playing
+            // is true and the link is gone.
+            startDisplayLink()
         }
         // A running display link already redraws whenever the wipe moves.
         if typesettingChanged || playingChanged || revisionChanged || !playing { setNeedsDisplay() }

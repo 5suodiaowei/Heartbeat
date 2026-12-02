@@ -333,6 +333,19 @@ actor ImageCache {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
+    /// Whether waiting for this image would be cheap or shared: it is
+    /// already in memory, or another caller is already fetching it. A
+    /// lock-screen fetch uses this to decide whether to wait for the
+    /// player page's small cover first — starting a fresh 768px download
+    /// just to wait for it, when nothing is showing that cover, only
+    /// delays the fullscreen artwork. (A disk-cached cover is not
+    /// counted: the player page loads it from disk in milliseconds, so
+    /// skipping the wait starves nothing.)
+    func isCachedOrInflight(_ url: URL) async -> Bool {
+        if cachedImage(for: url) != nil { return true }
+        return inflight[url.absoluteString]?.generation == generation
+    }
+
     /// Synchronous in-memory lookup — safe off the actor (`NSCache` is
     /// thread-safe). Returns nil unless the image is resident in memory; use
     /// `image(for:)` for disk/network loads.

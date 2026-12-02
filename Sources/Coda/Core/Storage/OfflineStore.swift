@@ -297,7 +297,7 @@ actor OfflineStore {
         }
     }
 
-    /// Re-run the open-time self-healing on demand (MeloX's "修复下载存储"):
+    /// Re-run the open-time self-healing on demand (上游的 "修复下载存储"):
     /// recover interrupted verifications, discard deletion tombstones and
     /// partial files, drop unretained records whose files are gone, and
     /// delete audio/staging files with no record.

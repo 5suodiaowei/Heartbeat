@@ -5,10 +5,10 @@ enum StorageCategory: String, CaseIterable, Hashable {
 }
 
 /// What sits inside the "应用数据" total.
-/// MeloX-style storage page measures and clears by category, so the old
+/// storage page measures and clears by category, so the old
 /// per-row deletable flags are gone.
 enum AppDataKind: String, CaseIterable, Hashable {
-    case temporary, library, networkCache, analysis, models, diagnostics, offlineIndex, account, application, other
+    case temporary, library, networkCache, diagnostics, offlineIndex, account, application, lockScreenArtwork, other
 }
 
 struct AppDataLocation: Hashable {
@@ -36,7 +36,6 @@ struct StorageUsageSnapshot {
     var measuredAt = Date()
 
     subscript(_ category: StorageCategory) -> Int64 { bytes[category] ?? 0 }
-    var appBytes: Int64 { bytes.values.reduce(0, +) }
 }
 
 /// Scans only the app's own roots and bundle, never the global Caches folder.

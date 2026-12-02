@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Adapted from youshen2/MeloX NowPlayingPortraitArtwork.swift at
+// Adapted from youshen2/upstream NowPlayingPortraitArtwork.swift at
 // 09713edb847a0f0a3515a34f779cc630d4fe5985. See ThirdPartyNotices/MeloX.md.
 import SwiftUI
 

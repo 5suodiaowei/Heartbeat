@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Adapted from youshen2/MeloX, commit a41ea0e1e1fa69fb543d827b853fe3aff5420951.
-// Source: MeloX/Core/Lyrics/LyricModels.swift
+// Adapted from youshen2/upstream, commit a41ea0e1e1fa69fb543d827b853fe3aff5420951.
+// Source: upstream/Core/Lyrics/LyricModels.swift
 // Adapted for integration with Coda. See ThirdPartyNotices/MeloX.md.
 import Foundation
 
@@ -192,7 +192,16 @@ struct TimedLyricLine: Identifiable, Hashable, Sendable {
         let characters = Array(text)
         guard !characters.isEmpty else { return [] }
 
-        let characterDuration = duration / Double(characters.count)
+        // LRC's duration is only the gap until the next line replaces
+        // this one — the line itself may be sung in a fraction of it,
+        // with silence after. Spreading the wipe across the whole gap
+        // crawls through that silence, so cap the wipe at the
+        // conservative sung-content estimate (LyricVocalDurationEstimator
+        // documents this as a sung tail, not a display duration): once
+        // the last pseudo syllable ends, the line stays fully lit until
+        // the next line starts instead of wiping through the gap.
+        let sungDuration = min(duration, LyricVocalDurationEstimator.estimatedDuration(for: text))
+        let characterDuration = sungDuration / Double(characters.count)
         return characters.enumerated().map { index, character in
             let startTime = time + Double(index) * characterDuration
             return LyricSyllable(

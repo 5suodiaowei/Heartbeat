@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Adapted from MeloX 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
-// MeloX's version reads `AppSettings` from the environment; this one
+// Adapted from Upstream 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
+// The upstream version reads `AppSettings` from the environment; this one
 // reads the preferences object owned by Heartbeat's `SettingsManager`.
-// Sections, ranges and copy are MeloX's.
+// Sections, ranges and copy are .
 
 import SwiftUI
 

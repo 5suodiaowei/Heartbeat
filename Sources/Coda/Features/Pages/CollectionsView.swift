@@ -74,7 +74,7 @@ struct CollectionsView: View {
                         } else {
                             CardGrid(minWidth: 140, fixedColumnWidth: false) {
                                 ForEach(account.likedArtists) { artist in
-                                    NavigationLink(value: Destination.artist(artist.id)) {
+                                    NavigationLink(value: Destination.artist(artist.id, artist.name)) {
                                         ProfileDetailArtistCardBody(artist: artist)
                                     }
                                     .buttonStyle(.interactiveCard)
@@ -165,7 +165,7 @@ struct LibrarySectionView: View {
                             }
                         case .artists:
                             ForEach(account.likedArtists) { artist in
-                                NavigationLink(value: Destination.artist(artist.id)) {
+                                NavigationLink(value: Destination.artist(artist.id, artist.name)) {
                                     ProfileDetailArtistCardBody(artist: artist)
                                 }.buttonStyle(.interactiveCard)
                             }

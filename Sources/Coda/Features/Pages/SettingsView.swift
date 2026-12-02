@@ -72,17 +72,10 @@ struct SettingsView: View {
                 #if DEBUG
                 TemporarySettingsSection(showOnboarding: { showsOnboardingPreview = true })
                 #endif
-                #if os(macOS)
-
-                AutoMixSettingsSection()
-                #endif
 
                 Section("音源") {
                     Toggle("官方源", isOn: $settings.enableOfficialSource)
-                    Text("关闭：使用自定义音源\n开启：使用当前选中帐号的官方源")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                    Text("部分歌曲需官方会员")
+                    Text("开启后优先走官方源\n部分歌曲需官方会员")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -141,7 +134,7 @@ struct SettingsView: View {
                         HStack {
                             Label("存储详情", systemImage: "internaldrive")
                             Spacer()
-                            Text(storageModel.snapshot.map { ByteCountFormatter.string(fromByteCount: $0.appBytes, countStyle: .file) } ?? "—")
+                            Text(storageModel.snapshot.map { _ in ByteCountFormatter.string(fromByteCount: storageModel.totalManagedBytes, countStyle: .file) } ?? "—")
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
                         }

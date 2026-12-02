@@ -439,9 +439,10 @@ struct PlayerTransportControls: View {
     /// The split player lets glyphs grow with its cover.
     var maxGlyphScale: CGFloat = 1
     /// Hide the shuffle/repeat edge buttons, leaving clear slots so
-    /// previous/play/next stay centred in slots 2-4. The landscape
-    /// player drops the edges; portrait and the split/compact layouts
-    /// keep them.
+    /// previous/play/next stay centred in slots 2-4. Every layout
+    /// currently keeps the edges shown, landscape included — the
+    /// flag only exists for a caller that needs the centred
+    /// three-button row.
     var showsEdgeButtons: Bool = true
 
     private var glyphScale: CGFloat { min(maxGlyphScale, width / 280) }

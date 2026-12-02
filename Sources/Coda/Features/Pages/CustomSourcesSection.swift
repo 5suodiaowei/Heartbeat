@@ -91,6 +91,7 @@ struct CustomSourcesSection: View {
     #else
     private let isReordering = false
     #endif
+    @State private var isImportExpanded = false
     @State private var dragging: String?
     /// Where the current drag began: the row's index and height.
     @State private var dragStart: (index: Int, height: CGFloat)?
@@ -111,30 +112,27 @@ struct CustomSourcesSection: View {
             .onMove { store.move(fromOffsets: $0, toOffset: $1) }
             #endif
             .onDelete { offsets in
-                offsets.map { store.sources[$0] }.forEach { store.remove($0.id) }
+                // 滑动删除也先弹“删除音源？”确认，和右键菜单里的删除走同一道确认。
+                // 这个列表一次只删一行（滑动或编辑模式下的减号），所以直接复用
+                // 单条的确认框；多行时（这个列表没有多选入口）保持原来的直接删除，
+                // 不悄悄丢掉没确认的行。
+                let targets = offsets.map { store.sources[$0] }
+                if targets.count == 1, let source = targets.first {
+                    presentation.pendingDeletion = source
+                } else {
+                    targets.forEach { store.remove($0.id) }
+                }
             }
 
-            Button { presentation.showsFileImporter = true } label: {
-                actionLabel("从文件导入", systemImage: "doc.badge.plus")
-            }
-            .modifier(AccountActionStyle())
-            Button {
-                presentation.link = ""
-                presentation.showsLinkPrompt = true
+            // 不管有没有导入音源，都缩成“展开”，点开再看这四个入口。
+            DisclosureGroup(isExpanded: $isImportExpanded) {
+                importActions
             } label: {
-                actionLabel("从链接导入", systemImage: "link.badge.plus")
+                Text("展开")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }
-            .modifier(AccountActionStyle())
-            Button { presentation.exportToClipboard() } label: {
-                actionLabel("导出音源到剪贴板", systemImage: "square.and.arrow.up")
-            }
-            .modifier(AccountActionStyle())
-            .disabled(store.sources.isEmpty)
-            Button { presentation.importFromClipboard() } label: {
-                actionLabel("从剪贴板导入音源", systemImage: "square.and.arrow.down")
-            }
-            .modifier(AccountActionStyle())
-            if presentation.isImporting { ProgressView("正在导入音源…") }
+            .animation(.easeInOut(duration: 0.3), value: isImportExpanded)
         } header: {
             HStack {
                 Text("自定义音源")
@@ -158,6 +156,31 @@ struct CustomSourcesSection: View {
             if count < 2 { setReordering(false) }
         }
         #endif
+    }
+
+    @ViewBuilder
+    private var importActions: some View {
+        Button { presentation.showsFileImporter = true } label: {
+            actionLabel("从文件导入", systemImage: "doc.badge.plus")
+        }
+        .modifier(AccountActionStyle())
+        Button {
+            presentation.link = ""
+            presentation.showsLinkPrompt = true
+        } label: {
+            actionLabel("从链接导入", systemImage: "link.badge.plus")
+        }
+        .modifier(AccountActionStyle())
+        Button { presentation.exportToClipboard() } label: {
+            actionLabel("导出音源到剪贴板", systemImage: "square.and.arrow.up")
+        }
+        .modifier(AccountActionStyle())
+        .disabled(store.sources.isEmpty)
+        Button { presentation.importFromClipboard() } label: {
+            actionLabel("从剪贴板导入音源", systemImage: "square.and.arrow.down")
+        }
+        .modifier(AccountActionStyle())
+        if presentation.isImporting { ProgressView("正在导入音源…") }
     }
 
     private func actionLabel(_ title: LocalizedStringKey, systemImage: String) -> some View {

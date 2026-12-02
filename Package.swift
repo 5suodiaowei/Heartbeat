@@ -54,7 +54,7 @@ let package = Package(
             ],
             path: "Sources/Coda",
             exclude: ["Resources"],
-            resources: [.copy("Features/Home/QishuiModeIcons"), .copy("Core/API/QishuiVerificationAssets"), .copy("Features/SongRecognition/AudioFingerprint"), .process("Core/Playback/AutoMix/BeatNet/BeatNetBDA.mlpackage")],
+            resources: [.copy("Features/Home/QishuiModeIcons"), .copy("Core/API/QishuiVerificationAssets"), .copy("Features/SongRecognition/AudioFingerprint")],
             swiftSettings: [
                 .swiftLanguageMode(.v5),
             ]

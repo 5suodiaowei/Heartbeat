@@ -252,19 +252,22 @@ private struct StandardHomeView: View {
         .appRootNavigationTitle(String(localized: "主页"))
         #if os(iOS)
         .toolbar {
-            // 三个按钮同属 .primaryAction，按声明顺序从左到右排：时钟 → 识曲 → 设置。
-            // 不要把时钟放回 .topBarTrailing：不同 placement 之间的相对顺序不由声明顺序决定。
-            ToolbarItem(placement: .primaryAction) {
-                NavigationLink(value: Destination.recents) {
-                    Image(systemName: "clock")
+            // 三个按钮同属 .primaryAction，按声明顺序从左到右排：一起听 → 识曲 → 设置。
+            // 不要把按钮放回 .topBarTrailing：不同 placement 之间的相对顺序不由声明顺序决定。
+            if account.provider == .netease {
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink(value: Destination.listenTogether) {
+                        ListenTogetherIcon(height: 24)
+                    }
+                    .accessibilityLabel("一起听")
+                    .accessibilityHint("和朋友一起听歌")
                 }
-                .accessibilityLabel("最近播放")
-                .accessibilityHint("打开最近播放的歌曲列表")
             }
             if account.provider == .netease {
                 ToolbarItem(placement: .primaryAction) {
                     NavigationLink(value: Destination.songRecognition) {
                         Image(systemName: "waveform")
+                            .foregroundStyle(Theme.accent)
                     }
                     .accessibilityLabel("听歌识曲")
                     .accessibilityHint("识别正在播放的歌曲")
@@ -275,6 +278,7 @@ private struct StandardHomeView: View {
                     showSettings = true
                 } label: {
                     Image(systemName: "gearshape")
+                        .foregroundStyle(Theme.accent)
                 }
                 .accessibilityLabel("设置")
             }
@@ -526,9 +530,9 @@ private struct StandardHomeView: View {
 
     // MARK: - 最近播放
 
-    /// iMusic 主页的最近播放架：标题＋横向封面卡，取服务端最近播放的前 12 首。
+    /// 主页的最近播放架：标题＋横向封面卡，取服务端最近播放的前 12 首。
     /// 数据就是最近播放页那一份（SidebarResources.recents，60 秒缓存）；
-    /// Heartbeat 没有 iMusic 那种本机播放历史，所以没登录时这个区不显示。
+    /// Heartbeat 没有那种本机播放历史，所以没登录时这个区不显示。
     private var recentTracksShelf: some View {
         let records = Array(recents.value.prefix(12))
         return Shelf(title: "最近播放", seeAll: { openDestination(.recents) },
@@ -575,7 +579,7 @@ private struct StandardHomeView: View {
 
     // MARK: - Cards
 
-    /// iMusic's toplist card: square cover with the update frequency overlaid at the bottom.
+    /// The toplist card: square cover with the update frequency overlaid at the bottom.
     private func toplistCard(_ toplist: ToplistItem) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .bottomLeading) {
@@ -620,7 +624,7 @@ private struct StandardHomeView: View {
     }
 
     private func artistCard(_ artist: ArtistSummary) -> some View {
-        NavigationLink(value: Destination.artist(artist.id)) {
+        NavigationLink(value: Destination.artist(artist.id, artist.name)) {
             VStack(spacing: Theme.Spacing.small) {
                 CachedAsyncImage(url: artist.picUrl?.resizedImageURL(256), animated: false)
                     .frame(width: 128, height: 128)
@@ -681,7 +685,7 @@ struct CoverCardBody: View {
                 }
                 // No .drawingGroup(): flattening would re-rasterize the
                 // whole card bitmap every time a cover arrives mid-scroll;
-                // iMusic's cards use this same layer stack without it.
+                // The cards use this same layer stack without it.
                 .overlay(alignment: .bottomLeading) {
                     if let onPlay {
                         PlayOverlayButton(visible: isHovering, action: onPlay)

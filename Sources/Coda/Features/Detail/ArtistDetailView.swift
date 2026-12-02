@@ -2,6 +2,10 @@ import SwiftUI
 
 struct ArtistDetailView: View {
     let artistID: Int
+    /// The name the caller already knows (e.g. from the track). Shown as
+    /// the title from the first frame, so opening the page does not flash
+    /// a generic title and then pop to the real name once the data loads.
+    let seedName: String?
 
     @State private var artist: ArtistSummary?
     @State private var hotSongs: [Track] = []
@@ -27,8 +31,9 @@ struct ArtistDetailView: View {
     var phoneLayout = PhonePageLayout()
     private var usesPhoneHeader: Bool { phoneLayout.isEnabled }
 
-    init(artistID: Int) {
+    init(artistID: Int, seedName: String? = nil) {
         self.artistID = artistID
+        self.seedName = seedName
     }
 
     var body: some View {
@@ -82,7 +87,7 @@ struct ArtistDetailView: View {
                     .padding(.horizontal, layout.contentInset)
                 ProfileDetailCoverShelf(itemCount: similar.count, resetKey: similar.first?.id) { visibleCount in
                     ForEach(similar.prefix(visibleCount)) { sim in
-                        NavigationLink(value: Destination.artist(sim.id)) {
+                        NavigationLink(value: Destination.artist(sim.id, sim.name)) {
                             ProfileDetailArtistCardBody(artist: sim)
                         }
                         .buttonStyle(.interactiveCard)
@@ -92,7 +97,7 @@ struct ArtistDetailView: View {
             PlayerClearanceSpacer()
         }
         .loadingCrossfade(artist == nil && isLoading)
-        .musicLibraryNavigationTitle(artist?.name ?? String(localized: "歌手"), enabled: true)
+        .musicLibraryNavigationTitle(artist?.name ?? seedName ?? String(localized: "歌手"), enabled: true)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -292,7 +297,7 @@ struct ArtistSectionView: View {
                     CardGrid {
                         if section == .similar {
                             ForEach(artists) { artist in
-                                NavigationLink(value: Destination.artist(artist.id)) {
+                                NavigationLink(value: Destination.artist(artist.id, artist.name)) {
                                     ProfileDetailArtistCardBody(artist: artist)
                                 }.buttonStyle(.interactiveCard)
                             }

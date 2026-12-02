@@ -21,7 +21,7 @@ struct NowPlayingTrackDestinationLinks: View {
                         Text(" / ")
                     }
                     Button {
-                        onOpenDestination(.artist(artist.id))
+                        onOpenDestination(.artist(artist.id, artist.name))
                     } label: {
                         Text(artist.name)
                             .contentShape(Rectangle())

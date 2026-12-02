@@ -15,7 +15,11 @@ env:
 
 jobs:
   release:
-    runs-on: macos-26
+    # xcode-27 image (public preview): macOS 27 + Xcode 27, so the iOS
+    # build gets the iOS 27 SDK and ScreenCaptureKit (system audio).
+    # The Mac build runs here too; if the preview image proves unstable
+    # for it, split the iOS build into its own job instead.
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
         with:
@@ -99,6 +103,7 @@ jobs:
         run: |
           MARKETING_VERSION="$VERSION" BUILD_NUMBER="$BUILD_NUMBER" \
             ARCHES="arm64 x86_64" \
+            SWIFT_BUILD_FLAGS="--build-system native" \
             Scripts/build-app.sh release
 
       - name: Codesign (Developer ID, hardened runtime)
@@ -165,6 +170,11 @@ jobs:
           rm -f "dist/$APP_NAME-$VERSION.html"
           cat dist/appcast.xml
 
+      - name: Show Xcode and iOS SDK versions
+        run: |
+          xcodebuild -version
+          echo "iOS SDK version: $(xcrun --sdk iphoneos --show-sdk-version)"
+
       - name: Build unsigned iOS IPA
         run: |
           xcodebuild -workspace ios/Heartbeat.xcworkspace -scheme Heartbeat \
@@ -197,6 +207,7 @@ jobs:
             gh release delete "$GITHUB_REF_NAME" --yes
           fi
           gh release create "$GITHUB_REF_NAME" \
+            --draft \
             --title "$APP_NAME $VERSION" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             "${ASSETS[@]}"

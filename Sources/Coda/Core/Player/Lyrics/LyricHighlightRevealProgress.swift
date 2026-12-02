@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Adapted from youshen2/MeloX, commit a41ea0e1e1fa69fb543d827b853fe3aff5420951.
-// Source: MeloX/Features/Player/Lyrics/Shared/LyricHighlightRevealProgress.swift
+// Adapted from youshen2/upstream, commit a41ea0e1e1fa69fb543d827b853fe3aff5420951.
+// Source: upstream/Features/Player/Lyrics/Shared/LyricHighlightRevealProgress.swift
 // Adapted for integration with Coda. See ThirdPartyNotices/MeloX.md.
 import Foundation
 

@@ -111,19 +111,17 @@ struct NowPlayingQualityControl: View {
         .disabled(title.isEmpty || player.currentTrack == nil || player.isSwitchingAudioQuality)
         .accessibilityLabel("当前音质")
         .accessibilityValue(title)
-        .accessibilityHint("选择当前歌曲音质或总是最高")
+        .accessibilityHint("选择当前歌曲音质")
         .accessibilityIdentifier("nowPlayingAudioQuality")
         .menuOrder(.fixed)
     }
 
     @ViewBuilder
     private var qualityOptions: some View {
-        // Same on-screen order as the portrait menu: "总是最高" first,
-        // then tiers high-to-low. The portrait menu renders its rows in
-        // reverse of code order (observed on device: it declares tiers
-        // low-to-high with "总是最高" last, yet shows "总是最高" first
-        // with tiers high-to-low), while this menu renders in code
-        // order, so it declares the on-screen order directly.
+        // Tiers high-to-low (the portrait menu renders its rows in
+        // reverse of code order, so it declares them low-to-high; this
+        // menu renders in code order, so it declares the on-screen
+        // order directly).
         // Buttons, not Toggles: a Toggle in a Menu neither dismisses
         // the Menu nor live-updates its checkmark, so a tap showed
         // nothing for 1-3s (until the probe rebuilt the rows) and the
@@ -131,6 +129,11 @@ struct NowPlayingQualityControl: View {
         // "tap many times" bug as the portrait menu. A Button
         // dismisses the Menu at once, so one tap switches and closes;
         // the checkmark is correct on reopen.
+        #if os(macOS)
+        // macOS only: iOS moved "总是最高" into the per-network
+        // settings pickers, and macOS has no such pickers, so the
+        // menu row is the only switch here. macOS has no cellular
+        // tier, so restoring the Wi-Fi tier on toggle-off is correct.
         Button {
             let newValue = !settings.alwaysHighestAudioQuality
             Task { await player.switchAudioQuality(to: newValue ? nil : settings.audioQuality, alwaysHighest: newValue) }
@@ -143,6 +146,7 @@ struct NowPlayingQualityControl: View {
                 if settings.alwaysHighestAudioQuality { Image(systemName: "checkmark") }
             }
         }
+        #endif
         ForEach(options.reversed()) { option in
             let isSelected = currentQuality == option.quality
             Button {

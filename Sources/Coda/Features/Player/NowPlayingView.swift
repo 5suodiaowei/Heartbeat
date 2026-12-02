@@ -2,7 +2,7 @@ import SwiftUI
 
 #if os(iOS)
 // SPDX-License-Identifier: GPL-3.0-only
-// Motion adapted from youshen2/MeloX at 09713edb847a0f0a3515a34f779cc630d4fe5985:
+// Motion adapted from youshen2/upstream at 09713edb847a0f0a3515a34f779cc630d4fe5985:
 // NowPlayingMotionSpec.swift and the shared overlay in NowPlayingView.swift.
 // See ThirdPartyNotices/MeloX.md for iOS 16 and renderer adaptations.
 private enum PortraitPageMotion {
@@ -83,7 +83,7 @@ struct NowPlayingView: View {
     @State private var iPadPanel: IPadPanel = .lyrics
     @State private var iPadComments: SongCommentsStore?
     @State private var playlistTrack: Track?
-    /// Comments sheet for the iMusic player page (it has no comments panel;
+    /// Comments sheet for the player page (it has no comments panel;
     /// Coda's own layout uses `iPadPanel == .comments` instead).
     #if os(iOS)
     @State private var commentsSheetTrack: Track?
@@ -101,8 +101,8 @@ struct NowPlayingView: View {
                     .ignoresSafeArea()
                 #endif
                 #if os(iOS)
-                // The iMusic page brings its own opaque artwork backdrop, so
-                // Coda's backdrop is only skipped while the iMusic page is
+                // The page brings its own opaque artwork backdrop, so
+                // Coda's backdrop is only skipped while the page is
                 // actually on screen. iPhone landscape uses Coda's own
                 // two-column layout, which needs Coda's backdrop — without
                 // it the player renders over a transparent background and
@@ -138,7 +138,7 @@ struct NowPlayingView: View {
             #if os(iOS)
             // The iPhone portrait page owns its own screen-awake request;
             // this one covers the Coda layouts (landscape/iPad).
-            .keepsScreenAwake(screenAwakeEnabled(isIMusicPage: usesPortraitLayout(size: geo.size) && usesIMusicPlayerPage))
+            .keepsScreenAwake(screenAwakeEnabled(isIMusicPage: usesPortraitLayout(size: geo.size) && usesIMusicPlayerPage), id: "nowPlaying")
             #endif
             #if os(macOS)
             .overlay(alignment: .top) {
@@ -368,8 +368,8 @@ struct NowPlayingView: View {
         #endif
     }
 
-    /// iPhone uses iMusic's player page (ported 1:1); iPad keeps Coda's own
-    /// portrait layout. The iMusic page brings its own opaque artwork backdrop.
+    /// iPhone uses the player page (ported 1:1); iPad keeps Coda's own
+    /// portrait layout. The page brings its own opaque artwork backdrop.
     #if os(iOS)
     private var usesIMusicPlayerPage: Bool {
         UIDevice.current.userInterfaceIdiom == .phone
@@ -709,12 +709,16 @@ struct NowPlayingView: View {
     private func portraitPlaybackControls(width: CGFloat, allowsArtwork: Bool,
                                           metrics: ControlMetrics? = nil) -> some View {
         let controlsWidth = portraitControlsWidth(availableWidth: width)
-        // Landscape (allowsArtwork == false) drops the volume row and the
-        // transport's edge buttons: the progress bar, transport and quality
-        // pill move down as a group to the volume bar's old slot, spacing
-        // unchanged, and the utility bar stays where it is.
+        // Landscape (allowsArtwork == false) drops the volume row: the
+        // progress bar, transport and quality pill move down as a group to
+        // the volume bar's old slot, spacing unchanged, and the utility
+        // bar stays where it is. The transport keeps its shuffle/repeat
+        // edge buttons in landscape too — dropping them left landscape
+        // with no shuffle/repeat anywhere (the "…" menu's playback
+        // controls are off by default, and the landscape queue panel
+        // has none either).
         return playbackControls(width: controlsWidth, animated: true, metrics: metrics,
-                                showsVolume: allowsArtwork, showsEdgeButtons: allowsArtwork) {
+                                showsVolume: allowsArtwork, showsEdgeButtons: true) {
             portraitUtilityBar(allowsArtwork: allowsArtwork)
         }
         .background {
@@ -783,7 +787,19 @@ struct NowPlayingView: View {
             registerPortraitControlsActivity()
         } else {
             guard player.isPlaying, usesPortraitLyricsInterface, !playerVoiceOverEnabled,
-                  !portraitControlsCollapsed, !portraitControlsInteractionActive else { return }
+                  !portraitControlsCollapsed else { return }
+            // A finger is still down on a control: the hide is blocked,
+            // not cancelled. Restart the idle countdown instead of
+            // letting the one-shot timer die silently — the release
+            // re-arms as well, but if the release was already consumed
+            // (or the gesture ended without a matching release), this
+            // retry is the only thing that brings the controls down.
+            // No loop: the fresh task's own pre-sleep guard returns
+            // silently while a finger is down, and the release re-arms.
+            guard !portraitControlsInteractionActive else {
+                restartPortraitControlsIdleTimer()
+                return
+            }
             portraitControlsActivityGeneration &+= 1
             withAnimation(portraitInterfaceAnimation(duration: 0.34)) {
                 portraitControlsCollapsed = true
@@ -1148,7 +1164,7 @@ struct NowPlayingView: View {
     }
 
     /// Open the current track's comments page (same panel the portrait
-    /// utility bar's comment button switches to; a sheet on the iMusic
+    /// utility bar's comment button switches to; a sheet on the 
     /// player page, which has no comments panel).
     private func showCommentsForCurrentTrack() {
         guard let track = player.currentTrack else { return }
@@ -1742,6 +1758,9 @@ private struct NowPlayingTrackInfoRow: View {
                     .font(titleFont)
                     .foregroundStyle(.white)
                     .lineLimit(1)
+                #if os(iOS)
+                ListenTogetherNowPlayingBadge()
+                #endif
             }
             if let track = player.currentTrack {
                 NowPlayingTrackDestinationLinks(
@@ -1798,17 +1817,20 @@ struct NowPlayingTrackMoreMenu: View {
     var showsPlaybackPanels = false
     var usesPortraitStyle = true
     var onAddToPlaylist: (() -> Void)? = nil
-    /// Opt-in "添加到歌单" menu item. Only the iMusic player page passes
+    /// Opt-in "添加到歌单" menu item. Only the player page passes
     /// this (it opens AddToPlaylistSheet); Coda's own layouts leave it nil
     /// and their menu is unchanged.
     var onShowAddToPlaylistSheet: (() -> Void)? = nil
     var onShowComments: (() -> Void)? = nil
     var onOpenDestination: ((Destination) -> Void)? = nil
-    /// Reports Menu open/close to the caller (iMusic player page only):
+    /// Reports Menu open/close to the caller (player page only):
     /// while a menu from the lyrics page is open, the page holds its
     /// bottom controls instead of auto-hiding them. Nil everywhere else.
     var onMenuOpenChange: ((Bool) -> Void)? = nil
     @EnvironmentObject private var account: AccountStore
+    #if os(iOS)
+    @EnvironmentObject private var listenTogether: ListenTogetherStore
+    #endif
 
     #if os(macOS)
     @EnvironmentObject private var settings: SettingsManager
@@ -1933,7 +1955,7 @@ struct NowPlayingTrackMoreMenu: View {
         }
         Menu {
             ForEach(track.artists.filter { $0.id != 0 }) { artist in
-                Button(artist.name) { onOpenDestination?(.artist(artist.id)) }
+                Button(artist.name) { onOpenDestination?(.artist(artist.id, artist.name)) }
             }
         } label: { Label("前往歌手", systemImage: "music.mic") }
         Divider()
@@ -2008,14 +2030,22 @@ struct NowPlayingTrackMoreMenu: View {
     @ViewBuilder
     private var lyricsTimingControls: some View {
         #if os(iOS)
-        VStack(spacing: 6) {
+        // Buttons stay in one row only with a ControlGroup: an HStack of
+        // buttons in a menu is flattened into separate vertical rows.
+        // The footer does NOT render in a Menu, so the caption must be
+        // a plain Text in the Section to show at all.
+        // A plain Text is not a menu item, so the Menu puts a divider
+        // between it and the buttons. A disabled Button IS a menu item,
+        // so it should sit in the same section with no divider.
+        Section {
             if #available(iOS 16.4, *) {
                 lyricsTimingButtons.menuActionDismissBehavior(.disabled)
             } else {
                 lyricsTimingButtons
             }
-            Text("歌词快慢微调")
-                .font(.caption)
+            Button("歌词快慢微调") {}
+                .disabled(true)
+                .font(.system(size: 6))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .center)
         }
@@ -2063,6 +2093,8 @@ struct NowPlayingTrackMoreMenu: View {
     #endif
 
     #if os(iOS)
+    // ControlGroup is the only way to keep the three buttons in one row
+    // in a menu: a plain HStack is flattened into separate vertical rows.
     private var lyricsTimingButtons: some View {
         ControlGroup {
             Button {
@@ -2101,6 +2133,15 @@ struct NowPlayingTrackMoreMenu: View {
                 .frame(width: 20, height: 20)
                 .foregroundStyle(.white)
         }
+        // The row was only as tall as the icon/text (~20pt), so taps
+        // kept missing and it felt like the buttons did nothing.
+        // Pad the hit area out toward the 44pt touch target; the
+        // contentShape makes the padded area tappable, not just the
+        // glyphs. The ControlGroup row grows a little taller, which
+        // is the point — it is easier to hit.
+        .padding(.vertical, 10)
+        .padding(.horizontal, 8)
+        .contentShape(Rectangle())
     }
     #endif
 
@@ -2162,30 +2203,9 @@ struct NowPlayingScrubber: View {
         // Keep quality controls outside the seek gesture's subtree.
         .overlay(alignment: .bottom) {
             if showsQualityControl {
-                #if os(iOS)
-                Group {
-                    if player.isAutoMixTransitioning {
-                        // Handover running: the "混音中" pill takes the
-                        // quality control's slot, same as the portrait
-                        // time row (MeloX swaps the same way, same
-                        // 0.25s animation). macOS has no handover
-                        // status on its player, so this stays iOS-only.
-                        AutoMixTransitionStatusPill()
-                    } else {
-                        NowPlayingQualityControl()
-                    }
-                }
-                // MeloX's `.smooth(duration: 0.25)`; the spring below
-                // is the codebase's iOS 16 fallback for it (see
-                // PortraitPageMotion.smooth).
-                .animation(.spring(response: 0.25, dampingFraction: 1), value: player.isAutoMixTransitioning)
-                .frame(width: 148, height: 24)
-                .contentShape(Rectangle())
-                #else
                 NowPlayingQualityControl()
                     .frame(width: 148, height: 24)
                     .contentShape(Rectangle())
-                #endif
             }
         }
         .accessibilityElement(children: .contain)

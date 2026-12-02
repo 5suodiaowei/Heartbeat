@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - NetEase audio matcher (MeloX's audio_match port)
+// MARK: - NetEase audio matcher (audio_match port)
 
 struct AudioMatchResponse: Decodable {
     let code: Int

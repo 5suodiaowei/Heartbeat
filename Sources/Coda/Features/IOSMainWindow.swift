@@ -749,12 +749,13 @@ private struct CoverRotationBackdrop: UIViewControllerRepresentable {
 public struct IOSMainWindow: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var player = PlayerService.shared
+    @StateObject private var listenTogether = ListenTogetherStore(player: PlayerService.shared)
     @StateObject private var account = AccountStore.shared
     @StateObject private var settings = SettingsManager.shared
     @StateObject private var toasts = ToastCenter.shared
     @StateObject private var updater = IOSUpdater.shared
     @StateObject private var artworkStore = NowPlayingArtworkStore()
-    /// Mini-player artwork anchor the iMusic player cover zooms from/to (iPhone).
+    /// Mini-player artwork anchor the player cover zooms from/to (iPhone).
     @StateObject private var nowPlayingSource = IMusicNowPlayingSource()
     @State private var pendingPlayerDestination: (() -> Void)?
     @Namespace private var nowPlayingTransition
@@ -781,7 +782,13 @@ public struct IOSMainWindow: View {
             .environment(\.nowPlayingTransitionNamespace, nowPlayingTransition)
             .modifier(OfflinePlaybackAlert(player: player, onDownloads: { openDestination(.downloaded) }, enabled: !player.showNowPlaying))
             .modifier(MeteredDownloadAlert(enabled: !player.showNowPlaying))
+            // 注意顺序：这两个一起听 modifier 自己读 @EnvironmentObject，
+            // 必须放在 .environmentObject(...) 里面（即写在它们前面），
+            // 否则启动时找不到 AccountStore/ListenTogetherStore 直接闪退。
+            .coordinateListenTogether()
+            .recognizesListenTogetherClipboardInvitation()
             .environmentObject(player)
+            .environmentObject(listenTogether)
             .environmentObject(account)
         .onChange(of: account.sessionRevision) { _ in
             homePath = []; searchPath = []; libraryPath = []; iPadPath = []
@@ -845,7 +852,7 @@ public struct IOSMainWindow: View {
         }
     }
 
-    /// iPhone uses iMusic's custom cover: the player springs out of the
+    /// iPhone uses the custom cover: the player springs out of the
     /// mini-player artwork (0.56s) and collapses back into it (0.46s), with
     /// the artwork flying between the two surfaces and a drag-to-close.
     /// iPad keeps Coda's own full-screen cover / zoom presentation.
@@ -859,6 +866,13 @@ public struct IOSMainWindow: View {
                             .environmentObject(player)
                             .environmentObject(account)
                             .environmentObject(settings)
+                            // The cover is a UIKit presentation: it does not
+                            // inherit this tree's environment, so every object
+                            // the player reads must be listed here. Missing
+                            // listenTogether crashed on rotate: portrait shows
+                            // the portrait page (no badge), landscape mounts
+                            // the badge, which reads this store.
+                            .environmentObject(listenTogether)
                     }
                     .modifier(NowPlayingLoginPresenter())
                     .modifier(ToastOverlay())
@@ -976,6 +990,9 @@ public struct IOSMainWindow: View {
                 .environmentObject(player)
                 .environmentObject(account)
                 .environmentObject(settings)
+                // Same UIKit-presentation gap as the iPhone cover above:
+                // the badge in the landscape layout reads this store.
+                .environmentObject(listenTogether)
         }
         .modifier(NowPlayingLoginPresenter())
         // The cover sits above the root overlay, so it shows toasts itself.
@@ -999,7 +1016,7 @@ public struct IOSMainWindow: View {
     @available(iOS 26.0, *)
     private var iOS26TabInterface: some View {
         iOS26TabView
-            // Like iMusic: the tab bar shrinks away while scrolling down a
+            // The tab bar shrinks away while scrolling down a
             // list and comes back on scroll up.
             .tabBarMinimizeBehavior(.onScrollDown)
             .modifier(MiniPlayerAccessoryModifier(

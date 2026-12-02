@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The full playlist list of one category, opened from a browse card.
-/// MeloX's PlaylistCategoryView: a grid of cover cards — title + creator —
+/// PlaylistCategoryView: a grid of cover cards — title + creator —
 /// and tapping one opens the playlist. Data still comes from
 /// ExploreViewModel, which dispatches to the current platform.
 struct ExploreCategoryView: View {

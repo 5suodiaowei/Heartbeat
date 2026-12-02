@@ -442,9 +442,11 @@ import Foundation
     /// what makes refusing it honest — a pair whose seam really is 6 dB apart
     /// is demoted rather than papered over with gain.
     @Test func seamLevelDisciplineHoldsTheRideToTheBodiesLevel() {
-        var overrides = AutoMixOverrides()
-        overrides.enableSeamLevel = true
-        let c = AutoMixDebugOverrides.plannerConfig(.standard, overrides: overrides)
+        // The seam-level caps (+1 dB up / −2 dB down instead of the shipped ±4),
+        // set directly on the planner config.
+        var c = TransitionPlanner.Config.standard
+        c.rideMaxDB = 1
+        c.rideMaxCutDB = 2
         #expect(c.rideMaxDB == 1)
         #expect(c.rideMaxCutDB == 2)
         // The field's own seams, replayed through the new caps: a −4.00 dB
@@ -469,9 +471,8 @@ import Foundation
                                          incoming: makeAnalysis(peakDBFS: 0.5),
                                          incomingTrimDB: 0, config: c) == 0)
         // Off, the shipped ±4 is back, byte for byte.
-        let shipped = AutoMixDebugOverrides.plannerConfig(.standard,
-                                                          overrides: AutoMixOverrides())
-        #expect(shipped.rideMaxDB == 4 && shipped.rideMaxCutDB == 4)
+        #expect(TransitionPlanner.Config.standard.rideMaxDB == 4
+                    && TransitionPlanner.Config.standard.rideMaxCutDB == 4)
     }
 
     /// `rideMaxDB = 0` is the off switch: the gate goes back to reading the

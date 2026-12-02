@@ -24,7 +24,7 @@ extension SettingsManager {
     /// Keep the portable preference contract beside its projection and validation.
     var syncPreferenceChanges: AnyPublisher<Void, Never> {
         Publishers.MergeMany([
-            $alwaysHighestAudioQuality.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            $wifiAlwaysHighestAudioQuality.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             $audioQuality.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             $appearance.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             $showLyricsTranslation.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
@@ -39,7 +39,7 @@ extension SettingsManager {
     /// layouts stay local. Unknown fields remain in SyncedPreferences for newer apps.
     var syncPreferences: [String: PreferenceValue] {
         [Keys.quality: .string(audioQuality.rawValue),
-         Keys.highestQuality: .boolean(alwaysHighestAudioQuality),
+         Keys.highestQuality: .boolean(wifiAlwaysHighestAudioQuality),
          Keys.appearance: .string(appearance.rawValue),
          Keys.showTranslation: .boolean(showLyricsTranslation),
          Keys.annotation: .string(lyricsAnnotation.rawValue),
@@ -83,7 +83,7 @@ extension SettingsManager {
                       // from another device must not override this one.
             case (Keys.annotation, .string(let value)):
                 if let annotation = LyricsAnnotation(rawValue: value) { lyricsAnnotation = annotation }
-            case (Keys.highestQuality, .boolean(let value)): alwaysHighestAudioQuality = value
+            case (Keys.highestQuality, .boolean(let value)): wifiAlwaysHighestAudioQuality = value
             case (Keys.showTranslation, .boolean(let value)): showLyricsTranslation = value
             case (Keys.verbatimLyrics, .boolean): break // Word-by-word lyrics are always enabled.
             case (Keys.mainWindowAmbientBackground, .boolean(let value)): showMainWindowAmbientBackground = value

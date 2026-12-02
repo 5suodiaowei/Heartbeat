@@ -905,7 +905,7 @@ struct AccountDetailsView: View {
         collectionSection("收藏的歌手", section: .artists, count: account.likedArtists.count, emptyMessage: "还没有收藏歌手") { visibleCount in
             ForEach(account.likedArtists.prefix(visibleCount)) { artist in
                 Button {
-                    openDestination(.artist(artist.id))
+                    openDestination(.artist(artist.id, artist.name))
                 } label: {
                     ProfileDetailArtistCardBody(artist: artist)
                 }

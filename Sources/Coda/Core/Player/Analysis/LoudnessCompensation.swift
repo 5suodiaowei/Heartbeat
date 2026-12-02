@@ -186,7 +186,7 @@ enum LoudnessCompensation {
     /// exceed the ceiling, only while they exceed it.
     ///
     /// A parameter rather than a deletion because the two regimes have to stay
-    /// A/B-able: `AutoMixOverrides.enableMasterLimiter` off is the pad player,
+    /// A/B-able: with the limiter off this is the pad player,
     /// unchanged down to the journal lines it writes.
     static func timePitchPadDB(
         forPeakDBFS peakDBFS: Double?, afterTrimDB trimDB: Double,

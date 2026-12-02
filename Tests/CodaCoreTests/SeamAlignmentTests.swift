@@ -304,34 +304,3 @@ struct SeamLatencyCalibrationTests {
                 == SeamLatencyCalibration.bounds.upperBound / 1000)
     }
 }
-
-// MARK: - The override that pins it
-
-@Suite("Head latency override")
-struct HeadLatencyOverrideTests {
-
-    /// Nil is the shipped player, exactly — the invariant every other override
-    /// is held to.
-    @Test func theNeutralStructIsUnpinned() {
-        #expect(AutoMixOverrides().headLatencyCompensationMS == nil)
-        #expect(!AutoMixOverrides().isActive)
-        #expect(AutoMixOverrides().badges.isEmpty)
-    }
-
-    @Test func aPinShowsUpAsABadge() {
-        var pinned = AutoMixOverrides()
-        pinned.headLatencyCompensationMS = 19
-        #expect(pinned.isActive)
-        #expect(pinned.badges == ["headLatency=19ms"])
-    }
-
-    /// It moves nothing about the plan or the rendered audio — only when the
-    /// segment's first sample is released — so it must not tear down a seam
-    /// that is already armed.
-    @Test func pinningDoesNotForceAReArm() {
-        var pinned = AutoMixOverrides()
-        pinned.headLatencyCompensationMS = 19
-        #expect(!pinned.needsReArm(comparedTo: AutoMixOverrides()))
-        #expect(!AutoMixOverrides().needsReArm(comparedTo: pinned))
-    }
-}

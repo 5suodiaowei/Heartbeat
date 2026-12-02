@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copied verbatim from MeloX 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
+// Copied verbatim from Upstream 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
 
 @preconcurrency import AVFoundation
 import Foundation

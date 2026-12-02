@@ -745,12 +745,13 @@ import Foundation
     /// song opens in is 2 dB deep and 1.67 s long instead of 4 dB and 3.33 s,
     /// and a lifted seam hands its gain back in 3.33 s instead of 13.3 s.
     @Test func theCappedRideUnwindsInsideTheFirstBar() {
-        let cut = -AutoMixDebugOverrides.seamRideMaxCutDB
-        let boost = AutoMixDebugOverrides.seamRideMaxDB
+        // The seam-level caps: the deepest cut is −2 dB, the deepest boost +1 dB.
+        let cut = -2.0
+        let boost = 1.0
         #expect(abs(TransitionAutomation.rideReleaseDuration(cut) - 2 / 1.2) < 1e-9)
         #expect(TransitionAutomation.rideReleaseDuration(cut) < 1.7)
         #expect(abs(TransitionAutomation.rideReleaseDuration(boost) - 1 / 0.3) < 1e-9)
-        // Halfway through the release of the deepest cut the override allows,
+        // Halfway through the release of the deepest cut the caps allow,
         // the new song is already within 1 dB of its own level.
         #expect(abs(TransitionAutomation.rideDB(cut, secondsAfterOverlap: 0.834)) < 1)
     }

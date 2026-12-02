@@ -64,7 +64,7 @@ enum OfflineTransitionRenderer {
         var outgoingPeakDBFS: Double? = nil
         var incomingPeakDBFS: Double? = nil
         /// The player has a master peak limiter in circuit
-        /// (`AutoMixOverrides.enableMasterLimiter`), which retires the pad
+        /// (`masterLimiterActive`), which retires the pad
         /// above entirely — see `LoudnessCompensation.timePitchPadDB`.
         ///
         /// The render gets told rather than getting a limiter of its own,

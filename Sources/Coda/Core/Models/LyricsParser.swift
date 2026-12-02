@@ -69,9 +69,13 @@ enum LyricsParser {
 
     private static func adapt(_ line: TimedLyricLine, id: Int, wordTiming: Bool) -> LyricLine {
         // Lines with no per-word timing get evenly-split pseudo timings, so
-        // they wipe word by word instead of lighting up whole. The portrait
-        // column still gates the wipe on the word-jump toggle; the skyline
-        // view treats these like real-timed lines.
+        // they wipe word by word instead of lighting up whole — but only
+        // across the estimated sung content, not the whole inferred gap
+        // until the next line (makePseudoSyllables clamps the wipe to
+        // that estimate; the inferred duration must not be treated as
+        // sung-content timing). The portrait column still gates the wipe
+        // on the word-jump toggle; the skyline view treats these like
+        // real-timed lines.
         let pseudo = line.syllables.isEmpty
         let syllables = pseudo ? line.makePseudoSyllables() : line.syllables
         let words: [LyricWord]? = wordTiming && !syllables.isEmpty ? syllables.map {

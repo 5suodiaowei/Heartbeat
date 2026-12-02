@@ -1,6 +1,6 @@
 import Foundation
 
-/// Homepage resource contracts cross-checked against MeloX's Home API/models.
+/// Homepage resource contracts cross-checked against Home API/models.
 /// Keep the resource type: editorial shelves may contain playlists or songs.
 enum HomeDiscoveryContent {
     case playlists([PlaylistSummary])
@@ -153,7 +153,7 @@ extension NeteaseAPI {
 
     struct HomeTopSongsResponse: Decodable { let data: [Track] }
 
-    /// Same discovery/new/songs source as MeloX's regional fallback.
+    /// Same discovery/new/songs source as regional fallback.
     /// areaId: 0 all, 7 Chinese, 96 Western, 8 Japanese, 16 Korean.
     static func homeTopSongs(areaID: Int, using client: NeteaseClient = .shared) async throws -> [Track] {
         if MusicProviderContext.shared.current != .netease {

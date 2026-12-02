@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// From youshen2/MeloX a41ea0e1e1fa69fb543d827b853fe3aff5420951.
+// From youshen2/upstream a41ea0e1e1fa69fb543d827b853fe3aff5420951.
 import Foundation
 
 enum LyricVocalDurationEstimator {

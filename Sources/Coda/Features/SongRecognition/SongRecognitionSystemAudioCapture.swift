@@ -1,26 +1,39 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copied from MeloX 4934cc9 (GPL-3.0-only), with only the capture queue
+// Copied from upstream 4934cc9 (GPL-3.0-only), with only the capture queue
 // label renamed to Heartbeat's bundle id. See ThirdPartyNotices/MeloX.md.
 
+#if os(iOS)
 #if canImport(ScreenCaptureKit)
-@preconcurrency import ScreenCaptureKit
+// Weak-linked: ScreenCaptureKit does not exist below iOS 27, and the
+// deployment target is iOS 16, so a plain import would strong-link it
+// and the app would fail to launch on older systems. System-audio
+// capture itself is gated behind the runtime iOS 27 check in
+// SongRecognitionAudioSource.isSystemAudioSupported, so none of these
+// symbols is ever touched where the framework is absent.
+@_weakLinked @preconcurrency import ScreenCaptureKit
 import CoreMedia
 import Foundation
 
+// iOS 27 only, and iOS only: the whole framework is new on iOS 27,
+// but macOS has had ScreenCaptureKit since 12.3, so the canImport
+// guard alone would also compile this class into the macOS target —
+// where it has no caller (the recorder's makeAudioCapture is inside
+// its own #if os(iOS) block) and the SCContentSharingPicker flow is
+// iOS-shaped. The annotation is what lets this file compile under
+// the iOS 27 SDK with the iOS 16 deployment target; without it the
+// iOS-27-only protocols and APIs below are errors.
 @available(iOS 27, *)
 @MainActor
 final class SongRecognitionSystemAudioCapture: NSObject, SongRecognitionAudioCapture,
     SCStreamOutput, SCStreamDelegate, SCContentSharingPickerObserver {
     nonisolated private let buffer: SongRecognitionCapturedAudioBuffer
-    private let capturesSystemAudio: Bool
     private let queue = DispatchQueue(label: "com.5suodiaowei.heartbeat.recognition.capture")
     private var stream: SCStream?
     private var selection: CheckedContinuation<SCContentFilter, Error>?
     private(set) var failure: (any Error)?
 
-    init(buffer: SongRecognitionCapturedAudioBuffer, capturesSystemAudio: Bool) {
+    init(buffer: SongRecognitionCapturedAudioBuffer) {
         self.buffer = buffer
-        self.capturesSystemAudio = capturesSystemAudio
     }
 
     func start() async throws {
@@ -39,15 +52,10 @@ final class SongRecognitionSystemAudioCapture: NSObject, SongRecognitionAudioCap
                     picker.defaultConfiguration = SCContentSharingPickerConfiguration()
                     picker.add(self)
                     picker.isActive = true
-#if os(iOS)
-                    if capturesSystemAudio { picker.present() }
-                    else { picker.presentForCurrentApplication() }
-#else
-                    // `presentForCurrentApplication` is iOS-only; on macOS
-                    // the full picker is shown and the user picks this
-                    // app's window, which captures the same audio.
+                    // System audio is the only non-microphone source
+                    // (app audio was deleted), so the full picker is
+                    // always presented here.
                     picker.present()
-#endif
                 }
             } onCancel: {
                 Task { @MainActor [weak self] in self?.stop() }
@@ -144,4 +152,13 @@ final class SongRecognitionSystemAudioCapture: NSObject, SongRecognitionAudioCap
         }
     }
 }
+#else
+// ScreenCaptureKit is not in this SDK for iOS (it arrived with the
+// iOS 27 SDK — Xcode 27), so the whole system-audio path compiles
+// out and the source never appears, even on iOS 27. This warning
+// makes that silent loss visible: build the iOS app with Xcode 27
+// to get it back. The runtime gate stays in
+// SongRecognitionAudioSource.isSystemAudioSupported.
+#warning("ScreenCaptureKit is not in this SDK — system-audio recognition is compiled out; build the iOS app with Xcode 27 (iOS 27 SDK)")
+#endif
 #endif

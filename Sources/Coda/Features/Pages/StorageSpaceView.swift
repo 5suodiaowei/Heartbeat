@@ -68,7 +68,7 @@ private func formatStorageBytes(_ bytes: Int64) -> String {
 }
 
 /// The storage breakdown, opened from Settings > 存储空间 > 存储详情.
-/// MeloX-style: overview, items, cache cleanup and destructive sections.
+/// Upstream-style: overview, items, cache cleanup and destructive sections.
 @MainActor
 struct StorageSpaceDetailView: View {
     @ObservedObject var model: StorageSpaceModel
@@ -181,7 +181,11 @@ struct StorageSpaceDetailView: View {
         } header: {
             Text("总览")
         } footer: {
+            #if os(iOS)
+            Text("统计包含下载、本地数据库、网络缓存、锁屏封面缓存和临时播放文件，不包含 App 本体与系统管理的其他空间。")
+            #else
             Text("统计包含下载、本地数据库、网络缓存和临时播放文件，不包含 App 本体与系统管理的其他空间。")
+            #endif
         }
     }
 
@@ -231,9 +235,20 @@ struct StorageSpaceDetailView: View {
                 byteCount: model.networkByteCount
             )
 
+            #if os(iOS)
+            if #available(iOS 26.0, *) {
+                storageUsageRow(
+                    title: "锁屏全屏封面",
+                    subtitle: "iOS 26 全屏封面视频，可按需重新生成",
+                    systemImage: "rectangle.inset.filled",
+                    byteCount: model.lockScreenArtworkByteCount
+                )
+            }
+            #endif
+
             storageUsageRow(
                 title: "临时播放文件",
-                subtitle: "自动混音分析与歌词附件",
+                subtitle: "歌词附件",
                 systemImage: "waveform.path",
                 byteCount: model.temporaryByteCount
             )
@@ -252,7 +267,7 @@ struct StorageSpaceDetailView: View {
             cleanupButton(
                 action: .allCaches,
                 title: "清理所有可重建缓存",
-                subtitle: "网络、图片和非活动临时文件",
+                subtitle: "网络、图片、锁屏封面和非活动临时文件",
                 systemImage: "eraser",
                 byteCount: model.reclaimableCacheBytes
             )
@@ -273,6 +288,18 @@ struct StorageSpaceDetailView: View {
                 byteCount: model.temporaryFilesBytes
             )
 
+            #if os(iOS)
+            if #available(iOS 26.0, *) {
+                cleanupButton(
+                    action: .lockScreenArtwork,
+                    title: "清理锁屏封面缓存",
+                    subtitle: "正在锁屏上显示的封面不会被删除",
+                    systemImage: "rectangle.inset.filled",
+                    byteCount: model.lockScreenArtworkByteCount
+                )
+            }
+            #endif
+
             cleanupButton(
                 action: .musicCache,
                 title: "清理歌曲缓存",
@@ -287,11 +314,11 @@ struct StorageSpaceDetailView: View {
         }
     }
 
-    /// MeloX's 维护 section. Two of its three rows have Heartbeat
+    /// 上游的 维护 section. Two of its three rows have Heartbeat
     /// equivalents: the download store self-heals on open, so the repair
     /// re-runs that healing and drops unretained records whose files are
     /// gone; the database is a plain SQLite file, so it takes a VACUUM.
-    /// MeloX's third row, 重置自动缓存计数, has no equivalent here:
+    /// 上游的 third row, 重置自动缓存计数, has no equivalent here:
     /// Heartbeat caches every played song at once and evicts by file date,
     /// it never counts plays to decide what to cache.
     private var maintenanceSection: some View {

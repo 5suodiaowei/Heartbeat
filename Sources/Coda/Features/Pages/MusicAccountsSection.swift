@@ -16,6 +16,7 @@ struct MusicAccountsSection: View {
     // A tap that lands while a switch is in flight is remembered, not
     // dropped: when the switch finishes, the latest pending target is
     // switched to. The manager still runs one switch at a time.
+    @State private var isAccountExpanded = false
     @State private var pendingAccount: MusicAccount?
     @State private var pendingGuest: MusicProvider?
 
@@ -45,38 +46,45 @@ struct MusicAccountsSection: View {
             }
             .listRowInsets(EdgeInsets())
             .accessibilityIdentifier("musicAccountCards")
-            Menu {
-                ForEach(MusicProvider.allCases) { provider in
-                    Button(provider.name) {
-                        // Scanning adds the account to the list; the active platform stays as is.
-                        presentation.addingProvider = provider
+            DisclosureGroup(isExpanded: $isAccountExpanded) {
+                Menu {
+                    ForEach(MusicProvider.allCases) { provider in
+                        Button(provider.name) {
+                            // Scanning adds the account to the list; the active platform stays as is.
+                            presentation.addingProvider = provider
+                        }
                     }
+                } label: {
+                    actionLabel("添加账号", systemImage: "person.badge.plus")
                 }
+                .modifier(AccountActionStyle(isMenu: true))
+                .disabled(manager.isSwitching)
+                Button {
+                    do {
+                        Platform.copyToPasteboard(string: try manager.exportLoginData())
+                        ToastCenter.shared.show("登录数据已复制到剪贴板")
+                    } catch { presentation.errorMessage = error.localizedDescription }
+                } label: {
+                    actionLabel("导出登录数据到剪贴板", systemImage: "square.and.arrow.up")
+                }
+                .modifier(AccountActionStyle())
+                .disabled(manager.isSwitching)
+                Button {
+                    do {
+                        let count = try manager.importLoginData(Platform.pasteboardString ?? "")
+                        ToastCenter.shared.show(count > 0 ? "已导入 \(count) 个账号，可在列表中切换" : "当前账号已登录，无需重复导入")
+                    } catch { presentation.errorMessage = error.localizedDescription }
+                } label: {
+                    actionLabel("从剪贴板导入登录数据", systemImage: "square.and.arrow.down")
+                }
+                .modifier(AccountActionStyle())
+                .disabled(manager.isSwitching)
             } label: {
-                actionLabel("添加账号", systemImage: "person.badge.plus")
+                Text("展开")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }
-            .modifier(AccountActionStyle(isMenu: true))
-            .disabled(manager.isSwitching)
-            Button {
-                do {
-                    Platform.copyToPasteboard(string: try manager.exportLoginData())
-                    ToastCenter.shared.show("登录数据已复制到剪贴板")
-                } catch { presentation.errorMessage = error.localizedDescription }
-            } label: {
-                actionLabel("导出登录数据到剪贴板", systemImage: "square.and.arrow.up")
-            }
-            .modifier(AccountActionStyle())
-            .disabled(manager.isSwitching)
-            Button {
-                do {
-                    let count = try manager.importLoginData(Platform.pasteboardString ?? "")
-                    ToastCenter.shared.show(count > 0 ? "已导入 \(count) 个账号，可在列表中切换" : "当前账号已登录，无需重复导入")
-                } catch { presentation.errorMessage = error.localizedDescription }
-            } label: {
-                actionLabel("从剪贴板导入登录数据", systemImage: "square.and.arrow.down")
-            }
-            .modifier(AccountActionStyle())
-            .disabled(manager.isSwitching)
+            .animation(.easeInOut(duration: 0.3), value: isAccountExpanded)
             // The row stays in the layout and only its height animates:
             // inserting/removing the row made every section below jump up
             // and down on each switch, and the text could spill over the

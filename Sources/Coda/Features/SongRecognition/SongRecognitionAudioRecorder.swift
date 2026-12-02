@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Adapted from MeloX 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
-// Two deviations from MeloX:
-// - MeloX's stopAudioSession deactivates the session unless playback was
+// Adapted from Upstream 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
+// Two deviations from upstream:
+// - stopAudioSession deactivates the session unless playback was
 //   prepared; Heartbeat's player configures its audio session only at
 //   launch, so deactivating here would leave the session in the .record
 //   category and break the next play. This version always hands the
@@ -264,12 +264,17 @@ final class SongRecognitionAudioRecorder {
         buffer: SongRecognitionCapturedAudioBuffer
     ) throws -> any SongRecognitionAudioCapture {
         #if canImport(ScreenCaptureKit)
+        // The capture class is @available(iOS 27, *); the compiler needs
+        // the #available guard even though isSystemAudioSupported already
+        // checks the runtime version. Without it the iOS 27 SDK build
+        // fails on the iOS 16 deployment target.
         if #available(iOS 27, *) {
-            return SongRecognitionSystemAudioCapture(buffer: buffer, capturesSystemAudio: source == .systemAudio)
+            if SongRecognitionAudioSource.isSystemAudioSupported {
+                return SongRecognitionSystemAudioCapture(buffer: buffer)
+            }
         }
         #endif
-        guard source == .appAudio else { throw SongRecognitionRecordingError.captureUnavailable }
-        return SongRecognitionAppAudioCapture(buffer: buffer)
+        throw SongRecognitionRecordingError.captureUnavailable
     }
 
     private func ensureMicrophonePermission() async throws {

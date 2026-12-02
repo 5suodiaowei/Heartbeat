@@ -92,8 +92,10 @@ final class PlayerService: ObservableObject {
     @Published private(set) var currentTrack: Track? {
         didSet {
             guard currentTrack?.id != oldValue?.id else { return }
+            // Clamp on load, same ±100 as setLyricsTiming: a stored value
+            // must never push the lyrics further off-sync than a tap can.
             lyricsTimingSteps = currentTrack.map {
-                UserDefaults.standard.integer(forKey: "lyrics.timing.\($0.id)")
+                max(-100, min(100, UserDefaults.standard.integer(forKey: "lyrics.timing.\($0.id)")))
             } ?? 0
         }
     }
@@ -112,6 +114,10 @@ final class PlayerService: ObservableObject {
 
     func setLyricsTiming(steps: Int) {
         guard let track = currentTrack else { return }
+        // Steps are tenths of a second; without a clamp, repeated taps can
+        // drift the lyrics many seconds off-sync. ±10s is plenty for a
+        // fine-tune offset. (No visible value: the user vetoed showing it.)
+        let steps = max(-100, min(100, steps))
         lyricsTimingSteps = steps
         scheduleLyricsResync()
         let key = "lyrics.timing.\(track.id)"
@@ -153,23 +159,10 @@ final class PlayerService: ObservableObject {
         }
     }
     @Published private(set) var isSwitchingAudioQuality = false
-    /// Smart/fixed AutoMix handover progress (0→1) for the "混音中" pill
-    /// (MeloX's `autoMixTransitionProgress`): set from the tick that
-    /// drives the fade — smart from `Crossfade.smartProgress`, fixed
-    /// from the fade `t` — and cleared when the handover reaches 1 or
-    /// is cancelled. Non-nil means a handover is running. The pill
-    /// hides on progress ≥ 1, not on `crossfade == nil`: a natural
-    /// fixed fade (and a smart fade whose swap raced the song's end)
-    /// keeps the crossfade armed past progress 1 while the outgoing
-    /// song's muted tail finishes, and MeloX's pill is already gone
-    /// at 1 — clearing only in `completeCrossfade` would leave the
-    /// pill stuck at 100% until the tail ends.
-    @Published private(set) var autoMixTransitionProgress: Double?
-    /// The song the handover is switching to, for the pill's
-    /// accessibility value (MeloX's `autoMixIncomingSongName`).
-    @Published private(set) var autoMixIncomingSongName: String?
-    /// Whether a handover is running (MeloX's `isAutoMixTransitioning`).
-    var isAutoMixTransitioning: Bool { autoMixTransitionProgress != nil }
+    /// A quality switch tapped while one is already in flight: only the
+    /// latest tap is kept, and it runs once the in-flight switch lands
+    /// instead of being silently dropped.
+    private var pendingAudioQualitySwitch: (quality: AudioQuality?, alwaysHighest: Bool)?
     private var isReplacingQualityStream = false
     /// The quality title of the third-party stream, with its bitrate.
     @Published private(set) var externalQualityTitle: String?
@@ -248,103 +241,29 @@ final class PlayerService: ObservableObject {
 
     var hasCurrentTrack: Bool { currentTrack != nil }
 
+    // MARK: - Listen together (网易云一起听)
+
+    /// ListenTogetherStore 装上的回调：本地播放/歌单变化经此上报给房间。
+    var onListenTogetherTransport: ((ListenTogetherCommandType, Int?) -> Void)?
+    var onListenTogetherQueueEdit: (() -> Void)?
+    /// 房间会话进行中（begin/endListenTogetherSession 维护）。
+    var listenTogetherSessionActive = false
+    /// 正在执行远端房间指令：本地上报暂停，避免回声再发回房间。
+    var listenTogetherApplyingRemoteCommand = false
+    /// 本机因播不了房间的歌而自动切走了：切走的歌不是房间的歌，所以在
+    /// 房间把本机拉回来（或本机主动换歌）之前，本地的播放上报一律不发，
+    /// 否则下一条上报会把这首走偏的歌当成房间指令广播出去。
+    private var listenTogetherDivergedAfterUnplayableSkip = false
+    /// 进房后用户自己动过循环/随机：房间的播放模式不再覆盖本地设置。
+    var listenTogetherPlayModeTouched = false
+    private var listenTogetherSavedPlaybackOptions: ListenTogetherSavedPlaybackOptions?
+
     // MARK: - Engine
 
-    /// The deck that is currently playing. A `var` (not `let`) because the
-    /// AutoMix crossfade swaps in the preloaded deck at the seam.
+    /// The deck that is currently playing.
     private var engine = AudioPlaybackDeck()
     private var lastPlaybackCheckpoint = ContinuousClock.now
 
-    /// AutoMix fixed-crossfade state. Nil when no crossfade is armed. See the
-    /// "AutoMix crossfade" section below for the lifecycle.
-    private struct Crossfade {
-        enum Phase { case arming, ready, fading }
-        /// The preloaded deck, already playing the next song muted.
-        let deck: AudioPlaybackDeck
-        let track: Track
-        let step: PlaybackAdvancePlan.Next
-        let installationID: UUID
-        let generation: Int
-        let servedQuality: String?
-        let durationMS: Int?
-        let remoteURL: URL?
-        let cacheLease: UUID?
-        let external: ResolvedAudioSource?
-        let unblockDisplayName: String?
-        let externalQualityTitle: String?
-        let bitrate: Int?
-        let qishuiOption: AudioQualityOption?
-        let fadeDuration: TimeInterval
-        let fadeCurve: AutoMixFadeCurve
-        var phase: Phase
-        /// The smart-mix plan this crossfade executes, nil for a fixed
-        /// crossfade. Carries the splice points (outgoingStartTime /
-        /// incomingStartTime), the tempo ramps and the fade curve; the
-        /// tick drives the fade with AutoMixTempoEnvelope /
-        /// AutoMixFadeEnvelope / AutoMixEqualizerEnvelope when it is set,
-        /// and with the fixed t-math otherwise.
-        let plan: AutoMixTransitionPlan?
-        /// Outgoing / incoming media positions when a smart fade started;
-        /// the envelope progress is computed from the decks' actual media
-        /// times against these anchors (MeloX's method), so pause/buffer
-        /// does not advance the fade. Nil until a smart fade starts.
-        var outgoingStartPosition: TimeInterval?
-        var incomingStartPosition: TimeInterval?
-        /// Monotonic envelope progress for a smart fade (never goes
-        /// backwards when a deck's position jitters).
-        var smartProgress: Double
-        /// A user-initiated skip: the fade is anchored to the outgoing
-        /// deck's position when the fade started, not to the outgoing
-        /// song's end (which may be minutes away). False for the natural
-        /// end-of-song fade.
-        var isManual: Bool
-        /// Outgoing position when a manual fade started; nil until it starts.
-        var manualFadeStart: TimeInterval?
-    }
-    private var crossfade: Crossfade?
-
-    /// An arm is in flight: one `armCrossfade` task is resolving + loading
-    /// the next song. The 20ms tick must not spawn another one while it
-    /// runs, or every tick in the 10s arm window would preload the same
-    /// song again (duplicate API calls, duplicate buffering).
-    private var crossfadeArming = false
-
-    /// A manual skip is waiting on its crossfade arm: if the arm fails, the
-    /// 20ms tick falls back to the hard cut the user asked for, so a tap on
-    /// next/previous never swallows the skip. Manual skips no longer arm
-    /// (next()/previous() hard-cut directly), so nothing sets this anymore
-    /// and the tick branches that read it are inert.
-    private enum ManualSkipDirection { case next, previous }
-    private var manualSkipPending: ManualSkipDirection?
-
-    /// A tap on next/previous landed while a natural arm was already in
-    /// flight: the arm's deck is for the same next song, so the fade starts
-    /// as soon as it is ready instead of waiting for the song's end.
-    /// Only beginManualCrossfade set this, and that function is gone, so
-    /// the reads are inert.
-    private var manualCrossfadeRequested = false
-
-    /// Smart-mix planning: the coordinator analyzes + plans (MeloX's
-    /// engine role) and hands the plan to the player through
-    /// onTransitionPlanned; the player executes it through its existing
-    /// crossfade machinery (smartCrossfadeTick), not through MeloX's deck
-    /// controller — see that file's header note for why.
-    private let autoMixCoordinator = AutoMixPlaybackCoordinator()
-
-    /// On-demand whole-song downloads for smart-mix analysis (MeloX's
-    /// staging, ported to the delegate): at most 3 staged files, in tmp,
-    /// cleared when AutoMix is turned off.
-    private let autoMixAnalysisDownloader = AutoMixAnalysisDownloader()
-
-    /// A plan the coordinator delivered for the current pair, waiting for
-    /// its arm window. One-shot: cleared on arm, on pair change, or on
-    /// any crossfade cancellation.
-    private var pendingSmartPlan: (context: PreparedAutoMixContext, plan: AutoMixTransitionPlan)?
-
-    /// The pair that already spent its one smart-arm retry (see
-    /// armCrossfade's defer). Only read for the pair it names, so a
-    /// new pair is unaffected and it never needs clearing.
-    private var smartArmRetryUsedFor: (outgoing: Int, incoming: Int)?
 
     /// Live playback position straight from the player, for smooth per-frame
     /// karaoke highlighting (the published `progress` is intentionally coarse).
@@ -389,7 +308,6 @@ final class PlayerService: ObservableObject {
     private var networkState = DownloadNetworkState.unknown
     private var networkObservation: AnyCancellable?
     private var equalizerObservation: AnyCancellable?
-    private var autoMixObservation: AnyCancellable?
     private var offlineActivatedScope: String?
     /// Set by an automatic advance and consumed by `startPlaying`: a song that
     /// turns out to be missing offline is skipped rather than reported.
@@ -460,9 +378,13 @@ final class PlayerService: ObservableObject {
         }
         #endif
 
+        // The engine clock samples every 100ms; the old 20ms loop woke
+        // the main thread 50x/sec for work that only needs 10x/sec (lyrics
+        // cursor, reporting, the 0.45s progress throttle, the 20s state
+        // checkpoint).
         clockSampling = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(20))
+                try? await Task.sleep(for: .milliseconds(100))
                 guard !Task.isCancelled else { return }
                 self?.samplePlaybackClock()
             }
@@ -514,22 +436,6 @@ final class PlayerService: ObservableObject {
                 self.engine.setEqualizerConfiguration(SettingsManager.shared.equalizer.configuration)
             }
         }
-        // Turning AutoMix off mid-fade stops the crossfade; the current song
-        // just plays out and advances normally.
-        autoMixObservation = SettingsManager.shared.autoMix.objectWillChange.sink { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, !SettingsManager.shared.autoMix.isEnabled else { return }
-                self.cancelCrossfade()
-                await self.autoMixAnalysisDownloader.clear()
-            }
-        }
-        // Smart-mix planning: the coordinator hands each plan to the
-        // player once per pair; the player arms its spare deck from it
-        // in smartCrossfadeTick.
-        autoMixCoordinator.delegate = self
-        autoMixCoordinator.onTransitionPlanned = { [weak self] context, plan in
-            self?.pendingSmartPlan = (context, plan)
-        }
         observePrefetchInputs()
         // The cache keeps its default limit until something writes to it, and
         // trims to that on every release; a cache-only session must not lose
@@ -576,6 +482,8 @@ final class PlayerService: ObservableObject {
             try AVAudioSession.sharedInstance().setActive(true)
         } catch {
             print("Failed to reactivate audio session: \(error)")
+            // Silent here meant the next play just broke with no explanation.
+            ToastCenter.shared.show("音频会话恢复失败，请重试播放")
         }
     }
 
@@ -653,6 +561,11 @@ final class PlayerService: ObservableObject {
             ToastCenter.shared.show("请先切换到歌曲所属的音乐平台")
             return
         }
+        // Only clear once the song is actually changing: the platform-mismatch
+        // toast above leaves the room song untouched, so the divergence stands.
+        listenTogetherClearDivergence()
+        let formerSongID = currentTrack?.id
+        let previousDisplaySongIDs = listenTogetherDisplaySongIDs
         tracks.forEach { PlatformMusicAPI.shared.restore($0) }
         if let context { recordRecent(context) }
         isFMMode = false
@@ -667,6 +580,8 @@ final class PlayerService: ObservableObject {
             currentIndex = tracks.firstIndex(where: { $0.id == startTrack.id }) ?? 0
         }
         startPlaying(activeQueue[currentIndex], resumeAt: startPosition)
+        listenTogetherReportTransport(.goTo, formerSongID: formerSongID)
+        listenTogetherReportQueueEditIfIDsChanged(from: previousDisplaySongIDs)
         qishuiContinuation.reset()
     }
 
@@ -703,33 +618,51 @@ final class PlayerService: ObservableObject {
     }
 
     func playTrack(_ track: Track) {
+        let formerSongID = currentTrack?.id
         if let idx = activeQueue.firstIndex(where: { $0.id == track.id }) {
+            // A different song is about to start; re-selecting the one
+            // already playing changes nothing, so it clears nothing.
+            if track.id != formerSongID { listenTogetherClearDivergence() }
             currentIndex = idx
             startPlaying(track)
         } else {
             play(tracks: [track], source: .none)
+            return
         }
+        listenTogetherReportTransport(.goTo, formerSongID: formerSongID)
     }
 
     /// Insert a track right after the current one.
     func addToPlayNext(_ track: Track, playNow: Bool = false) {
+        let formerSongID = currentTrack?.id
+        let previousDisplaySongIDs = listenTogetherDisplaySongIDs
         playNextList.append(track)
         if playNow || currentTrack == nil {
             advanceToNext(userInitiated: true)
+            if currentTrack?.id != formerSongID {
+                listenTogetherReportTransport(.goTo, formerSongID: formerSongID)
+            }
         } else {
             ToastCenter.shared.show(String(localized: "已添加到下一首播放"))
         }
+        listenTogetherReportQueueEditIfIDsChanged(from: previousDisplaySongIDs)
     }
 
     /// Append several tracks to the play-next queue, in list order.
     func addToPlayNext(_ tracks: [Track]) {
         guard !tracks.isEmpty else { return }
+        let formerSongID = currentTrack?.id
+        let previousDisplaySongIDs = listenTogetherDisplaySongIDs
         playNextList.append(contentsOf: tracks)
         if currentTrack == nil {
             advanceToNext(userInitiated: true)
+            if currentTrack?.id != formerSongID {
+                listenTogetherReportTransport(.goTo, formerSongID: formerSongID)
+            }
         } else {
             ToastCenter.shared.show(String(localized: "已添加 \(tracks.count) 首到下一首播放"))
         }
+        listenTogetherReportQueueEditIfIDsChanged(from: previousDisplaySongIDs)
     }
 
     func togglePlayPause() {
@@ -748,18 +681,24 @@ final class PlayerService: ObservableObject {
         } else if !engine.hasCurrentItem {
             zzTrace("toggle restart resumeAt=\(progress)")
             // Restored session: re-resolve the source.
+            let formerSongID = currentTrack?.id
             startPlaying(track, resumeAt: progress)
+            listenTogetherReportTransport(.goTo, formerSongID: formerSongID)
             return
         } else {
             engine.play()
             zzTrace("toggle engine.play state=\(engine.state) t=\(String(describing: engine.currentPlaybackTime)) progress=\(progress)")
             isPlaying = engine.state == .playing || engine.state == .loading
-            if isPlaying { scrobbleStartIfNeeded() }
+            if isPlaying {
+                scrobbleStartIfNeeded()
+                listenTogetherReportTransport(.play, formerSongID: track.id)
+            }
         }
         NowPlayingManager.shared.updateElapsed(progress, rate: isPlaying ? 1 : 0)
     }
 
     func pause() {
+        let wasPlaying = isPlaying
         fmLoadID = nil
         cancelQishuiFeedLoad()
         if let resolution = trackResolution, resolution.generation == resolveGeneration {
@@ -770,25 +709,32 @@ final class PlayerService: ObservableObject {
             releaseCurrentPlaybackResources()
         }
         engine.pause()
-        // Pause the spare deck too, but keep the crossfade: MeloX's
-        // pauseAll() only stops the decks, and the transition resumes
-        // from where it stopped (the tick restarts the spare deck).
-        crossfade?.deck.pause()
         isPlaying = false
         AudioSpectrum.shared.reset()
         NowPlayingManager.shared.updateElapsed(progress, rate: 0)
         persistState()
+        if wasPlaying {
+            listenTogetherReportTransport(.pause, formerSongID: currentTrack?.id)
+        }
     }
 
-    // Manual skips cut straight to the next/previous song: MeloX's
-    // next()/previous() bypass the auto-mix transition controller
-    // entirely, and the fade only runs when a song ends on its own.
+    // Manual skips cut straight to the next/previous song.
     func next() {
+        let formerSongID = currentTrack?.id
         advanceToNext(userInitiated: true)
+        if currentTrack?.id != formerSongID {
+            listenTogetherReportTransport(.goTo, formerSongID: formerSongID)
+        }
     }
 
     func previous() {
+        let formerSongID = currentTrack?.id
         hardCutToPrevious()
+        if currentTrack?.id != formerSongID {
+            // No previous song means no song change, so the divergence stands.
+            listenTogetherClearDivergence()
+            listenTogetherReportTransport(.goTo, formerSongID: formerSongID)
+        }
     }
 
     /// A hard cut to the previous queue song, so a tap on previous
@@ -848,8 +794,6 @@ final class PlayerService: ObservableObject {
 
     func seek(to seconds: TimeInterval, completion: (@MainActor () -> Void)? = nil) {
         guard seconds.isFinite else { return }
-        // A scrub voids the preload's timing.
-        cancelCrossfade()
         scheduleLyricsResync()
         cancelQishuiFeedLoad()
         qishuiFeedDrained = false
@@ -867,6 +811,7 @@ final class PlayerService: ObservableObject {
             updateLyricsCursor(at: target)
             lyricsCursor.seekRevision &+= 1
             persistState()
+            listenTogetherReportTransport(.progress, formerSongID: currentTrack?.id)
             completion?()
             return
         }
@@ -878,25 +823,46 @@ final class PlayerService: ObservableObject {
         lyricsCursor.seekRevision &+= 1
         NowPlayingManager.shared.updateElapsed(target, rate: 0)
         persistState()
+        listenTogetherReportTransport(.progress, formerSongID: currentTrack?.id)
     }
 
     /// Resolve first while the old stream keeps playing. Only swap after a
     /// usable URL arrives; the queue, lyrics and current play/pause state stay put.
     /// Set the playback tier for one network type (the "播放与音频" page's
-    /// pickers). Mirrors MeloX's `selectPlaybackQuality`: the stored tier
+    /// pickers). Mirrors `selectPlaybackQuality`: the stored tier
     /// always changes, but the current song only reloads when the changed
     /// tier is the one in use right now.
     func setPlaybackQuality(_ quality: AudioQuality, forCellular: Bool) {
         let settings = SettingsManager.shared
         if forCellular {
-            guard settings.cellularQuality != quality else { return }
+            // Picking a tier means "not 总是最高" for this network: turn
+            // its flag off, or the saved tier would stay ignored.
+            guard settings.cellularQuality != quality || settings.cellularAlwaysHighestAudioQuality else { return }
             settings.cellularQuality = quality
+            settings.cellularAlwaysHighestAudioQuality = false
         } else {
-            guard settings.audioQuality != quality else { return }
+            guard settings.audioQuality != quality || settings.wifiAlwaysHighestAudioQuality else { return }
             settings.audioQuality = quality
+            settings.wifiAlwaysHighestAudioQuality = false
         }
         guard forCellular == settings.isCellularData else { return }
         Task { await switchAudioQuality(to: nil, alwaysHighest: settings.alwaysHighestAudioQuality) }
+    }
+
+    /// Turn "总是最高" on or off for one network (the settings-page
+    /// pickers). Only reloads the current song when the changed network
+    /// is the one in use right now.
+    func setAlwaysHighest(_ highest: Bool, forCellular: Bool) {
+        let settings = SettingsManager.shared
+        if forCellular {
+            guard settings.cellularAlwaysHighestAudioQuality != highest else { return }
+            settings.cellularAlwaysHighestAudioQuality = highest
+        } else {
+            guard settings.wifiAlwaysHighestAudioQuality != highest else { return }
+            settings.wifiAlwaysHighestAudioQuality = highest
+        }
+        guard forCellular == settings.isCellularData else { return }
+        Task { await switchAudioQuality(to: nil, alwaysHighest: highest) }
     }
 
     /// Wi-Fi ↔ cellular flip: if the tier in use actually changes, reload
@@ -916,7 +882,13 @@ final class PlayerService: ObservableObject {
     }
 
     func switchAudioQuality(to quality: AudioQuality?, alwaysHighest: Bool) async {
-        guard !isSwitchingAudioQuality else { return }
+        if isSwitchingAudioQuality {
+            // A second tap while a switch is in flight: keep only the latest
+            // so it runs once the current switch lands, instead of dropping
+            // it while the picker already shows the new tier.
+            pendingAudioQualitySwitch = (quality, alwaysHighest)
+            return
+        }
         let settings = SettingsManager.shared
         settings.alwaysHighestAudioQuality = alwaysHighest
         if let quality {
@@ -936,7 +908,13 @@ final class PlayerService: ObservableObject {
         let generation = resolveGeneration
         let scope = offlineAccountScope
         isSwitchingAudioQuality = true
-        defer { isSwitchingAudioQuality = false }
+        defer {
+            isSwitchingAudioQuality = false
+            if let pending = pendingAudioQualitySwitch {
+                pendingAudioQualitySwitch = nil
+                Task { await switchAudioQuality(to: pending.quality, alwaysHighest: pending.alwaysHighest) }
+            }
+        }
         do {
             let url: URL
             let served: String?
@@ -1112,10 +1090,6 @@ final class PlayerService: ObservableObject {
     }
 
     private func clearEngine() {
-        // Any track change, quality switch or failure drops an armed
-        // crossfade with it (the swap path tears the old deck down inline
-        // instead, so it never passes through here).
-        cancelCrossfade()
         engineInstallationID = UUID()
         engine.onStateChanged = nil
         engine.onSeekCompleted = nil
@@ -1152,13 +1126,13 @@ final class PlayerService: ObservableObject {
             NowPlayingManager.shared.updateElapsed(seconds, rate: Double(engine.rate))
         }
         if isPlaying, lastPlaybackCheckpoint.duration(to: .now) >= .seconds(20) { persistState() }
-        crossfadeTick()
     }
 
     func toggleShuffle() {
+        if listenTogetherSessionActive {
+            listenTogetherPlayModeTouched = true
+        }
         guard !isFMMode else { return }
-        // A reshuffle invalidates the preloaded next song.
-        cancelCrossfade()
         shuffleEnabled.toggle()
         guard let current = currentTrack else { return }
         if shuffleEnabled {
@@ -1170,36 +1144,78 @@ final class PlayerService: ObservableObject {
     }
 
     func cycleRepeatMode() {
+        if listenTogetherSessionActive {
+            listenTogetherPlayModeTouched = true
+        }
         guard !isFMMode else { return }
-        // The armed preload assumed the old repeat mode (single-repeat must
-        // never crossfade; list-repeat wraps).
-        cancelCrossfade()
         repeatMode = repeatMode.next
     }
 
     /// Jump to a track in the upcoming list (queue panel click).
     func jumpTo(_ track: Track) {
+        let formerSongID = currentTrack?.id
+        let previousDisplaySongIDs = listenTogetherDisplaySongIDs
         if let nextIdx = playNextList.firstIndex(where: { $0.id == track.id }) {
             playNextList.removeSubrange(0...nextIdx)
             startPlaying(track)
+            listenTogetherReportTransport(.goTo, formerSongID: formerSongID)
+            listenTogetherReportQueueEditIfIDsChanged(from: previousDisplaySongIDs)
             return
         }
         if let idx = activeQueue.firstIndex(where: { $0.id == track.id }) {
             currentIndex = idx
             startPlaying(track)
+            listenTogetherReportTransport(.goTo, formerSongID: formerSongID)
         }
+        listenTogetherReportQueueEditIfIDsChanged(from: previousDisplaySongIDs)
     }
 
     func removeFromUpcoming(_ track: Track) {
+        let previousDisplaySongIDs = listenTogetherDisplaySongIDs
         if let idx = playNextList.firstIndex(where: { $0.id == track.id }) {
             playNextList.remove(at: idx)
+            listenTogetherReportQueueEditIfIDsChanged(from: previousDisplaySongIDs)
             return
         }
-        if let idx = queue.firstIndex(where: { $0.id == track.id }), idx != currentIndex || shuffleEnabled {
-            queue.remove(at: idx)
+        // A duplicated song can share its id with the one now playing, and
+        // firstIndex finds the playing occurrence first: never remove the
+        // occurrence that is actually playing. This row is an upcoming one,
+        // so the copy to remove is the first one after currentIndex — never
+        // the playing copy and never a copy already played. The old
+        // first-non-current pick could take a played copy before
+        // currentIndex: deleting it shifted the playing song to
+        // currentIndex + 1 and the next song was skipped. Removing after
+        // currentIndex leaves currentIndex pointing at the same playing
+        // song, so no adjustment is needed. The other order drops one copy
+        // of the same song so both stay the same length — but never the
+        // playing copy, or unshuffling (currentIndex = queue.firstIndex)
+        // lands on the wrong song and the songs between the two copies drop
+        // out of upcoming.
+        if shuffleEnabled {
+            if let idx = shuffledQueue.indices.first(where: { $0 > currentIndex && shuffledQueue[$0].id == track.id }) {
+                shuffledQueue.remove(at: idx)
+                removeMirrorCopy(of: track.id, from: &queue)
+            }
+        } else {
+            if let idx = queue.indices.first(where: { $0 > currentIndex && queue[$0].id == track.id }) {
+                queue.remove(at: idx)
+                removeMirrorCopy(of: track.id, from: &shuffledQueue)
+            }
         }
-        if let idx = shuffledQueue.firstIndex(where: { $0.id == track.id }) {
-            shuffledQueue.remove(at: idx)
+        listenTogetherReportQueueEditIfIDsChanged(from: previousDisplaySongIDs)
+    }
+
+    /// Drops one copy of `trackID` from the order that is not currently
+    /// active, keeping the playing song's copy. The playing copy is the
+    /// first occurrence of the current song's id — the same one unshuffling
+    /// lands on — so skipping it keeps the current pointer where it was.
+    /// If the list holds only the playing copy, nothing is dropped.
+    private func removeMirrorCopy(of trackID: Int, from list: inout [Track]) {
+        let playingIndex = currentTrack.flatMap { current in
+            list.firstIndex(where: { $0.id == current.id })
+        }
+        if let idx = list.indices.first(where: { list[$0].id == trackID && $0 != playingIndex }) {
+            list.remove(at: idx)
         }
     }
 
@@ -1207,6 +1223,8 @@ final class PlayerService: ObservableObject {
     /// the listener clicked rather than its first occurrence.
     func jumpToUpcoming(at index: Int, matching trackID: Int) {
         guard let selected = upcomingCandidate(at: index, matching: trackID) else { return }
+        let formerSongID = currentTrack?.id
+        let previousDisplaySongIDs = listenTogetherDisplaySongIDs
         switch selected.origin {
         case .inserted(let offset):
             playNextList.removeSubrange(0...offset)
@@ -1215,18 +1233,25 @@ final class PlayerService: ObservableObject {
             currentIndex = offset
         case .fm: return
         }
+        // The jump below always starts a song; a stale row or an FM row
+        // changes nothing, so neither clears the divergence.
+        listenTogetherClearDivergence()
         startPlaying(selected.track)
+        listenTogetherReportTransport(.goTo, formerSongID: formerSongID)
+        listenTogetherReportQueueEditIfIDsChanged(from: previousDisplaySongIDs)
     }
 
     /// Removes the row itself: a repeated song leaves the occurrence the
     /// listener chose, not its first one, so the current index stays put.
     func removeUpcoming(at index: Int, matching trackID: Int) {
         guard let selected = upcomingCandidate(at: index, matching: trackID) else { return }
+        let previousDisplaySongIDs = listenTogetherDisplaySongIDs
         switch selected.origin {
         case .inserted(let offset): playNextList.remove(at: offset)
         case .queue(let offset): removeQueueRow(at: offset, trackID: selected.track.id)
         case .fm: return
         }
+        listenTogetherReportQueueEditIfIDsChanged(from: previousDisplaySongIDs)
     }
 
     /// Match the displayed snapshot so a drag cannot edit a different row if
@@ -1241,16 +1266,22 @@ final class PlayerService: ObservableObject {
                 queue: activeQueue, currentIndex: currentIndex, inserted: playNextList,
                 from: offsets, to: destination
               ) else { return false }
+        let previousDisplaySongIDs = listenTogetherDisplaySongIDs
         if shuffleEnabled {
-            // Keep the canonical order's membership in sync when priority
-            // entries are promoted; only the active shuffled order is edited.
-            queue.append(contentsOf: playNextList)
+            // reorderingUpcoming already merged the play-next items into the
+            // reordered active order once; the canonical queue only gains the
+            // ones it does not already have, so a play-next song that was
+            // already queued is not duplicated in the canonical queue.
+            queue.append(contentsOf: playNextList.filter { item in
+                !queue.contains(where: { $0.id == item.id })
+            })
             shuffledQueue = reordered
         } else {
             queue = reordered
         }
         playNextList.removeAll()
         persistState()
+        listenTogetherReportQueueEditIfIDsChanged(from: previousDisplaySongIDs)
         return true
     }
 
@@ -1259,10 +1290,10 @@ final class PlayerService: ObservableObject {
     private func removeQueueRow(at offset: Int, trackID: Int) {
         if shuffleEnabled {
             shuffledQueue.remove(at: offset)
-            if let idx = queue.firstIndex(where: { $0.id == trackID }) { queue.remove(at: idx) }
+            removeMirrorCopy(of: trackID, from: &queue)
         } else {
             queue.remove(at: offset)
-            if let idx = shuffledQueue.firstIndex(where: { $0.id == trackID }) { shuffledQueue.remove(at: idx) }
+            removeMirrorCopy(of: trackID, from: &shuffledQueue)
         }
     }
 
@@ -1350,21 +1381,29 @@ final class PlayerService: ObservableObject {
             offlineHasCandidates: usesOfflineQueue && !nextCandidates().isEmpty,
             repeatMode: repeatMode, qishuiFeed: source.qishuiFeed,
             isLoadingQishuiFeed: isLoadingQishuiFeed)
+        // The divergence clears only on an advance that can change the song.
+        // At the end of the queue (or with nothing to advance to) the tap
+        // changes nothing, so the divergence stands.
         switch step {
         case .offline:
+            if userInitiated { listenTogetherClearDivergence() }
             pendingAutoAdvance = !userInitiated
             advanceOffline()
         case .personalFM:
+            if userInitiated { listenTogetherClearDivergence() }
             Task { await fmAdvance() }
         case .playNext:
+            if userInitiated { listenTogetherClearDivergence() }
             let track = playNextList.removeFirst()
             pendingAutoAdvance = !userInitiated
             startPlaying(track)
         case .queue(let idx):
+            if userInitiated { listenTogetherClearDivergence() }
             currentIndex = idx
             pendingAutoAdvance = !userInitiated
             startPlaying(activeQueue[idx])
         case .loadMoreQishui(let feed):
+            if userInitiated { listenTogetherClearDivergence() }
             loadMoreQishui(feed, userInitiated: userInitiated)
         case .endOfQueue:
             if userInitiated {
@@ -1372,6 +1411,7 @@ final class PlayerService: ObservableObject {
             } else {
                 isPlaying = false
                 NowPlayingManager.shared.updateElapsed(progress, rate: 0)
+                listenTogetherReportTransport(.pause, formerSongID: currentTrack?.id)
             }
         case .waitForQishui, .idle:
             break
@@ -1431,729 +1471,13 @@ final class PlayerService: ObservableObject {
             scrobbleStartIfNeeded()
             return
         }
-        // A crossfade that is ready takes the seam: the next song is already
-        // playing (muted, then faded in) on the spare deck.
-        if tryCompleteCrossfade() { return }
+        let formerSongID = currentTrack?.id
         advanceToNext(userInitiated: false)
-    }
-
-    // MARK: - AutoMix crossfade (fixed + smart modes)
-
-    /// The 20ms clock tick's crossfade work: fixed mode drives the
-    /// preload + fade directly; smart mode plans through the coordinator
-    /// and executes the plan with MeloX's envelopes. The swap happens
-    /// in `handleItemEnded` when the outgoing song ends, or in the tick
-    /// as soon as a fade completes (a smart transition at progress 1);
-    /// the scrobble is settled exactly once before either swap.
-    private func crossfadeTick() {
-        guard SettingsManager.shared.autoMix.isEnabled,
-              isPlaying, !isFMMode, repeatMode != .one,
-              currentTrack != nil,
-              engine.state == .playing, !isBuffering,
-              duration > 0 else { return }
-        // A pause mid-fade pauses both decks; on resume the engine is
-        // playing again but the spare deck is still paused, so restart
-        // it here — the fade then continues from its frozen progress
-        // (MeloX's resumeIncomingIfNeeded). Only the fading phase: a
-        // ready deck is paused by design until the fade starts.
-        if let xf = crossfade, xf.phase == .fading, xf.deck.state == .paused {
-            xf.deck.play()
-        }
-        let config = SettingsManager.shared.autoMix.configuration
-        if config.mode == .smart {
-            // A fixed crossfade may be armed in smart mode (a manual skip
-            // with no smart plan available): drive it with the fixed logic
-            // instead of leaving it stranded.
-            if let xf = crossfade, xf.plan == nil {
-                fixedCrossfadeTick(config: config)
-                return
-            }
-            smartCrossfadeTick(config: config)
-            return
-        }
-        fixedCrossfadeTick(config: config)
-    }
-
-    /// The fixed-crossfade tick: arm the preload, start the fade and ramp
-    /// the two decks. Every branch is guarded so a half-armed crossfade
-    /// can only ever fall back to the normal advance.
-    private func fixedCrossfadeTick(config: AutoMixConfiguration) {
-        let remaining = duration - livePlaybackTime
-        guard remaining.isFinite else { return }
-        if crossfade == nil {
-            // A manual skip whose preload failed falls back to the hard cut
-            // the user asked for, so the tap is never swallowed. This runs
-            // before the arm-window guard: the skip was tapped mid-song.
-            if let pending = manualSkipPending, !crossfadeArming {
-                manualSkipPending = nil
-                switch pending {
-                case .next: advanceToNext(userInitiated: true)
-                case .previous: hardCutToPrevious()
-                }
-                return
-            }
-            // Arm once, early enough to resolve + buffer the next song, but
-            // late enough that the spare does not sit loaded for long.
-            guard remaining <= config.fixedDuration + 10, remaining > config.fixedDuration,
-                  duration > config.fixedDuration + 5 else { return }
-            guard !crossfadeArming else { return }
-            // Resolve the next song here (was inside armCrossfade): the arm
-            // only preloads; the plan decides what "next" is.
-            guard let target = manualCrossfadeTarget(direction: .next) else { return }
-            crossfadeArming = true
-            let generation = resolveGeneration
-            let currentID = currentTrack?.id
-            Task { @MainActor [weak self] in
-                await self?.armCrossfade(generation: generation, currentID: currentID,
-                                         isManual: false, step: target.step, nextTrack: target.track)
-            }
-            return
-        }
-        guard var xf = crossfade else { return }
-        switch xf.phase {
-        case .arming:
-            break
-        case .ready:
-            // A manual skip starts its fade as soon as the deck is ready —
-            // mid-song, not at the outgoing song's end.
-            if xf.isManual || manualCrossfadeRequested {
-                guard xf.deck.state == .playing || xf.deck.state == .paused else { return }
-                manualCrossfadeRequested = false
-                manualSkipPending = nil
-                xf.deck.play()
-                xf.isManual = true
-                xf.manualFadeStart = livePlaybackTime
-                xf.phase = .fading
-                crossfade = xf
-            } else {
-                guard remaining <= config.fixedDuration else { return }
-                guard xf.deck.state == .playing || xf.deck.state == .paused else { return }
-                // Start the incoming deck from the top, muted; the ramp below
-                // raises it as the outgoing deck falls.
-                xf.deck.play()
-                xf.phase = .fading
-                crossfade = xf
-            }
-        case .fading:
-            let now = livePlaybackTime
-            let t: Double
-            if xf.isManual, let fadeStart = xf.manualFadeStart {
-                // Manual skip: the fade is anchored to the outgoing
-                // position when the fade started.
-                t = min(max((now - fadeStart) / xf.fadeDuration, 0), 1)
-            } else {
-                let fadeStart = duration - xf.fadeDuration
-                t = min(max((now - fadeStart) / xf.fadeDuration, 0), 1)
-            }
-            let base = volume
-            // MeloX's envelope: the progress is smoothstepped before the
-            // cos/sin (equal-power) gains, so the fade eases in and out
-            // instead of starting and ending abruptly.
-            let gains = AutoMixFadeEnvelope.gains(at: t, curve: xf.fadeCurve)
-            engine.volume = base * gains.outgoing
-            xf.deck.volume = base * gains.incoming
-            // Publish the handover progress for the "混音中" pill
-            // (same as the smart tick). At 1 the pill hides — the
-            // branch below clears it, so only publish below 1.
-            if t < 1 {
-                autoMixTransitionProgress = t
-                autoMixIncomingSongName = xf.track.name
-            }
-            if t >= 1 {
-                // Fully handed over; the outgoing deck ends on its own and
-                // its onEnded swaps the decks. The crossfade stays armed
-                // until then, so the pill hides here on progress ≥ 1 —
-                // otherwise it would stick at 100% until the tail ends.
-                clearAutoMixTransitionStatus()
-                xf.deck.volume = base
-                engine.volume = 0
-                if xf.isManual {
-                    // The outgoing song has not ended: swap now, and settle
-                    // its scrobble as skipped, the way a hard cut would.
-                    // The installationID check keeps a natural end racing
-                    // this branch from swapping twice.
-                    guard let current = crossfade, current.installationID == xf.installationID else { return }
-                    scrobbleIfNeeded(completed: false)
-                    completeCrossfade(xf)
-                    currentWasAdvanced = false
-                    return
-                }
-            }
-        }
-    }
-
-    /// The smart-crossfade tick: hand the current pair to the coordinator
-    /// (it analyzes + plans and delivers the plan once), arm a delivered
-    /// plan, and drive an armed smart crossfade with MeloX's envelopes.
-    /// The plan's splice points decide when the fade starts and where the
-    /// incoming song starts; progress comes from the decks' actual media
-    /// times (pause/buffer does not advance it), gains from
-    /// AutoMixFadeEnvelope, rates from AutoMixTempoEnvelope, and the bass
-    /// swap from AutoMixEqualizerEnvelope — the same math as MeloX's deck
-    /// controller, executed here because the player owns the decks. A
-    /// fallback plan (analysis unavailable) has rates 1→1, so the same
-    /// code degrades to a fixed crossfade at the plan's splice points.
-    private func smartCrossfadeTick(config: AutoMixConfiguration) {
-        // A manual skip whose arm failed falls back to the hard cut the
-        // user asked for, so the tap is never swallowed (same as the
-        // fixed path).
-        if crossfade == nil, !crossfadeArming, let pending = manualSkipPending {
-            manualSkipPending = nil
-            switch pending {
-            case .next: advanceToNext(userInitiated: true)
-            case .previous: hardCutToPrevious()
-            }
-            return
-        }
-        // An armed smart crossfade is driven first: planning a new pair
-        // while one is armed would be wasted work, and a vanished next
-        // target must not stall a fade that is already running (the swap
-        // still happens at the song's end).
-        if let xf = crossfade, xf.plan != nil {
-            driveSmartCrossfade(xf: xf)
-            return
-        }
-        guard let current = currentTrack else { return }
-        guard let target = manualCrossfadeTarget(direction: .next) else {
-            // No next song: nothing to plan; drop any delivered plan.
-            autoMixCoordinator.cancel()
-            pendingSmartPlan = nil
-            return
-        }
-        // A delivered plan for a different pair is stale: drop it.
-        if let pending = pendingSmartPlan,
-           pending.context.outgoingTrackID != current.id
-            || pending.context.incomingTrack.id != target.track.id {
-            pendingSmartPlan = nil
-        }
-        autoMixCoordinator.prepareIfNeeded(
-            isEnabled: true, isPlaying: isPlaying,
-            repeatsCurrentSong: repeatMode == .one,
-            outgoingTrackID: current.id, outgoingDuration: duration,
-            incomingTrackID: target.track.id, incomingDuration: target.track.duration,
-            configuration: config
-        )
-        // Arm a delivered plan (once): the coordinator delivers it a
-        // single time per pair; a failed arm just drops it and the natural
-        // advance takes over — no retry loop.
-        if let pending = pendingSmartPlan, crossfade == nil, !crossfadeArming {
-            pendingSmartPlan = nil
-            let plan = pending.plan
-            crossfadeArming = true
-            let generation = resolveGeneration
-            let currentID = current.id
-            Task { @MainActor [weak self] in
-                await self?.armCrossfade(generation: generation, currentID: currentID,
-                                         isManual: false, step: target.step, nextTrack: target.track,
-                                         plan: plan)
-            }
-            return
-        }
-    }
-
-    /// Drive one armed smart crossfade through its phases: start the fade
-    /// at the plan's splice point (or at once for a manual skip), then
-    /// ramp the two decks with MeloX's envelopes.
-    private func driveSmartCrossfade(xf: Crossfade) {
-        guard let plan = xf.plan else { return }
-        var xf = xf
-        switch xf.phase {
-        case .arming:
-            break
-        case .ready:
-            if xf.isManual || manualCrossfadeRequested {
-                // A manual skip starts its fade as soon as the deck is
-                // ready — mid-song, not at the outgoing song's end.
-                guard xf.deck.state == .playing || xf.deck.state == .paused else { return }
-                manualCrossfadeRequested = false
-                manualSkipPending = nil
-                xf.deck.play()
-                xf.isManual = true
-                xf.manualFadeStart = livePlaybackTime
-                xf.outgoingStartPosition = livePlaybackTime
-                xf.incomingStartPosition = xf.deck.currentPlaybackTime ?? plan.incomingStartTime
-                xf.phase = .fading
-                crossfade = xf
-            } else {
-                // Natural fade: start at the plan's splice point, not at
-                // the outgoing song's end.
-                guard livePlaybackTime >= plan.outgoingStartTime else { return }
-                guard xf.deck.state == .playing || xf.deck.state == .paused else { return }
-                xf.deck.play()
-                xf.outgoingStartPosition = livePlaybackTime
-                xf.incomingStartPosition = xf.deck.currentPlaybackTime ?? plan.incomingStartTime
-                xf.phase = .fading
-                crossfade = xf
-            }
-        case .fading:
-            // The fade already finished on an earlier tick: the decks
-            // hold their final state until the outgoing song ends and
-            // the swap happens. Do not re-apply the envelope (at
-            // progress 1 it would bend the outgoing deck back). The
-            // pill hides on progress ≥ 1 even here, where the swap
-            // has not run yet.
-            if xf.smartProgress >= 1 {
-                clearAutoMixTransitionStatus()
-                return
-            }
-            // Progress from the decks' actual media times against the
-            // anchors captured at fade start (MeloX's method).
-            let outPosition = livePlaybackTime
-            let inPosition = xf.deck.currentPlaybackTime ?? plan.incomingStartTime
-            let outProgress = AutoMixTempoEnvelope.progress(
-                forContentDuration: max(outPosition - (xf.outgoingStartPosition ?? plan.outgoingStartTime), 0),
-                wallClockDuration: plan.duration, startRate: 1, endRate: plan.outgoingEndPlaybackRate)
-            let inProgress = AutoMixTempoEnvelope.progress(
-                forContentDuration: max(inPosition - (xf.incomingStartPosition ?? plan.incomingStartTime), 0),
-                wallClockDuration: plan.duration, startRate: plan.incomingStartPlaybackRate, endRate: 1)
-            var progress = min(max(min(outProgress, inProgress), 0), 1)
-            progress = max(progress, xf.smartProgress)
-            xf.smartProgress = progress
-            // Crossfade is a value type: write the monotonic progress
-            // back, or it resets to 0 on the next tick.
-            crossfade = xf
-            // Publish the handover progress for the "混音中" pill
-            // (MeloX's onTransitionProgress). At 1 the pill hides —
-            // the branch below (or completeCrossfade) clears it, so
-            // only publish below 1.
-            if progress < 1 {
-                autoMixTransitionProgress = progress
-                autoMixIncomingSongName = xf.track.name
-            }
-            let base = volume
-            let gains = AutoMixFadeEnvelope.gains(at: progress, curve: plan.fadeCurve)
-            engine.volume = base * gains.outgoing
-            xf.deck.volume = base * gains.incoming
-            engine.rate = AutoMixTempoEnvelope.playbackRate(
-                at: progress, startRate: 1, endRate: plan.outgoingEndPlaybackRate)
-            xf.deck.rate = AutoMixTempoEnvelope.playbackRate(
-                at: progress, startRate: plan.incomingStartPlaybackRate, endRate: 1)
-            let eq = AutoMixEqualizerEnvelope.adjustments(at: progress)
-            engine.setAutoMixEqualizer(lowGain: eq.outgoing.low, midGain: eq.outgoing.mid, highGain: eq.outgoing.high)
-            xf.deck.setAutoMixEqualizer(lowGain: eq.incoming.low, midGain: eq.incoming.mid, highGain: eq.incoming.high)
-            if progress >= 1 {
-                // Fully handed over: the incoming deck is at full volume
-                // and rate 1 with a flat smart EQ. Swap now instead of
-                // waiting for the outgoing song's muted tail to end —
-                // MeloX's finish() discards those last bars by design.
-                xf.deck.volume = base
-                xf.deck.rate = 1
-                xf.deck.resetAutoMixEqualizer()
-                engine.volume = 0
-                engine.rate = 1
-                engine.resetAutoMixEqualizer()
-                // The outgoing song has not ended: settle its scrobble
-                // the way its end would have — skipped for a manual
-                // skip, completed for a natural transition (it played
-                // to its splice point). The installationID check keeps
-                // a natural end racing this branch from swapping twice.
-                // If the race already swapped, the pill still hides on
-                // progress ≥ 1.
-                guard let current = crossfade, current.installationID == xf.installationID else {
-                    clearAutoMixTransitionStatus()
-                    return
-                }
-                scrobbleIfNeeded(completed: !xf.isManual)
-                completeCrossfade(xf)
-                if xf.isManual { currentWasAdvanced = false }
-                return
-            }
-        }
-    }
-
-    /// Resolve the next song and preload it into a spare deck, muted and
-    /// paused, so the fade can start on time. Any failure leaves `crossfade`
-    /// nil and the normal advance takes over at the end of the song.
-    private func armCrossfade(generation: Int, currentID: Int?, isManual: Bool,
-                              step: PlaybackAdvancePlan.Next, nextTrack: Track,
-                              plan: AutoMixTransitionPlan? = nil) async {
-        defer {
-            crossfadeArming = false
-            // A failed arm must not leave a stale manual request behind:
-            // the next natural arm would otherwise start a manual fade.
-            if crossfade == nil { manualCrossfadeRequested = false }
-            // A failed smart arm drops the delivered plan, and the
-            // coordinator still thinks this pair is delivered, so
-            // nothing would ever re-arm it. Reset the coordinator once
-            // for this pair (MeloX clears the attempt when preparation
-            // fails) so the next tick re-plans and re-arms; a second
-            // failure leaves the pair to the normal advance instead of
-            // retrying every tick.
-            if crossfade == nil, plan != nil {
-                let pair = (outgoing: currentID ?? -1, incoming: nextTrack.id)
-                if smartArmRetryUsedFor.map({ $0 != pair }) ?? true {
-                    smartArmRetryUsedFor = pair
-                    autoMixCoordinator.cancel()
-                }
-            }
-        }
-        guard crossfade == nil, currentTrack?.id == currentID,
-              generation == resolveGeneration, isPlaying, !isFMMode,
-              repeatMode != .one else { return }
-        let config = SettingsManager.shared.autoMix.configuration
-        guard config.isEnabled else { return }
-        guard nextTrack.id != currentID else { return }
-        guard let asset = await resolveCrossfadeAsset(for: nextTrack) else { return }
-        guard crossfade == nil, currentTrack?.id == currentID,
-              generation == resolveGeneration, isPlaying else {
-            if let lease = asset.cacheLease { releaseAudioCacheLease(lease) }
-            return
-        }
-        let deck = AudioPlaybackDeck()
-        deck.volume = 0
-        deck.sampleSink = AudioSpectrum.shared.makeStreamingSink()
-        let installationID = UUID()
-        deck.onEnded = { [weak self] in
-            // The spare finished before the swap (its song is shorter than
-            // the fade): drop the crossfade and let the outgoing song end
-            // normally, which reloads the next song from the top.
-            guard let self, let xf = self.crossfade,
-                  xf.installationID == installationID,
-                  xf.generation == self.resolveGeneration else { return }
-            self.cancelCrossfade()
-        }
-        deck.onFailure = { [weak self] _ in
-            guard let self, let xf = self.crossfade,
-                  xf.installationID == installationID,
-                  xf.generation == self.resolveGeneration else { return }
-            self.cancelCrossfade()
-        }
-        let extendedBuffer = !asset.url.isFileURL
-            && ["lossless", "hires", "jyeffect", "sky", "jymaster"].contains(asset.servedQuality ?? "")
-        // A smart plan starts the incoming song at its splice point
-        // (skipping a quiet intro / landing on a beat), not at the top.
-        let loaded = await deck.load(asset.url, identifier: nextTrack.id,
-                                     startAt: plan?.incomingStartTime ?? 0,
-                                     autoplay: false, bufferDuration: extendedBuffer ? 16 : 8)
-        guard loaded, crossfade == nil, currentTrack?.id == currentID,
-              generation == resolveGeneration, isPlaying,
-              engine.state == .playing else {
-            deck.clear()
-            if let lease = asset.cacheLease { releaseAudioCacheLease(lease) }
-            return
-        }
-        // A manual skip tapped while this arm was in flight may want a
-        // different song than the one armed here (the natural arm is
-        // always for the next song; the user may have tapped previous):
-        // drop the preload and let the tick fall back to the hard cut
-        // for the right song. A missing target counts as a mismatch.
-        if let pending = manualSkipPending {
-            let matches = manualCrossfadeTarget(direction: pending)
-                .map { $0.track.id == nextTrack.id && $0.step == step } ?? false
-            if !matches {
-                deck.clear()
-                if let lease = asset.cacheLease { releaseAudioCacheLease(lease) }
-                return
-            }
-        }
-        crossfade = Crossfade(
-            deck: deck, track: nextTrack, step: step, installationID: installationID,
-            generation: generation, servedQuality: asset.servedQuality,
-            durationMS: asset.durationMS, remoteURL: asset.remoteURL,
-            cacheLease: asset.cacheLease, external: asset.external,
-            unblockDisplayName: asset.unblockDisplayName,
-            externalQualityTitle: asset.externalQualityTitle,
-            bitrate: asset.bitrate, qishuiOption: asset.qishuiOption,
-            fadeDuration: plan?.duration ?? config.fixedDuration,
-            fadeCurve: plan?.fadeCurve ?? config.fadeCurve,
-            phase: .ready,
-            plan: plan,
-            outgoingStartPosition: nil,
-            incomingStartPosition: nil,
-            smartProgress: 0,
-            isManual: isManual || manualCrossfadeRequested,
-            manualFadeStart: nil
-        )
-        // The arm carried the pending manual skip: the crossfade owns it
-        // now, so the tick must not fall back to a hard cut.
-        manualCrossfadeRequested = false
-        manualSkipPending = nil
-    }
-
-    /// A playable asset for the next song, for the crossfade preload only.
-    /// Same ladder as the normal load, trimmed: song cache, then the official
-    /// URL (or the custom sources when official sources are off / the
-    /// official call comes back empty). No toasts, no failure handling —
-    /// nil just means "no crossfade this time".
-    private struct CrossfadeAsset {
-        let url: URL
-        let servedQuality: String?
-        let durationMS: Int?
-        let remoteURL: URL?
-        let cacheLease: UUID?
-        let external: ResolvedAudioSource?
-        let unblockDisplayName: String?
-        let externalQualityTitle: String?
-        let bitrate: Int?
-        let qishuiOption: AudioQualityOption?
-    }
-
-    private func resolveCrossfadeAsset(for track: Track) async -> CrossfadeAsset? {
-        let settings = SettingsManager.shared
-        let quality = settings.preferredPlaybackQuality
-        // A cached copy beats the network.
-        if settings.enableAudioCache {
-            do {
-                if let cached = try await AudioCache.shared.entry(
-                    for: track.id,
-                    requestedQuality: quality.rawValue,
-                    requiresServedQuality: MusicProviderContext.shared.current == .netease && !usesOfflineQueue
-                ) {
-                    let lease = await AudioCache.shared.retain(cached)
-                    let served = AudioQualityCheck.localLevel(url: cached.fileURL, reported: cached.metadata.servedQuality)
-                    var displayName: String?
-                    var title: String?
-                    if case .unblock(let source) = cached.metadata.source {
-                        displayName = source
-                        title = served.flatMap(AudioQuality.init(rawValue:)).map { quality in
-                            if let bitrate = cached.metadata.servedBitrate {
-                                return AudioQualityOption.unifiedTitle(quality: quality, bitrate: Double(bitrate))
-                            }
-                            return AudioQualityOption.unifiedLocal(url: cached.fileURL, quality: quality, duration: track.duration).title
-                        }
-                    }
-                    return CrossfadeAsset(
-                        url: cached.fileURL, servedQuality: served, durationMS: nil,
-                        remoteURL: nil, cacheLease: lease, external: nil,
-                        unblockDisplayName: displayName, externalQualityTitle: title,
-                        bitrate: nil, qishuiOption: nil
-                    )
-                }
-            } catch {
-                // Fall through to the network resolve below.
-            }
-        }
-        // Official sources off: custom sources go first.
-        if !settings.enableOfficialSource {
-            let resolution = await UnblockResolver.resolve(track, quality: quality, excluding: [])
-            guard let resolved = resolution.source else { return nil }
-            return CrossfadeAsset(
-                url: resolved.url, servedQuality: resolved.quality?.rawValue,
-                durationMS: nil, remoteURL: resolved.url, cacheLease: nil,
-                external: resolved, unblockDisplayName: nil,
-                externalQualityTitle: nil, bitrate: resolved.bitrate.map { $0 / 1000 },
-                qishuiOption: nil
-            )
-        }
-        // Official URL, then the custom sources when it comes back empty.
-        do {
-            if let data = try await NeteaseAPI.preferredSongURL(
-                id: track.id, quality: quality, alwaysHighest: settings.alwaysHighestAudioQuality
-            ), let address = data.url, let url = track.playbackURL(address) {
-                // A trial-only fragment is not something to crossfade into;
-                // the normal advance shows the trial notice instead.
-                guard data.freeTrialInfo == nil else { return nil }
-                let remote = NeteaseCDNHost.preferred(for: url)
-                return CrossfadeAsset(
-                    url: remote, servedQuality: data.resolvedAudioQuality?.rawValue ?? data.level,
-                    durationMS: data.time, remoteURL: remote, cacheLease: nil,
-                    external: nil, unblockDisplayName: nil, externalQualityTitle: nil,
-                    bitrate: data.br > 0 ? data.br / 1000 : nil,
-                    qishuiOption: track.platformSong?.source == .qishui ? data.qishuiQualityOption : nil
-                )
-            }
-        } catch {
-            // Fall through to the custom sources below.
-        }
-        let resolution = await UnblockResolver.resolve(track, quality: quality, excluding: [])
-        guard let resolved = resolution.source else { return nil }
-        return CrossfadeAsset(
-            url: resolved.url, servedQuality: resolved.quality?.rawValue,
-            durationMS: nil, remoteURL: resolved.url, cacheLease: nil,
-            external: resolved, unblockDisplayName: nil,
-            externalQualityTitle: nil, bitrate: resolved.bitrate.map { $0 / 1000 },
-            qishuiOption: nil
-        )
-    }
-
-    /// Swap in the preloaded deck at the seam. Returns false when there is
-    /// no crossfade ready, so the caller falls through to the normal advance.
-    /// The swap adopts the next track's state (queue position, lyrics,
-    /// metadata, scrobble, history) the same way `startPlaying` does — the
-    /// only difference is the audio is already playing on the incoming deck,
-    /// so nothing is resolved or reloaded.
-    private func tryCompleteCrossfade() -> Bool {
-        guard let xf = crossfade, xf.phase == .ready || xf.phase == .fading,
-              xf.generation == resolveGeneration else { return false }
-        completeCrossfade(xf)
-        return true
-    }
-
-    private func completeCrossfade(_ xf: Crossfade) {
-        crossfade = nil
-        clearAutoMixTransitionStatus()
-        // The pair changed: the coordinator plans the next pair from
-        // scratch, and any delivered plan for this pair is dead.
-        autoMixCoordinator.cancel()
-        pendingSmartPlan = nil
-        let incoming = xf.deck
-        let nextTrack = xf.track
-        // Commit the queue step the peek promised.
-        switch xf.step {
-        case .queue(let idx):
-            currentIndex = idx
-        case .playNext:
-            if playNextList.first?.id == nextTrack.id { playNextList.removeFirst() }
-        default:
-            // The peek only ever arms .queue/.playNext; anything else means
-            // the state is stale — drop the spare and advance normally.
-            incoming.clear()
-            if let lease = xf.cacheLease { releaseAudioCacheLease(lease) }
-            advanceToNext(userInitiated: false)
-            return
-        }
-        // Stop the outgoing deck. This deliberately bypasses clearEngine():
-        // that would cancel the crossfade state this swap is consuming.
-        let outgoing = engine
-        let rate = outgoing.rate
-        outgoing.onStateChanged = nil
-        outgoing.onSeekCompleted = nil
-        outgoing.onEnded = nil
-        outgoing.onFailure = nil
-        outgoing.pause()
-        outgoing.clear()
-        // The outgoing track's cache writer and leases belong to it.
-        releaseCurrentPlaybackResources()
-        // Swap in.
-        engine = incoming
-        engineInstallationID = xf.installationID
-        // The spare deck was built with the EQ curve from arm time; a curve
-        // change during the fade must not leave the new song on stale gains.
-        engine.setEqualizerConfiguration(SettingsManager.shared.equalizer.configuration)
-        installEngineCallbacks(engine, for: nextTrack, generation: xf.generation,
-                               installationID: xf.installationID, sourceID: xf.external?.id,
-                               remoteURL: xf.remoteURL, durationMS: xf.durationMS)
-        if xf.plan != nil {
-            // A smart transition ends with the incoming deck at rate 1
-            // with a flat smart EQ; the outgoing deck's ramped rate must
-            // not carry over to the new song (this also covers the
-            // immediate swap when the user taps next mid-fade).
-            engine.resetRate()
-            engine.resetAutoMixEqualizer()
-        } else if rate > 0 { engine.rate = rate }
-        engine.volume = volume
-        // The swap may happen while the incoming deck never started (a
-        // smart plan whose splice point was never reached before the
-        // outgoing song ended): make sure it is playing.
-        if engine.state != .playing { engine.play() }
-        // Adopt the next track's state (mirrors startPlaying's tail; the
-        // outgoing song's scrobble was already settled by handleItemEnded).
-        currentWasAdvanced = true
-        pendingAutoAdvance = false
-        currentTrack = nextTrack
-        playbackAccountID = AccountStore.shared.profile?.userId
-        progress = incoming.currentPlaybackTime ?? 0
-        duration = nextTrack.duration
-        servedQuality = xf.servedQuality
-        servedQishuiQualityOption = xf.qishuiOption
-        reportingBitrate = xf.bitrate
-        isTrial = false
-        if let external = xf.external {
-            currentUnblockSourceID = external.id
-            unblockSource = external.displayName
-            externalQualityTitle = external.title
-            externalBitrate = external.bitrate
-        } else {
-            currentUnblockSourceID = nil
-            unblockSource = xf.unblockDisplayName
-            externalQualityTitle = xf.externalQualityTitle
-            externalBitrate = nil
-        }
-        audioCacheLease = xf.cacheLease
-        lyrics = nil
-        resolvedLyricsSource = nil
-        lyricsLoadFailed = false
-        scrobbled = false
-        historySession = nil
-        isPlaying = true
-        lyricsCursor.activeIndex = nil
-        NowPlayingManager.shared.updateMetadata(for: nextTrack, duration: duration)
-        updateLyricsCursor(at: progress)
-        lyricsCursor.seekRevision &+= 1
-        Task { await loadLyrics(for: nextTrack, generation: xf.generation) }
-        scrobbleStartIfNeeded()
-        itemBecameReady(generation: xf.generation)
-        persistState()
-    }
-
-    /// Clear the published handover status (the "混音中" pill hides).
-    /// Idempotent: assigning the same nil twice still publishes, so
-    /// only touch it when it is set — the fixed tick re-enters its
-    /// `t >= 1` branch every 20ms until the outgoing song ends.
-    private func clearAutoMixTransitionStatus() {
-        if autoMixTransitionProgress != nil {
-            autoMixTransitionProgress = nil
-            autoMixIncomingSongName = nil
-        }
-    }
-
-    /// Drop an armed crossfade and restore the outgoing deck's volume. The
-    /// normal advance takes over at the end of the song. Called from
-    /// clearEngine (any track change / quality switch / failure), seek,
-    /// repeat/shuffle changes, and AutoMix-off. Pause no longer cancels:
-    /// it only pauses both decks, and the fade resumes (MeloX's pauseAll).
-    private func cancelCrossfade() {
-        clearAutoMixTransitionStatus()
-        // Any cancellation abandons a pending manual skip too: pause,
-        // seek, a track change or AutoMix-off must not leave a stale
-        // request that later fires a hard cut on its own.
-        manualSkipPending = nil
-        manualCrossfadeRequested = false
-        // A cancellation also drops any delivered smart plan and resets
-        // the coordinator, so the next pair plans from scratch. This runs
-        // even when no crossfade is armed yet (a plan may be delivered
-        // but unarmed).
-        autoMixCoordinator.cancel()
-        pendingSmartPlan = nil
-        guard let xf = crossfade else { return }
-        crossfade = nil
-        xf.deck.onStateChanged = nil
-        xf.deck.onSeekCompleted = nil
-        xf.deck.onEnded = nil
-        xf.deck.onFailure = nil
-        xf.deck.clear()
-        if let lease = xf.cacheLease { releaseAudioCacheLease(lease) }
-        // The fade may have lowered the outgoing deck: put it back.
-        engine.volume = volume
-        if xf.plan != nil {
-            // A smart fade may have ramped the outgoing deck's rate and
-            // bent its EQ: put both back before the song plays on alone.
-            // resetRate (not the rate setter) so a paused deck stays paused.
-            engine.resetRate()
-            engine.resetAutoMixEqualizer()
-        }
-    }
-
-
-    /// The deterministic target of a manual skip, if there is one. Next
-    /// reuses the advance plan; previous uses the previous index. Anything
-    /// else (FM / offline / queue end / Qishui) has no target, so the skip
-    /// falls through to the hard cut.
-    private func manualCrossfadeTarget(direction: ManualSkipDirection) -> (step: PlaybackAdvancePlan.Next, track: Track)? {
-        switch direction {
-        case .next:
-            let step = PlaybackAdvancePlan.next(
-                queueCount: activeQueue.count, currentIndex: currentIndex,
-                hasPlayNext: !playNextList.isEmpty, isFM: isFMMode,
-                offlineHasCandidates: usesOfflineQueue && !nextCandidates().isEmpty,
-                repeatMode: repeatMode, qishuiFeed: source.qishuiFeed,
-                isLoadingQishuiFeed: isLoadingQishuiFeed)
-            switch step {
-            case .queue(let idx):
-                guard activeQueue.indices.contains(idx) else { return nil }
-                return (step, activeQueue[idx])
-            case .playNext:
-                guard let first = playNextList.first else { return nil }
-                return (step, first)
-            default:
-                return nil
-            }
-        case .previous:
-            guard let idx = PlaybackAdvancePlan.previousIndex(
-                queueCount: activeQueue.count, currentIndex: currentIndex,
-                isFM: isFMMode, repeatMode: repeatMode) else { return nil }
-            guard activeQueue.indices.contains(idx) else { return nil }
-            return (.queue(index: idx), activeQueue[idx])
+        if currentTrack?.id != formerSongID {
+            // A natural song end is still a song change for the room: without
+            // this, members stay on the old song and get yanked back when the
+            // host next resumes or reports.
+            listenTogetherReportTransport(.goTo, formerSongID: formerSongID)
         }
     }
 
@@ -2432,6 +1756,13 @@ final class PlayerService: ObservableObject {
         }
         if consecutiveFailures < 5 {
             advancingAfterFailure = true
+            if listenTogetherSessionActive {
+                // The room's song is unplayable on this device, so this local
+                // skip must not become a room command: hold further transport
+                // reports until the room pulls this device back or the user
+                // changes song on purpose (those paths clear the flag).
+                listenTogetherDivergedAfterUnplayableSkip = true
+            }
             advanceToNext(userInitiated: false)
         } else {
             isPlaying = false
@@ -2500,9 +1831,7 @@ final class PlayerService: ObservableObject {
     }
 
     /// Install the standard deck callbacks (state / seek / end / failure).
-    /// Shared by the normal install and the crossfade swap, so a deck that
-    /// becomes the current engine behaves exactly like a freshly installed
-    /// one. The closures capture the track's own info; the installationID
+    /// The closures capture the track's own info; the installationID
     /// guard is what retires them when the deck stops being current. They
     /// read `self.engine` (not `deck`) for state, so they keep tracking the
     /// current deck after a swap.
@@ -2842,7 +2171,8 @@ final class PlayerService: ObservableObject {
             DownloadManager.shared.$jobs.map { _ in }.eraseToAnyPublisher(),
             SettingsManager.shared.$enableAudioCache.map { _ in }.eraseToAnyPublisher(),
             SettingsManager.shared.$audioQuality.map { _ in }.eraseToAnyPublisher(),
-            SettingsManager.shared.$alwaysHighestAudioQuality.map { _ in }.eraseToAnyPublisher(),
+            SettingsManager.shared.$wifiAlwaysHighestAudioQuality.map { _ in }.eraseToAnyPublisher(),
+            SettingsManager.shared.$cellularAlwaysHighestAudioQuality.map { _ in }.eraseToAnyPublisher(),
             NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).map { _ in }.eraseToAnyPublisher(),
         ]
         Publishers.MergeMany(player + environment)
@@ -3184,7 +2514,7 @@ final class PlayerService: ObservableObject {
     }
 
     private func applyPlaybackSession(_ session: PlaybackSession) {
-        // Materialize a Mac AutoMix order on iOS, which has no AutoMix engine.
+        // Materialize a Mac automatic order on iOS.
         queue = session.automaticOrder ? session.orderedQueue : session.queue
         shuffledQueue = session.shuffled ? session.orderedQueue : []
         shuffleEnabled = session.shuffled
@@ -3289,85 +2619,184 @@ final class PlayerService: ObservableObject {
     }
 }
 
-// MARK: - AutoMixCoordinatorDelegate (smart mixing)
+// MARK: - Listen together (网易云一起听)
 
-extension PlayerService: AutoMixCoordinatorDelegate {
-    /// Local file URL for analysis. The song cache first; when the song
-    /// has no cached copy and "分析网络歌曲" (`analyzesStreamingTracks`)
-    /// is on, the whole song is downloaded on demand through the
-    /// playback resolve ladder (`resolveCrossfadeAsset`: cache, then the
-    /// official URL, then custom sources) and staged in tmp for the
-    /// analyzer — MeloX's chain (full download, staged, max 3 files).
-    /// A staged file still counts as streaming (`isDownloaded` false),
-    /// so the coordinator's gate still decides. Any failure — no track,
-    /// no URL, download error — returns nil and the planner falls back
-    /// to the fixed crossfade; the song switch never waits on this.
-    /// With the switch off, uncached songs stay unanalyzed, exactly as
-    /// before. The analysis download never touches AudioCache (no lease
-    /// to hold across the analysis, no race with playback's own cache
-    /// writer); the incoming song still ends up cached the normal way,
-    /// by playback's resource loader while it plays.
-    func autoMixLocalAudio(forTrackID trackID: Int) async -> AutoMixLocalAudio? {
-        let settings = SettingsManager.shared
-        let quality = settings.preferredPlaybackQuality
-        if settings.enableAudioCache {
-            do {
-                if let cached = try await AudioCache.shared.entry(
-                    for: trackID,
-                    requestedQuality: quality.rawValue,
-                    requiresServedQuality: MusicProviderContext.shared.current == .netease && !usesOfflineQueue
-                ) {
-                    return AutoMixLocalAudio(fileURL: cached.fileURL, isDownloaded: true)
-                }
-            } catch {
-                // No cached copy: try the on-demand download below.
+/// 一起听会话期间保存的播放设置，退房/解散后恢复（原实现的
+/// ListenTogetherSavedPlaybackOptions 同款；心动/FM 模式不恢复，进房就关掉）。
+struct ListenTogetherSavedPlaybackOptions {
+    let repeatMode: RepeatMode
+    let wasShuffled: Bool
+}
+
+extension PlayerService {
+    /// 房间眼里的本机播放状态：解析中也算在播（startPlaying 已把 isPlaying 置真）。
+    var listenTogetherReportedPlaying: Bool { isPlaying }
+
+    /// 房间进度用的本机位置（引擎实时位置，没有就用已发布的进度）。
+    var listenTogetherEstimatedProgress: TimeInterval { livePlaybackTime }
+
+    /// 房间歌单上报用的顺序：先播列表在前，其次是队列。原实现的队列本身就含
+    /// 先播项，Heartbeat 里先播列表是分开的，所以这里拼成实际播放顺序。
+    var listenTogetherDisplaySongIDs: [Int] {
+        playNextList.map(\.id) + queue.map(\.id)
+    }
+
+    /// 房间歌单的随机顺序：Heartbeat 不另维护一份随机表，随机只决定本机下一首，
+    /// 上报的还是显示顺序（注释与 listenTogetherRandomSongIDs 一致）。
+    var listenTogetherRandomSongIDs: [Int] { listenTogetherDisplaySongIDs }
+
+    /// 本地播放操作上报给房间。远端指令回放时不触发，避免回声再发回房间。
+    func listenTogetherReportTransport(
+        _ type: ListenTogetherCommandType, formerSongID: Int?
+    ) {
+        guard listenTogetherSessionActive, !listenTogetherApplyingRemoteCommand,
+              !listenTogetherDivergedAfterUnplayableSkip else { return }
+        onListenTogetherTransport?(type, formerSongID)
+    }
+
+    /// A deliberate local song change (or a room command pulling this device
+    /// back) ends the divergence after an unplayable skip: the new song is a
+    /// real room command again, so reports resume. Internal (not private):
+    /// the deliberate-change call sites live in the main class body, while
+    /// this helper is declared in the Listen Together extension below.
+    func listenTogetherClearDivergence() {
+        listenTogetherDivergedAfterUnplayableSkip = false
+    }
+
+    /// 本地歌单变化上报给房间（显示顺序没变就不发）。
+    func listenTogetherReportQueueEditIfIDsChanged(from previousDisplaySongIDs: [Int]) {
+        guard listenTogetherSessionActive, !listenTogetherApplyingRemoteCommand,
+              previousDisplaySongIDs != listenTogetherDisplaySongIDs else { return }
+        onListenTogetherQueueEdit?()
+    }
+
+    /// 进房：存下循环/随机，强制列表循环 + 关随机 + 关 FM，
+    /// 之后房间接管播放（做法与 beginListenTogetherSession 一致）。
+    func beginListenTogetherSession() {
+        guard listenTogetherSavedPlaybackOptions == nil else { return }
+        listenTogetherSavedPlaybackOptions = ListenTogetherSavedPlaybackOptions(
+            repeatMode: repeatMode,
+            wasShuffled: shuffleEnabled
+        )
+        listenTogetherSessionActive = true
+        listenTogetherPlayModeTouched = false
+        repeatMode = .all
+        listenTogetherSetShuffle(false)
+        if isFMMode {
+            isFMMode = false
+            cancelQishuiFeedLoad()
+        }
+        persistState()
+    }
+
+    /// 退房/解散：恢复进房前的循环/随机（FM 模式不恢复，进房就关掉了）。
+    func endListenTogetherSession() {
+        guard let saved = listenTogetherSavedPlaybackOptions else { return }
+        listenTogetherSavedPlaybackOptions = nil
+        listenTogetherSessionActive = false
+        listenTogetherDivergedAfterUnplayableSkip = false
+        listenTogetherPlayModeTouched = false
+        repeatMode = saved.repeatMode
+        listenTogetherSetShuffle(saved.wasShuffled)
+        persistState()
+    }
+
+    /// 房间开关随机/循环时用的翻转：不碰 listenTogetherPlayModeTouched
+    ///（那是用户手动改循环/随机时才记的，进退房的强制切换不算）。
+    private func listenTogetherSetShuffle(_ enabled: Bool) {
+        guard shuffleEnabled != enabled else { return }
+        shuffleEnabled.toggle()
+        guard let current = currentTrack else { return }
+        if shuffleEnabled {
+            reshuffle(keeping: current)
+            currentIndex = 0
+        } else {
+            currentIndex = queue.firstIndex(where: { $0.id == current.id }) ?? 0
+        }
+    }
+
+    /// 进房时按房间的播放模式设一次循环（SINGLE 单曲循环 / LOOP 列表循环，
+    /// 其他按顺序播放）；进房后用户自己改过循环/随机就不再覆盖。
+    private func applyListenTogetherPlayMode(_ playMode: String?) {
+        guard listenTogetherSessionActive, let mode = playMode?.uppercased() else {
+            return
+        }
+        if mode.contains("SINGLE") {
+            repeatMode = .one
+        } else if mode.contains("LOOP") {
+            repeatMode = .all
+        } else {
+            repeatMode = .off
+        }
+    }
+
+    /// 远端指令：换到房间的歌单和目标歌曲，对上房间的进度和播放/暂停。
+    /// 切歌重走 startPlaying，用房间进度起播；isPlaying 在解析完成、
+    /// engine.load 时才读取，所以先翻标志就能让它静默加载（不自动出声）。
+    func synchronizeListenTogetherPlayback(
+        songs: [Track],
+        targetSongID: Int,
+        progress targetProgress: TimeInterval,
+        isPlaying shouldPlay: Bool,
+        adoptsRoomPlayMode: Bool,
+        playMode: String?
+    ) async {
+        guard !songs.isEmpty,
+              let targetIndex = songs.firstIndex(where: { $0.id == targetSongID }) else {
+            return
+        }
+        // The room is pulling this device back to its song: any divergence
+        // from an earlier unplayable skip ends here.
+        listenTogetherClearDivergence()
+        listenTogetherApplyingRemoteCommand = true
+        defer { listenTogetherApplyingRemoteCommand = false }
+        isFMMode = false
+        if adoptsRoomPlayMode, !listenTogetherPlayModeTouched {
+            applyListenTogetherPlayMode(playMode)
+        }
+        let queueChanged = songs.map(\.id) != listenTogetherDisplaySongIDs
+        let songChanged = currentTrack?.id != targetSongID
+        if queueChanged || currentIndex != targetIndex {
+            adoptListenTogetherQueue(songs: songs, targetIndex: targetIndex)
+        }
+
+        if songChanged || !engine.hasCurrentItem || trackResolution != nil {
+            startPlaying(songs[targetIndex], resumeAt: max(targetProgress, 0))
+            if !shouldPlay { isPlaying = false }
+            return
+        }
+
+        if abs(listenTogetherEstimatedProgress - targetProgress) > 0.35 {
+            seek(to: targetProgress)
+        }
+        if shouldPlay {
+            if !isPlaying {
+                engine.play()
+                isPlaying = engine.state == .playing || engine.state == .loading
+                if isPlaying { scrobbleStartIfNeeded() }
             }
+        } else if isPlaying {
+            engine.pause()
+            isPlaying = false
+            NowPlayingManager.shared.updateElapsed(progress, rate: 0)
         }
-        guard settings.autoMix.analyzesStreamingTracks else { return nil }
-        guard let track = trackForAutoMix(trackID: trackID) else { return nil }
-        guard let asset = await resolveCrossfadeAsset(for: track) else { return nil }
-        // The ladder may have found a cached copy after all (raced with
-        // playback caching it): use it as a download, not a staged file.
-        if asset.url.isFileURL {
-            if let lease = asset.cacheLease { releaseAudioCacheLease(lease) }
-            return AutoMixLocalAudio(fileURL: asset.url, isDownloaded: true)
-        }
-        guard asset.url.scheme?.lowercased() == "https"
-                || asset.url.scheme?.lowercased() == "http" else { return nil }
-        do {
-            let staged = try await autoMixAnalysisDownloader.stagedFile(
-                forTrackID: trackID, remoteURL: asset.url
-            )
-            return AutoMixLocalAudio(fileURL: staged, isDownloaded: false)
-        } catch {
-            // Download failed: the planner falls back — never block the switch.
-            return nil
-        }
+        persistState()
     }
 
-    /// The track behind an AutoMix pair side: the outgoing side is the
-    /// current track, the incoming side is in the play-next list or the
-    /// active queue (same lookup as `autoMixPlaybackURL`).
-    private func trackForAutoMix(trackID: Int) -> Track? {
-        if currentTrack?.id == trackID { return currentTrack }
-        return playNextList.first(where: { $0.id == trackID })
-            ?? activeQueue.first(where: { $0.id == trackID })
+    /// 远端歌单变化：只换队列，不动当前歌曲和播放状态。
+    func synchronizeListenTogetherQueue(songs: [Track]) {
+        guard let currentSong = currentTrack,
+              let index = songs.firstIndex(where: { $0.id == currentSong.id }),
+              songs.map(\.id) != listenTogetherDisplaySongIDs else { return }
+        adoptListenTogetherQueue(songs: songs, targetIndex: index)
     }
 
-    /// Playable URL for the incoming track, from the same ladder the
-    /// crossfade arm uses (cached file first, then official/custom URL).
-    /// A retained cache lease is released at once: the arm re-resolves
-    /// and holds its own lease, so keeping this one would pin the entry.
-    func autoMixPlaybackURL(forTrackID trackID: Int) async -> URL? {
-        guard let track = playNextList.first(where: { $0.id == trackID })
-            ?? activeQueue.first(where: { $0.id == trackID }) else { return nil }
-        guard let asset = await resolveCrossfadeAsset(for: track) else { return nil }
-        if let lease = asset.cacheLease { releaseAudioCacheLease(lease) }
-        return asset.url
-    }
-
-    func autoMixCurrentPlaybackTime() -> TimeInterval? {
-        livePlaybackTime
+    private func adoptListenTogetherQueue(songs: [Track], targetIndex: Int) {
+        queue = songs
+        shuffledQueue = songs
+        playNextList.removeAll()
+        currentIndex = targetIndex
+        persistState()
     }
 }
 #endif

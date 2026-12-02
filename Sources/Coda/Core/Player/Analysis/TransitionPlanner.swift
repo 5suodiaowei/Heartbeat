@@ -390,9 +390,7 @@ enum TransitionPlanner {
         /// change wants anyway (seams no louder than bodies), and it is bounded
         /// by the same ceiling as before.
         ///
-        /// Defaults to −14 so `Config.standard` is still the shipped player;
-        /// the listening machine gets −11 through
-        /// `AutoMixOverrides.enableBodyLevel`.
+        /// Defaults to −14 so `Config.standard` is still the shipped player.
         var loudnessTargetLUFS: Double = -14
         /// The `LoudnessCompensation` config the trims are computed with — the
         /// house level above, everything else stock. Every path that has to

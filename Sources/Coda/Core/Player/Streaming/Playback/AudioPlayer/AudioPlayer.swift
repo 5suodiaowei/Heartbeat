@@ -140,6 +140,14 @@ open class AudioPlayer {
     /// Keeps track of the player's state before being paused.
     private var stateBeforePaused: InternalState = .initial
 
+    /// A seek requested before any entry was installed (still loading): held
+    /// here and applied once the entry it was requested for becomes the
+    /// playing entry, instead of being silently dropped. Bound to that
+    /// entry's id: if it fails and another entry takes its place, the seek
+    /// is dropped rather than landing on the wrong song.
+    /// Guarded by `playerContext.entriesLock`.
+    private var pendingSeek: (time: Double, entryID: AudioEntryId)?
+
     /// The underlying `AVAudioEngine` object
     private let audioEngine: AVAudioEngine
     /// An `AVAudioUnit` object that represents the audio player
@@ -270,6 +278,8 @@ open class AudioPlayer {
 
         checkRenderWaitingAndNotifyIfNeeded()
         serializationQueue.sync {
+            // A seek stashed for the previous item must not leak onto this one.
+            playerContext.entriesLock.withLock { pendingSeek = nil }
             clearQueue()
             entriesQueue.enqueue(item: audioEntry, type: .upcoming)
             playerContext.setInternalState(to: .pendingNext)
@@ -468,6 +478,17 @@ open class AudioPlayer {
     /// - Parameter time: A `Double` value specifying the time of the requested seek in seconds
     public func seek(to time: Double) {
         guard let playingEntry = playerContext.audioPlayingEntry else {
+            // No entry installed yet (still loading): hold the seek and apply
+            // it once the entry becomes the playing entry, instead of
+            // silently dropping it. Bound to the entry that is about to play
+            // (buffering first, then upcoming); with no such entry there is
+            // nothing to seek in, so the seek is dropped rather than stashed
+            // unbound for whatever entry shows up next.
+            let target = entriesQueue.items(type: .buffering).first
+                ?? entriesQueue.items(type: .upcoming).first
+            playerContext.entriesLock.withLock {
+                pendingSeek = target.map { (time: time, entryID: $0.id) }
+            }
             return
         }
         playingEntry.seekRequest.lock.lock()
@@ -838,6 +859,27 @@ open class AudioPlayer {
             playerContext.audioPlayingEntry = nextEntry
             let playingQueueEntryId = playerContext.audioPlayingEntry?.id ?? AudioEntryId(id: "")
             playerContext.entriesLock.unlock()
+
+            if !isPlayingSameItemProbablySeek {
+                // A seek that arrived before this entry was installed: hand
+                // it to the new entry now that there is one to seek — but
+                // only if it was requested for this entry. (The reset above
+                // just cleared any stale request on it.) A seek bound to an
+                // entry that failed is dropped here, not handed to whatever
+                // plays next.
+                let pending = playerContext.entriesLock.withLock { () -> Double? in
+                    defer { pendingSeek = nil }
+                    guard let pending = pendingSeek, pending.entryID == nextEntry.id else { return nil }
+                    return pending.time
+                }
+                if let pending {
+                    nextEntry.seekRequest.lock.withLock {
+                        nextEntry.seekRequest.requested = true
+                        nextEntry.seekRequest.time = pending
+                    }
+                    nextEntry.seekRequest.version.write { $0 += 1 }
+                }
+            }
 
             if let entry = entry, !isPlayingSameItemProbablySeek {
                 let entryId = entry.id

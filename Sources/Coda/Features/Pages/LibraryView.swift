@@ -107,6 +107,7 @@ struct LibraryView: View {
                 return
             }
             socialStats = nil
+            await account.refreshLibrary(force: force)
             await profileDetail.load(lifetime: 60,
                                      key: "\(account.libraryRevision):\(SidebarResources.playbackRevision)",
                                      force: force) {
@@ -134,8 +135,18 @@ struct LibraryView: View {
             #if os(iOS)
             if account.provider == .netease {
                 ToolbarItem(placement: .primaryAction) {
+                    NavigationLink(value: Destination.listenTogether) {
+                        ListenTogetherIcon(height: 24)
+                    }
+                    .accessibilityLabel("一起听")
+                    .accessibilityHint("和朋友一起听歌")
+                }
+            }
+            if account.provider == .netease {
+                ToolbarItem(placement: .primaryAction) {
                     NavigationLink(value: Destination.songRecognition) {
                         Image(systemName: "waveform")
+                            .foregroundStyle(Theme.accent)
                     }
                     .accessibilityLabel("听歌识曲")
                     .accessibilityHint("识别正在播放的歌曲")
@@ -147,6 +158,7 @@ struct LibraryView: View {
                     showSettings = true
                 } label: {
                     Image(systemName: "gearshape")
+                        .foregroundStyle(Theme.accent)
                 }
                 .accessibilityLabel("设置")
             }
@@ -272,7 +284,7 @@ struct LibraryView: View {
                     } else {
                     ProfileDetailCoverShelf(itemCount: account.likedArtists.count, resetKey: account.likedArtists.first?.id) { visibleCount in
                         ForEach(account.likedArtists.prefix(visibleCount)) { artist in
-                            NavigationLink(value: Destination.artist(artist.id)) {
+                            NavigationLink(value: Destination.artist(artist.id, artist.name)) {
                                 ProfileDetailArtistCardBody(artist: artist)
                             }
                             .buttonStyle(.interactiveCard)
@@ -610,7 +622,7 @@ struct LibraryView: View {
                             } else {
                             collectionShelf(count: account.likedArtists.count) { visibleCount in
                                 ForEach(account.likedArtists.prefix(visibleCount)) { artist in
-                                    NavigationLink(value: Destination.artist(artist.id)) {
+                                    NavigationLink(value: Destination.artist(artist.id, artist.name)) {
                                         ProfileDetailArtistCardBody(artist: artist)
                                     }
                                     .buttonStyle(.interactiveCard)

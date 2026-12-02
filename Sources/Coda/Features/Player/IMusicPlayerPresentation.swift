@@ -3,21 +3,18 @@ import SwiftUI
 import UIKit
 import QuartzCore
 
-// MARK: - iMusic player presentation, ported 1:1
+// MARK: - player presentation, ported 1:1
 //
-// Source: DreamDZL/iMusic, platforms/ios/Sources/Kumone/Features/Player/
-// NativeNowPlayingCover.swift, NowPlayingPresentation.swift,
-// PlayerCollapseGeometry.swift, PlayerMotionFrameRateLease.swift.
 // A custom UIKit presentation: the player expands from the mini-player
 // artwork (spring 0.56s, damping 0.84) and collapses back into it
 // (0.46s), with the artwork flying between the two surfaces and an
 // interactive drag-to-close. iOS 16 compatible: the artwork source uses
-// ObservableObject instead of iMusic's @Observable (iOS 17+).
+// ObservableObject instead of the @Observable (iOS 17+).
 
 // MARK: - Metrics
 
-/// Shared geometry and interaction constants for the iMusic player
-/// presentation (iMusic's `NowPlayingPresentationMetrics`).
+/// Shared geometry and interaction constants for the player
+/// presentation (the `NowPlayingPresentationMetrics`).
 enum IMusicPresentationMetrics {
     static let indicatorTopSpacing: CGFloat = 1
     static let indicatorWidth: CGFloat = 44
@@ -524,7 +521,7 @@ private final class IMusicNowPlayingPassthroughView: UIView {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
 }
 
-/// iMusic uses @Observable (iOS 17+); Coda targets iOS 16, so this is an
+/// Upstream uses @Observable (iOS 17+); Coda targets iOS 16, so this is an
 /// ObservableObject. The artwork modifier observes it via an inner view.
 @MainActor
 final class IMusicNowPlayingArtworkSource: ObservableObject {

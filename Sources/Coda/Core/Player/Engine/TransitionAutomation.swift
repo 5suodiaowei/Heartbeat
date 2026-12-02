@@ -491,7 +491,7 @@ enum TransitionAutomation {
             // `plainFadeIsEqualPowerThroughout` — with the fader law flat by
             // construction, the transition gain ride is the only thing that can
             // put a seam off the bodies' level, which is what makes capping the
-            // ride (`AutoMixOverrides.enableSeamLevel`) a complete answer
+            // ride a complete answer
             // rather than half of one.
             f.incoming.fader = sin(progress * .pi / 2)
 

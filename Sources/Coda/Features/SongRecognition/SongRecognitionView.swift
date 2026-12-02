@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Adapted from MeloX 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
-// MeloX's view reads its API, player, library and settings from the
+// Adapted from Upstream 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
+// The upstream view reads its API, player, library and settings from the
 // environment; this version uses Heartbeat's SettingsManager (for the
 // recognition preferences) and PlayerService directly. Three more changes:
 // - ContentUnavailableView and .symbolEffect are iOS 17+; this version
 //   uses plain VStacks and a simple scale/opacity pulse for the iOS 16
 //   target (same approach as the skyline lyrics empty state).
-// - MeloX's duration picker lives in its settings page; here both the
+// - duration picker lives in its settings page; here both the
 //   source and duration pickers are on the ready view, so the feature is
 //   self-contained and needs no settings-page section.
 // - The swipe-to-favorite action is dropped (no equivalent one-liner in
@@ -92,13 +92,17 @@ struct SongRecognitionView: View {
                     .multilineTextAlignment(.center)
             }
 
-            Picker(String(localized: "识别音源"), selection: $prefs.audioSource) {
-                ForEach(SongRecognitionAudioSource.availableCases) { source in
-                    Text(source.title).tag(source)
+            // One source means nothing to choose; hide the picker instead
+            // of showing a lone segment.
+            if SongRecognitionAudioSource.availableCases.count > 1 {
+                Picker(String(localized: "识别音源"), selection: $prefs.audioSource) {
+                    ForEach(SongRecognitionAudioSource.availableCases) { source in
+                        Text(source.title).tag(source)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 360)
             }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 360)
 
             Picker(String(localized: "识别时长"), selection: $prefs.duration) {
                 ForEach(SongRecognitionDuration.allCases) { duration in
@@ -430,16 +434,13 @@ struct SongRecognitionView: View {
     }
 
     private func startRecognition() {
-        if prefs.audioSource == .microphone, PlayerService.shared.isPlaying {
+        // Pause our own playback whatever the source is. With the
+        // microphone our speaker output would be recorded, and with
+        // system audio our output is part of the captured mix — the
+        // capture does not exclude this process — so it would pollute
+        // the fingerprint with our own song.
+        if PlayerService.shared.isPlaying {
             PlayerService.shared.pause()
-        }
-        if prefs.audioSource == .appAudio,
-           !PlayerService.shared.isPlaying,
-           PlayerService.shared.currentTrack != nil {
-            // App-audio capture only hears this app's own output: if the
-            // song is paused there is nothing to capture and recognition
-            // would just time out, so resume playback first.
-            PlayerService.shared.togglePlayPause()
         }
         recognition.start(duration: prefs.duration, source: prefs.audioSource)
     }

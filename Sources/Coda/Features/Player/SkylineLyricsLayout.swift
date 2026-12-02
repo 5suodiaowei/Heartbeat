@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copied from MeloX 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
+// Copied from Upstream 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
 import SwiftUI
 
 nonisolated enum SkylineLyricRole: Equatable {
@@ -17,7 +17,6 @@ struct SkylineLyricsLayout: Layout {
     let previewScale: CGFloat
     let maximumPlaybackScale: CGFloat
     let spacing: CGFloat
-    let outgoingTravel: CGFloat
 
     func sizeThatFits(
         proposal: ProposedViewSize,
@@ -43,7 +42,13 @@ struct SkylineLyricsLayout: Layout {
             let offset: CGFloat
             switch subview[SkylineLyricRoleKey.self] {
             case .previous:
-                offset = -outgoingTravel
+                // Stays at the centre: the row itself carries it up on
+                // the fast exit ease-out (see SkylineCentralLyricRow).
+                // Leaving the rise to the layout would put it on the
+                // container's entrance spring, which starts at zero
+                // velocity and leaves the line hanging behind the new
+                // one as a bright blurred ghost.
+                offset = 0
             case .current:
                 offset = 0
             case .next:

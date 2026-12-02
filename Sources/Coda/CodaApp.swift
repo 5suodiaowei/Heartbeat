@@ -91,29 +91,7 @@ public struct CodaApp: App {
                 .keyboardShortcut(shortcuts.shortcut(for: .toggleQueue, isGlobal: false).keyboardShortcut)
             }
 
-            #if DEBUG
-            // Developer tooling, DEBUG builds only (`Scripts/build-app.sh`
-            // defaults to debug, so the listening machine still gets it).
-            // Inert until opened — see `AutoMixDebugModel`.
-            CommandMenu(AutoMixDebugPanel.menuTitle) {
-                Button {
-                    openWindow(id: AutoMixDebugPanel.windowID)
-                } label: {
-                    Text(verbatim: "AutoMix Debug")
-                }
-                .keyboardShortcut("d", modifiers: [.command, .shift])
-            }
-            #endif
         }
-
-        #if DEBUG
-        Window(AutoMixDebugPanel.windowTitle, id: AutoMixDebugPanel.windowID) {
-            AutoMixDebugPanel()
-                .preferredColorScheme(settings.appearance.preferredColorScheme)
-        }
-        .defaultSize(width: 460, height: 620)
-        .windowResizability(.contentMinSize)
-        #endif
 
     }
 }

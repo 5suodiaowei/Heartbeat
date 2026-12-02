@@ -940,7 +940,7 @@ enum NeteaseAPI {
 
     // MARK: - Tracks
 
-    /// Per-song source availability, from the same detail payload used by MeloX.
+    /// Per-song source availability, from the same detail payload used by upstream.
     /// A resource must have actual bytes/bitrate; null and empty objects do not
     /// create selectable tiers. Membership rights are enforced by the URL API.
     private struct SongQualityDetail: Decodable {
@@ -1015,7 +1015,7 @@ enum NeteaseAPI {
         guard id > 0 else { throw MusicProviderError.missingTrack }
         let authentication = client.authenticationFingerprint
         let ranks = AudioQuality.allCases
-        let basic: [AudioQuality] = [.hires, .lossless, .exhigh, .higher, .standard]
+        let basic: [AudioQuality] = [.jymaster, .jyeffect, .hires, .lossless, .exhigh, .higher, .standard]
         let selectedRank = ranks.firstIndex(of: quality) ?? 0
         let candidates = alwaysHighest ? basic : [quality] + basic.filter { (ranks.firstIndex(of: $0) ?? 0) < selectedRank }
         var best: SongURLData?
@@ -1161,7 +1161,7 @@ enum NeteaseAPI {
         return OfflineAudioResource(descriptor: descriptor, url: url)
     }
 
-    /// Same EAPI route, parameters and fallback contract as MeloX's neteaseLyrics.
+    /// Same EAPI route, parameters and fallback contract as neteaseLyrics.
     static func lyric(id: Int, using client: NeteaseClient = .shared) async throws -> LyricResponse {
         try MusicProviderContext.shared.requireNetease()
         guard id > 0 else { throw MusicProviderError.missingTrack }

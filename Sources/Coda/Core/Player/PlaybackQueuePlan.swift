@@ -67,11 +67,41 @@ enum PlaybackQueuePlan {
         let future = inserted + Array(queue.dropFirst(currentIndex + 1))
         guard offsets.allSatisfy({ future.indices.contains($0) }),
               (0...future.count).contains(destination) else { return nil }
-        let moving = offsets.map { future[$0] }
-        var reordered = future.enumerated().filter { !offsets.contains($0.offset) }.map(\.element)
+        // Which side of the play-next boundary each future entry came from:
+        // the dedupe below needs it to tell an accidental duplicate from
+        // an intentional one.
+        let isInserted = [Bool](repeating: true, count: inserted.count)
+            + [Bool](repeating: false, count: future.count - inserted.count)
+        let moving = offsets.map { (track: future[$0], inserted: isInserted[$0]) }
+        var reordered = future.enumerated()
+            .filter { !offsets.contains($0.offset) }
+            .map { (track: future[$0.offset], inserted: isInserted[$0.offset]) }
         let insertion = destination - offsets.filter { $0 < destination }.count
         reordered.insert(contentsOf: moving, at: insertion)
-        return Array(queue.prefix(currentIndex + 1)) + reordered
+        // A play-next song that was already queued shows up twice in the
+        // future (once inserted, once a queue entry): that overlap is
+        // accidental, so drop queue entries that duplicate an inserted song —
+        // one queue copy per inserted copy. Copies duplicated within one side
+        // stay: a song queued twice on purpose (two play-next entries, or
+        // twice in the playlist) still plays twice. History and the current
+        // song (the prefix) are untouched, so separate occurrences elsewhere
+        // in the queue are preserved.
+        var insertedCounts: [Int: Int] = [:]
+        inserted.forEach { insertedCounts[$0.id, default: 0] += 1 }
+        var queueCounts: [Int: Int] = [:]
+        queue.dropFirst(currentIndex + 1).forEach { queueCounts[$0.id, default: 0] += 1 }
+        var queueDrops: [Int: Int] = [:]
+        for (id, insertedCount) in insertedCounts {
+            if let queueCount = queueCounts[id] {
+                queueDrops[id] = min(insertedCount, queueCount)
+            }
+        }
+        let deduped = reordered.filter { entry in
+            guard !entry.inserted, let remaining = queueDrops[entry.track.id], remaining > 0 else { return true }
+            queueDrops[entry.track.id] = remaining - 1
+            return false
+        }
+        return Array(queue.prefix(currentIndex + 1)) + deduped.map(\.track)
     }
 
     /// One bounded pass through the actual order. The original queue is never

@@ -988,7 +988,7 @@ final class DownloadManager: ObservableObject {
         try? await metadata.pruneUnused(audio: store, protectedTracks: protected)
     }
 
-    /// MeloX's "修复下载存储": re-run the offline store's self-healing and
+    /// 上游的 "修复下载存储": re-run the offline store's self-healing and
     /// drop unretained records whose files are gone, then prune metadata no
     /// download, pending download or cached song needs.
     func repairStorage() async throws -> OfflineRepairResult {

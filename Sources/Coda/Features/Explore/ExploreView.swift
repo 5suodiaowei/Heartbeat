@@ -201,9 +201,9 @@ final class ExploreViewModel: ObservableObject {
     }
 }
 
-// MARK: - Toplist page (MeloX style)
+// MARK: - Toplist page (upstream style)
 
-/// MeloX's ToplistsView: 官方榜 / 全球榜 sections (a single 全部 section
+/// 上游的 ToplistsView: 官方榜 / 全球榜 sections (a single 全部 section
 /// when nothing is official — which is also the case on other platforms,
 /// whose charts carry no ToplistType), each a grid of square cover cards
 /// with title + update frequency. Data still comes from

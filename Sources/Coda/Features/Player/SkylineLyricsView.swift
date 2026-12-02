@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Adapted from MeloX 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
-// MeloX layers its two lyric layers with an iOS 27.1 `ArrangementView`
+// Adapted from Upstream 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
+// Upstream layers its two lyric layers with an iOS 27.1 `ArrangementView`
 // and shows errors with `ContentUnavailableView`; this version always
 // uses the plain ZStack arrangement and a plain VStack for the empty
 // state, so it works on the iOS 16 target. The preferences come from
-// Heartbeat's `SettingsManager` instead of MeloX's `AppSettings`, and
+// Heartbeat's `SettingsManager` instead of `AppSettings`, and
 // the exit button keeps its 12pt safe-area margin on iOS 17+ with a
 // plain 12pt padding below that. Heartbeat lines carry no duration,
 // so the ambient transition falls back to 0.82s for the last line.
@@ -41,7 +41,7 @@ struct SkylineLyricsView: View {
         .accessibilityAction(named: "返回普通歌词") {
             onExit()
         }
-        .keepsScreenAwake(skyline.keepsScreenAwake)
+        .keepsScreenAwake(skyline.keepsScreenAwake, id: "skyline")
         .onAppear {
             scheduleControlsToHide()
         }

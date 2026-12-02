@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Adapted from MeloX 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
-// MeloX's version reads `AppSettings` from the environment; the lyric
+// Adapted from Upstream 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
+// version reads `AppSettings` from the environment; the lyric
 // font weight comes from Heartbeat's own setting (bold, like the
 // portrait lyrics page). `.smooth` needs iOS 17+, so the shared
 // `skylineSmoothAnimation` helper below falls back to a spring on
@@ -9,7 +9,7 @@
 
 import SwiftUI
 
-/// MeloX's `.smooth` animation, with a spring fallback on iOS 16.
+/// `.smooth` animation, with a spring fallback on iOS 16.
 func skylineSmoothAnimation(duration: TimeInterval) -> Animation {
     if #available(iOS 17, *) {
         return .smooth(duration: duration)
@@ -127,7 +127,7 @@ struct SkylineAmbientLyricsView: View {
 
     /// The focused lyrics (current line, plus the next-line preview below
     /// it) sit in the middle of the screen. A fragment that lands on them
-    /// reads as a second, ghost text over the bright centre line: MeloX's
+    /// reads as a second, ghost text over the bright centre line: 
     /// centre line is drawn per glyph (upcoming glyphs dim and blurred,
     /// only the sung ones bright, with a glow), so the same fragments are
     /// far less noticeable there, while Heartbeat's centre line is bright

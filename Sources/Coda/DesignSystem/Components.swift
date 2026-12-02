@@ -20,7 +20,7 @@ struct SkeletonView: View {
     var cornerRadius: CGFloat = Theme.Radius.standard
 
     var body: some View {
-        // Static fill on both platforms, like iMusic's placeholder. The iOS
+        // Static fill on both platforms, like the placeholder. The iOS
         // sweep ran one repeating animation per placeholder, so a page full
         // of loading covers kept compositing while scrolling — the same
         // reason the macOS branch was already static.

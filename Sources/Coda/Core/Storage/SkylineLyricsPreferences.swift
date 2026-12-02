@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Adapted from MeloX 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
-// MeloX's version is an `@Observable` macro class; this one is an
+// Adapted from Upstream 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
+// The upstream version is an `@Observable` macro class; this one is an
 // `ObservableObject` for the iOS 16 deployment target. Keys, defaults
 // and ranges are the same.
 

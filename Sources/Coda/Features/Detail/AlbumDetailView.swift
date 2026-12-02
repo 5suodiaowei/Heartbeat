@@ -198,7 +198,7 @@ struct AlbumDetailView: View {
             ) {
                 Menu {
                     if let artist = album.artist {
-                        NavigationLink(value: Destination.artist(artist.id)) {
+                        NavigationLink(value: Destination.artist(artist.id, artist.name)) {
                             Label("查看歌手", systemImage: "person.fill")
                         }
                     }

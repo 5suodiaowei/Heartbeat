@@ -493,7 +493,7 @@ final class NeteaseClient: @unchecked Sendable {
         return cookies
     }
 
-    /// MeloX's lyric transport profile (GPL-3.0-only; see ThirdPartyNotices/MeloX.md).
+    /// The lyric transport profile (GPL-3.0-only; see ThirdPartyNotices/MeloX.md).
     /// Kept separate so lyric endpoint parity does not change account/playback requests.
     func lyricsEAPI(_ path: String, _ payload: [String: Any]) async throws -> Data {
         let authentication = authenticationState

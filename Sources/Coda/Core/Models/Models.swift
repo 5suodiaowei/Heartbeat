@@ -302,7 +302,7 @@ struct ToplistItem: Decodable, Hashable, Identifiable {
     let tracks: [ToplistTrackPreview]
     let playCount: Int
     /// "ToplistType" from /toplist: non-empty for official charts
-    /// (飙升/新歌/原创/热歌榜), empty for global charts. MeloX's
+    /// (飙升/新歌/原创/热歌榜), empty for global charts. 上游的
     /// `isOfficialToplist` reads the same field; other platforms never
     /// send it, so their charts land in the single "全部" section.
     let toplistType: String?
@@ -602,11 +602,11 @@ extension String {
         // watermark chain that ends in `thumbnail=140y140`: the CDN executes
         // that chain and ignores an appended `param=`, so the app downloads
         // a 140px thumbnail and upscales it ~4x to fill the card (blurry).
-        // MeloX drops the whole chain and requests a fixed size instead —
+        // Upstream drops the whole chain and requests a fixed size instead —
         // the path itself is the original cover. Only strip when an
         // imageView chain is present; other URLs keep the query handling
         // below. (Also drops the NetEase logo watermark the chain paints
-        // on, same as MeloX.)
+        // on, same as upstream.)
         if components.percentEncodedQuery?.components(separatedBy: "&").contains(where: { $0.hasPrefix("imageView=") }) == true {
             components.percentEncodedQuery = nil
         }

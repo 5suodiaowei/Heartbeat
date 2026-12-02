@@ -69,20 +69,6 @@ import Foundation
                 forPeakDBFS: 0.596, afterTrimDB: -4.06, masterLimiterActive: true)) == 0)
     }
 
-    /// The switch is one flag, defaults off in the struct (so the neutral
-    /// overrides still mirror the shipped player), and asks for a re-arm —
-    /// the pad it retires is *baked into* a rendered segment.
-    @Test func theLimiterOverrideIsOffByDefaultAndForcesAReArm() {
-        #expect(!AutoMixOverrides().enableMasterLimiter)
-        #expect(!AutoMixOverrides().isActive)
-        var on = AutoMixOverrides()
-        on.enableMasterLimiter = true
-        #expect(on.isActive)
-        #expect(on.badges == ["limiter"])
-        #expect(on.needsReArm(comparedTo: AutoMixOverrides()))
-        #expect(AutoMixOverrides().needsReArm(comparedTo: on))
-    }
-
     // MARK: - The ceiling, through the real graph
 
     /// The whole claim, measured: a signal 6 dB over full scale comes out of

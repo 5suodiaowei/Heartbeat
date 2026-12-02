@@ -43,7 +43,7 @@ extension EnvironmentValues {
 }
 #endif
 
-/// Playback following uses the MeloX line-position cascade. The native scroll
+/// Playback following uses the upstream line-position cascade. The native scroll
 /// view still owns browsing, hit testing and accessibility.
 struct AppleMusicLyricsColumn: View {
     let lyrics: ParsedLyrics
@@ -183,7 +183,14 @@ struct AppleMusicLyricsColumn: View {
                             .onGeometryChange(for: CGRect.self) { row in
                                 row.frame(in: .named("appleMusicLyricContent"))
                             } action: { frame in
-                                scrollGeometry.measured[index] = frame
+                                // Content-space frames do not move while a
+                                // movement only re-offsets rows, so skip the
+                                // per-frame writes; the first pass after the
+                                // movement ends refreshes any heights the
+                                // lazy stack revised during the jump.
+                                if movement == nil {
+                                    scrollGeometry.measured[index] = frame
+                                }
                             }
                             // A retained row can reappear with an unchanged
                             // frame, which reports no new geometry.
@@ -247,14 +254,24 @@ struct AppleMusicLyricsColumn: View {
                 .onPreferenceChange(LyricsScrollOffset.self) { offset in
                     scrollGeometry.offset = offset
                     #if os(iOS)
-                    if let movement {
+                    // While a movement exists, movingOffset is driven by the
+                    // movement's own spring (see follow()); the real content
+                    // offset already sits at the destination and must not
+                    // overwrite it or end the movement early.
+                    if movement == nil {
                         scrollGeometry.movingOffset = offset
-                        if let offset, movement.hasArrived(at: offset) {
-                            self.movement = nil
-                        }
                     }
                     #endif
                 }
+                #if os(iOS)
+                .onChange(of: scrollGeometry.movingOffset) { value in
+                    // The synthetic scroll offset arriving ends the wave;
+                    // the rows are already within half a point of rest.
+                    if let movement, let value, movement.hasArrived(at: value) {
+                        self.movement = nil
+                    }
+                }
+                #endif
                 .task(id: seekFeedback?.id) {
                     guard let feedback = seekFeedback else { return }
                     // Keep confirmation through the scroll spring, including
@@ -454,7 +471,10 @@ struct AppleMusicLyricsColumn: View {
             : nil
         var transaction = Transaction(animation: nil)
         if let nextMovement {
-            transaction.animation = nextMovement.animation
+            // The movement's per-row offsets carry the visible motion, so
+            // the native scroll jumps to the destination at once instead
+            // of animating alongside them.
+            transaction.disablesAnimations = true
         } else if allowsMotion {
             // Even without mounted geometry, let the native scroll view
             // move continuously during playback and lyric taps.
@@ -463,8 +483,24 @@ struct AppleMusicLyricsColumn: View {
             transaction.disablesAnimations = true
         }
         activeIndex = index
-        if nextMovement != nil { scrollGeometry.movingOffset = scrollGeometry.offset }
-        movement = nextMovement
+        if let nextMovement {
+            scrollGeometry.movingOffset = scrollGeometry.offset
+            movement = nextMovement
+            // Drive the wave off the movement's own spring: the synthetic
+            // scroll offset animates origin -> destination, and each row's
+            // offset is a remap of that progress (see LyricScrollMovement).
+            // The ScrollView has already arrived, so the rows visibly
+            // travel from their old screen positions to the new ones.
+            let destination = nextMovement.destination
+            DispatchQueue.main.async {
+                guard movement?.id == nextMovement.id else { return }
+                withAnimation(nextMovement.animation) {
+                    scrollGeometry.movingOffset = destination
+                }
+            }
+        } else {
+            movement = nil
+        }
         #endif
         scroll(proxy, to: index, height: height, transaction: transaction)
     }
@@ -541,7 +577,9 @@ struct AppleMusicLyricsColumn: View {
         let frames = scrollGeometry.frames
         let visible = frames.keys.filter { row in
             guard let frame = frames[row] else { return false }
-            let carried = movement?.offset(for: row, scrollOffset: offset) ?? 0
+            // The live clock during a movement is the synthetic offset, not
+            // the real one (which has already jumped to the destination).
+            let carried = movement?.offset(for: row, scrollOffset: scrollGeometry.movingOffset) ?? 0
             let currentY = frame.minY + offset + carried
             let targetY = frame.minY + destination
             return (currentY < height && currentY + frame.height > 0)
@@ -560,7 +598,7 @@ struct AppleMusicLyricsColumn: View {
             spring: spring,
             maximumDuration: remaining.map { $0 * 0.8 }
         ) { row in
-            movement?.offset(for: row, scrollOffset: offset) ?? 0
+            movement?.offset(for: row, scrollOffset: scrollGeometry.movingOffset) ?? 0
         }
     }
     #endif
@@ -606,7 +644,9 @@ private struct LyricScrollMovement {
     }
 
     private let origin: CGFloat
-    private let destination: CGFloat
+    /// The content offset the native scroll has already jumped to;
+    /// `follow()` animates the synthetic scroll offset towards it.
+    let destination: CGFloat
     private let rows: [Int: Row]
     let animation: Animation
 
@@ -630,17 +670,19 @@ private struct LyricScrollMovement {
         guard let row = rows[index], let scrollOffset else { return 0 }
         let distance = origin - destination
         let progress = min(max((origin - scrollOffset) / distance, 0), 1)
-        guard progress > 0 else { return row.initialOffset }
+        guard progress > 0 else { return distance + row.initialOffset }
         guard progress < 1 else { return 0 }
-        // Remap native progress so trailing rows start slower and catch up.
-        // The correction is zero at the destination, even when the platform
-        // applies its own scroll curve or finishes early.
+        // Remap progress so trailing rows start slower and catch up.
+        // The correction is zero at the destination.
         let rowProgress = progress * progress / (progress + row.lag * (1 - progress))
-        return distance * (progress - rowProgress) + row.initialOffset * (1 - rowProgress)
+        // The native scroll has already jumped to the destination, so the
+        // row still owes the full remaining displacement; at progress 0 it
+        // sits exactly where it was on screen before the jump.
+        return (distance + row.initialOffset) * (1 - rowProgress)
     }
 }
 
-/// MeloX's line-change and timed-word spring parameters, used by the native
+/// line-change and timed-word spring parameters, used by the native
 /// scroll animation on both platforms.
 private struct LyricScrollSpring {
     static let lineChange = Self(frequency: 10, dampingRatio: 0.9)
@@ -952,7 +994,7 @@ private struct AppleMusicLyricRow: View, Equatable {
             .animation(reduceMotion || blurGate.suppressed ? nil : .timingCurve(0.33, 0, 0.2, 0.1, duration: 0.12), value: blur)
             .contentShape(Rectangle())
         }
-        .buttonStyle(LyricPressButtonStyle(isSeekTarget: isSeekTarget))
+        .buttonStyle(LyricPressButtonStyle())
         .accessibilityAddTraits(isActive ? [.isSelected] : [])
         .accessibilityHint("跳转到这句歌词")
         .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: isBrowsing)
@@ -962,7 +1004,6 @@ private struct AppleMusicLyricRow: View, Equatable {
 /// Button's native pressed state yields to scroll gestures and supports
 /// keyboard/VoiceOver activation without a competing drag recognizer.
 private struct LyricPressButtonStyle: ButtonStyle {
-    let isSeekTarget: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.nowPlayingFlushPanelEdges) private var flushPanelEdges
 
@@ -970,7 +1011,7 @@ private struct LyricPressButtonStyle: ButtonStyle {
         configuration.label
             .background {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(.white.opacity(configuration.isPressed || isSeekTarget ? 0.12 : 0))
+                    .fill(.white.opacity(configuration.isPressed ? 0.12 : 0))
                     // Flush columns have no horizontal gutter: expanding the
                     // background there cuts its rounded corners off at the viewport.
                     .padding(.horizontal, flushPanelEdges ? 0 : -8)
@@ -980,7 +1021,6 @@ private struct LyricPressButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: configuration.isPressed ? 0.10 : 0.38),
                        value: configuration.isPressed)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: isSeekTarget)
     }
 }
 

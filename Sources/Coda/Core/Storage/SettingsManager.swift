@@ -180,6 +180,9 @@ final class SettingsManager: ObservableObject {
         /// an independent app volume, or is hidden.
         static let volumeControlMode = "settings.volumeControlMode"
         static let highestQuality = "settings.alwaysHighestAudioQuality"
+        /// "总是最高" for the cellular tier. Local only, like the cellular
+        /// tier itself (the Wi-Fi flag above is the synced one).
+        static let highestQualityCellular = "settings.alwaysHighestAudioQuality.cellular"
         /// Whether playback may use the platforms' official audio sources.
         static let enableOfficialSource = "settings.enableOfficialSource"
         /// Whether playback keeps playing alongside other apps' audio.
@@ -208,6 +211,8 @@ final class SettingsManager: ObservableObject {
         static let desktopLyricsCentered = "settings.desktopLyricsCentered"
         static let mainWindowAmbientBackground = "settings.showMainWindowAmbientBackground"
         static let mainWindowAmbientBackgroundIntensity = "settings.mainWindowAmbientBackgroundIntensity"
+        /// Whether the Lock Screen shows the current cover full-screen (iOS 26+).
+        static let lockScreenFullScreenArtwork = "settings.lockScreenFullScreenArtwork"
         static let enableAudioCache = "settings.enableAudioCache"
         static let audioCacheSizeMB = "settings.audioCacheSizeMB"
         static let audioCacheAutomatic = "settings.audioCacheAutomatic"
@@ -266,14 +271,29 @@ final class SettingsManager: ObservableObject {
     /// The graphic equalizer and the fixed crossfade. Owned here so the
     /// settings pages and the player read the same objects.
     let equalizer = AudioEqualizerPreferences()
-    let autoMix = AutoMixPreferences()
     /// Fullscreen skyline lyrics preferences.
     let skylineLyrics = SkylineLyricsPreferences()
     /// Song-recognition preferences (source and duration).
     let songRecognition = SongRecognitionPreferences()
 
-    @Published var alwaysHighestAudioQuality: Bool {
-        didSet { UserDefaults.standard.set(alwaysHighestAudioQuality, forKey: Keys.highestQuality) }
+    /// "总是最高" for the Wi-Fi tier: each new song plays at its highest
+    /// available tier instead of the Wi-Fi tier. Synced; the cellular flag
+    /// below stays local, like the cellular tier itself.
+    @Published var wifiAlwaysHighestAudioQuality: Bool {
+        didSet { UserDefaults.standard.set(wifiAlwaysHighestAudioQuality, forKey: Keys.highestQuality) }
+    }
+
+    /// "总是最高" for the cellular tier. Local only, like the cellular tier.
+    @Published var cellularAlwaysHighestAudioQuality: Bool {
+        didSet { UserDefaults.standard.set(cellularAlwaysHighestAudioQuality, forKey: Keys.highestQualityCellular) }
+    }
+
+    /// The always-highest flag for the network in use right now. Playback
+    /// only ever cares about the current network, so it reads and writes
+    /// this; the settings pickers address each network's flag directly.
+    var alwaysHighestAudioQuality: Bool {
+        get { isCellularData ? cellularAlwaysHighestAudioQuality : wifiAlwaysHighestAudioQuality }
+        set { if isCellularData { cellularAlwaysHighestAudioQuality = newValue } else { wifiAlwaysHighestAudioQuality = newValue } }
     }
 
     /// Playback may use the platforms' own official audio sources: each
@@ -480,20 +500,40 @@ final class SettingsManager: ObservableObject {
             )
         }
     }
+
+    /// Whether the Lock Screen shows the current cover full-screen on iOS 26+,
+    /// preferring the song's dynamic cover when NetEase has one. Off by
+    /// default; the system still decides the actual presentation.
+    @Published var lockScreenFullScreenArtworkEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(
+                lockScreenFullScreenArtworkEnabled,
+                forKey: Keys.lockScreenFullScreenArtwork
+            )
+        }
+    }
+
     private init() {
         let defaults = UserDefaults.standard
         audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init(rawValue:)) ?? .exhigh
         cellularQuality = defaults.string(forKey: Keys.cellularQuality).flatMap(AudioQuality.init(rawValue:)) ?? .exhigh
         playerBackgroundStyle = defaults.string(forKey: Keys.playerBackgroundStyle).flatMap(PlayerBackgroundStyle.init(rawValue:)) ?? .blurredArtwork
-        playerBackgroundBlur = defaults.object(forKey: Keys.playerBackgroundBlur) as? Double ?? 35
-        let storedSaturation = defaults.object(forKey: Keys.playerBackgroundSaturation) as? Double ?? 0.7
+        playerBackgroundBlur = defaults.object(forKey: Keys.playerBackgroundBlur) as? Double ?? 20
+        let storedSaturation = defaults.object(forKey: Keys.playerBackgroundSaturation) as? Double ?? 1.0
         playerBackgroundSaturation = min(max(storedSaturation, 0), 2.0)
         let storedFlowingLightSaturation = defaults.object(forKey: Keys.flowingLightSaturation) as? Double ?? 1.0
         flowingLightSaturation = min(max(storedFlowingLightSaturation, 0), 2.0)
         shrinksPausedArtwork = defaults.object(forKey: Keys.shrinksPausedArtwork) as? Bool ?? true
         playerScreenAwakeMode = defaults.string(forKey: Keys.playerScreenAwakeMode).flatMap(PlayerScreenAwakeMode.init(rawValue:)) ?? .lyrics
         volumeControlMode = defaults.string(forKey: Keys.volumeControlMode).flatMap(PlaybackVolumeControlMode.init(rawValue:)) ?? .system
-        alwaysHighestAudioQuality = defaults.bool(forKey: Keys.highestQuality)
+        wifiAlwaysHighestAudioQuality = defaults.bool(forKey: Keys.highestQuality)
+        if defaults.object(forKey: Keys.highestQualityCellular) == nil {
+            // First launch with per-network flags: the old single flag
+            // applied to both networks, so the cellular flag starts from it.
+            cellularAlwaysHighestAudioQuality = defaults.bool(forKey: Keys.highestQuality)
+        } else {
+            cellularAlwaysHighestAudioQuality = defaults.bool(forKey: Keys.highestQualityCellular)
+        }
         enableOfficialSource = defaults.object(forKey: Keys.enableOfficialSource) as? Bool ?? true
         allowMixWithOtherApps = defaults.object(forKey: Keys.allowMixWithOtherApps) as? Bool ?? false
         lyricsWordJumpEnabled = defaults.object(forKey: Keys.lyricsWordJump) as? Bool ?? true
@@ -541,5 +581,7 @@ final class SettingsManager: ObservableObject {
             max(storedAmbientBackgroundIntensity, Self.mainWindowAmbientBackgroundIntensityRange.lowerBound),
             Self.mainWindowAmbientBackgroundIntensityRange.upperBound
         )
+        lockScreenFullScreenArtworkEnabled =
+            defaults.object(forKey: Keys.lockScreenFullScreenArtwork) as? Bool ?? false
     }
 }

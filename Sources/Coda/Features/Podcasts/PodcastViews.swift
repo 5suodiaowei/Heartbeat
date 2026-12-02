@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Podcast pages, ported from MeloX's Features/Podcasts (PodcastHomeView,
+/// Podcast pages, ported from Features/Podcasts (PodcastHomeView,
 /// PodcastDetailView, PodcastCategoryView, PodcastProgramDetailView and
 /// PodcastComponents), adapted to Heartbeat's components, navigation and
 /// player. Data comes from NeteaseAPI's djradio endpoints (NetEase-only).
@@ -8,7 +8,7 @@ import SwiftUI
 @MainActor
 enum PodcastPlayback {
     /// Play one program, queued with the whole episode list so next / previous
-    /// keep walking the episodes. Mirrors MeloX's `player.play(song, in:)`.
+    /// keep walking the episodes. Mirrors `player.play(song, in:)`.
     static func play(_ program: PodcastProgram, in programs: [PodcastProgram]) {
         guard let track = Track.podcastPlaybackTrack(for: program) else { return }
         let player = PlayerService.shared
@@ -28,7 +28,7 @@ enum PodcastPlayback {
     }
 }
 
-/// Loading state for the podcast pages (MeloX's LoadingPhase equivalent).
+/// Loading state for the podcast pages (LoadingPhase equivalent).
 enum PodcastLoadingPhase {
     case loading
     case loaded

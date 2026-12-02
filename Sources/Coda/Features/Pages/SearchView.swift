@@ -44,6 +44,8 @@ final class SearchViewModel: ObservableObject {
         let songOffset: Int
         let hasMoreSongs: Bool
         let cardPages: [Tab: CardPage]
+        let consecutiveEmptySongPages: Int
+        let consecutiveEmptyCardPages: [Tab: Int]
     }
     private var snapshots: [Tab: Snapshot] = [:]
     private var generation = UUID()
@@ -63,6 +65,13 @@ final class SearchViewModel: ObservableObject {
     @Published private(set) var songPageError: String?
     private var songOffset = 0
     private var cardPages: [Tab: CardPage] = [:]
+    /// Runs of fetched pages that added no new songs/cards. A page of
+    /// pure duplicates still advances the offset, so paging continues
+    /// past it — but a search that only ever repeats must not fetch
+    /// forever, so the run is capped (see `maxConsecutiveEmptyPages`).
+    private var consecutiveEmptySongPages = 0
+    private var consecutiveEmptyCardPages: [Tab: Int] = [:]
+    private static let maxConsecutiveEmptyPages = 3
     @Published private var loadingCards: Set<Tab> = []
     @Published private var cardErrors: [Tab: String] = [:]
     private let search: Loader
@@ -83,6 +92,8 @@ final class SearchViewModel: ObservableObject {
         songPageError = nil
         songOffset = 0
         cardPages = [:]
+        consecutiveEmptySongPages = 0
+        consecutiveEmptyCardPages = [:]
         loadingCards = []
         cardErrors = [:]
         loadedTabs.removeAll()
@@ -96,6 +107,15 @@ final class SearchViewModel: ObservableObject {
     func load(tab: Tab) async {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        #if os(iOS)
+        // 搜索框里是一起听邀请链接时不走普通搜索：结果区已被邀请卡片代替，
+        // 搜链接文本只是浪费一次请求。在发请求的地方拦，比只在 .task 里拦
+        // 更稳——重试入口走同一条路，也一样跳过。
+        if MusicProviderContext.shared.current == .netease,
+           ListenTogetherLinkParser.parse(query) != nil {
+            return
+        }
+        #endif
         isLoadingMoreSongs = false
         songPageError = nil
         loadingCards = []
@@ -106,6 +126,8 @@ final class SearchViewModel: ObservableObject {
             albums = saved.albums; playlists = saved.playlists
             songOffset = saved.songOffset; hasMoreSongs = saved.hasMoreSongs
             cardPages = saved.cardPages
+            consecutiveEmptySongPages = saved.consecutiveEmptySongPages
+            consecutiveEmptyCardPages = saved.consecutiveEmptyCardPages
             return
         }
         let request = UUID()
@@ -153,7 +175,7 @@ final class SearchViewModel: ObservableObject {
                     updateCardPage(tab, count: playlists.count, total: result.playlistCount, limit: 50)
                 }
             }
-            snapshots[tab] = Snapshot(songs: songs, artists: artists, albums: albums, playlists: playlists, songOffset: songOffset, hasMoreSongs: hasMoreSongs, cardPages: cardPages)
+            snapshots[tab] = Snapshot(songs: songs, artists: artists, albums: albums, playlists: playlists, songOffset: songOffset, hasMoreSongs: hasMoreSongs, cardPages: cardPages, consecutiveEmptySongPages: consecutiveEmptySongPages, consecutiveEmptyCardPages: consecutiveEmptyCardPages)
             loadedTabs.insert(tab)
         } catch {
             guard !Task.isCancelled, generation == request else { return }
@@ -164,6 +186,7 @@ final class SearchViewModel: ObservableObject {
     private func updateSongPage(_ result: NeteaseAPI.SearchResult, limit: Int) {
         let count = result.songs?.count ?? 0
         songOffset = count
+        consecutiveEmptySongPages = 0
         hasMoreSongs = count == limit && (result.songCount.map { count < $0 } ?? true)
     }
 
@@ -186,10 +209,16 @@ final class SearchViewModel: ObservableObject {
             let additions = page.filter { seen.insert($0.id).inserted }
             songs.append(contentsOf: additions)
             songOffset += page.count
-            hasMoreSongs = !additions.isEmpty && page.count == limit
+            if additions.isEmpty {
+                consecutiveEmptySongPages += 1
+            } else {
+                consecutiveEmptySongPages = 0
+            }
+            hasMoreSongs = page.count == limit
+                && consecutiveEmptySongPages < Self.maxConsecutiveEmptyPages
                 && (result.songCount.map { songOffset < $0 } ?? true)
             snapshots[activeTab] = Snapshot(songs: songs, artists: artists, albums: albums,
-                playlists: playlists, songOffset: songOffset, hasMoreSongs: hasMoreSongs, cardPages: cardPages)
+                playlists: playlists, songOffset: songOffset, hasMoreSongs: hasMoreSongs, cardPages: cardPages, consecutiveEmptySongPages: consecutiveEmptySongPages, consecutiveEmptyCardPages: consecutiveEmptyCardPages)
         } catch {
             guard !Task.isCancelled, generation == request, tab == activeTab else { return }
             songPageError = error.localizedDescription
@@ -199,6 +228,7 @@ final class SearchViewModel: ObservableObject {
     private func updateCardPage(_ kind: Tab, count: Int, total: Int?, limit: Int) {
         cardPages[kind] = CardPage(offset: count,
             hasMore: count == limit && (total.map { count < $0 } ?? true))
+        consecutiveEmptyCardPages[kind] = 0
     }
 
     func horizontalLoading(for kind: Tab) -> HorizontalPageLoading {
@@ -237,10 +267,17 @@ final class SearchViewModel: ObservableObject {
                 added = Self.appendUnique(result.playlists ?? [], to: &playlists)
             }
             let offset = page.offset + count
+            if added == 0 {
+                consecutiveEmptyCardPages[kind, default: 0] += 1
+            } else {
+                consecutiveEmptyCardPages[kind] = 0
+            }
             cardPages[kind] = CardPage(offset: offset,
-                hasMore: added > 0 && count == limit && (total.map { offset < $0 } ?? true))
+                hasMore: count == limit
+                    && (consecutiveEmptyCardPages[kind] ?? 0) < Self.maxConsecutiveEmptyPages
+                    && (total.map { offset < $0 } ?? true))
             snapshots[activeTab] = Snapshot(songs: songs, artists: artists, albums: albums,
-                playlists: playlists, songOffset: songOffset, hasMoreSongs: hasMoreSongs, cardPages: cardPages)
+                playlists: playlists, songOffset: songOffset, hasMoreSongs: hasMoreSongs, cardPages: cardPages, consecutiveEmptySongPages: consecutiveEmptySongPages, consecutiveEmptyCardPages: consecutiveEmptyCardPages)
         } catch {
             guard !Task.isCancelled, generation == request, tab == activeTab else { return }
             cardErrors[kind] = error.localizedDescription
@@ -261,11 +298,13 @@ struct SearchView: View {
     @StateObject private var model: SearchViewModel
     @StateObject private var exploreModel = ExploreViewModel()
     @State private var searchText: String = ""
-    @State private var searchKeywords: [String] = []
     @FocusState private var searchFocused: Bool
     @Binding private var focusRequested: Bool
     @Environment(\.openDestination) private var openDestination
     @State private var showSettings = false
+    #if os(iOS)
+    @State private var presentedListenTogetherInvitation: ListenTogetherClipboardInvitation?
+    #endif
     #if os(iOS)
     @Environment(\.iPadChrome) private var iPadChrome
     #endif
@@ -294,8 +333,18 @@ struct SearchView: View {
             #if os(iOS)
             if MusicProviderContext.shared.current == .netease {
                 ToolbarItem(placement: .primaryAction) {
+                    NavigationLink(value: Destination.listenTogether) {
+                        ListenTogetherIcon(height: 24)
+                    }
+                    .accessibilityLabel("一起听")
+                    .accessibilityHint("和朋友一起听歌")
+                }
+            }
+            if MusicProviderContext.shared.current == .netease {
+                ToolbarItem(placement: .primaryAction) {
                     NavigationLink(value: Destination.songRecognition) {
                         Image(systemName: "waveform")
+                            .foregroundStyle(Theme.accent)
                     }
                     .accessibilityLabel("听歌识曲")
                     .accessibilityHint("识别正在播放的歌曲")
@@ -307,6 +356,7 @@ struct SearchView: View {
                     showSettings = true
                 } label: {
                     Image(systemName: "gearshape")
+                        .foregroundStyle(Theme.accent)
                 }
                 .accessibilityLabel("设置")
             }
@@ -330,28 +380,19 @@ struct SearchView: View {
         }
         .task(id: "\(model.tab.rawValue):\(searchText)") {
             do { try await Task.sleep(nanoseconds: 400_000_000) } catch { return }
+            #if os(iOS)
+            // 搜索框里是一起听邀请链接时不走普通搜索（邀请卡片已代替了结果区）。
+            if recognizedListenTogetherInvitation != nil { return }
+            #endif
             await model.load(tab: model.tab)
         }
+        #if os(iOS)
+        .listenTogetherInvitationSheet(invitation: $presentedListenTogetherInvitation)
+        #endif
         // QQ 的真实分类来自接口：切到 QQ 时拉一份，浏览类别就有了 QQ 的分类卡片。
         .task(id: MusicProviderContext.shared.current.rawValue) {
             guard MusicProviderContext.shared.current == .qq else { return }
             await exploreModel.refreshQQCategories()
-        }
-        .task(id: "\(MusicProviderContext.shared.current.rawValue):keywords:\(searchText)") {
-            searchKeywords = []
-            let provider = MusicProviderContext.shared.current
-            let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard provider.supports(.searchSuggestions) else { return }
-            // Empty field: don't fetch hot/default keywords. Previously the
-            // platform's rotating default keyword (a song name, e.g. "逃")
-            // showed up as a pill under the search box on entry.
-            guard !keyword.isEmpty else { return }
-            do {
-                try await Task.sleep(for: .milliseconds(250))
-                let items = try await SearchKeywords.load(provider: provider, keyword: keyword)
-                guard !Task.isCancelled, keyword == searchText.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-                searchKeywords = Array(items.filter { $0 != keyword }.prefix(8))
-            } catch { }
         }
         .overlay(alignment: .top) {
             if let error = model.errorMessage {
@@ -381,7 +422,7 @@ struct SearchView: View {
     }
 
     private var inlineSearchField: some View {
-        // MeloX's search field is the system `.searchable` capsule: a fully
+        // The search field is the system `.searchable` capsule: a fully
         // rounded pill with a system-background fill and a hairline border,
         // plus a separate circular × (the system Cancel button) outside the
         // field on the right, shown only while the search is active.
@@ -433,7 +474,7 @@ struct SearchView: View {
                 #endif
             }
             .onDisappear { searchFocused = false }
-            // MeloX's `.searchable` Cancel button: a circular × outside the
+            // `.searchable` Cancel button: a circular × outside the
             // field, visible only while the search is active. Tapping it
             // dismisses the keyboard (cancels the search) and leaves the
             // typed text alone, like the system Cancel button.
@@ -475,31 +516,16 @@ struct SearchView: View {
                         .pageHeaderTopPadding(8)
                 }
                 #endif
-                // Keyword chips are search suggestions only: when the field
-                // is empty no pill shows under the search box.
-                if !searchText.trimmingCharacters(in: .whitespaces).isEmpty, !searchKeywords.isEmpty {
-                    keywordChips
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("searchKeywordChips")
-                        .accessibilityLabel("搜索建议")
-                }
                 if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
-                    tabPicker
-
-                    Group {
-                        if model.isLoading && currentEmpty {
-                            if model.tab == .all || model.tab == .songs {
-                                MusicLibraryLoadingView(rowsPerColumn: 7, scrollsHorizontally: model.tab == .all,
-                                                        showsHorizontalPanel: searchSongsShowPanel)
-                            } else {
-                                ProgressView().frame(maxWidth: .infinity, minHeight: 300)
-                            }
-                        } else {
-                            tabContent
-                        }
+                    #if os(iOS)
+                    if let invitation = recognizedListenTogetherInvitation {
+                        listenTogetherInvitationCard(invitation)
+                    } else {
+                        searchTabArea
                     }
-                    .contentCrossfade(on: model.tab)
-                    .loadingCrossfade(model.isLoading && currentEmpty)
+                    #else
+                    searchTabArea
+                    #endif
                 } else {
                     browseCategoriesSection
                 }
@@ -509,7 +535,65 @@ struct SearchView: View {
         }
     }
 
-    /// MeloX-style browse categories: 排行榜 + 播客 (NetEase only) + the
+    /// 分类切换 + 当前分类的结果区。
+    private var searchTabArea: some View {
+        Group {
+            tabPicker
+
+            Group {
+                if model.isLoading && currentEmpty {
+                    if model.tab == .all || model.tab == .songs {
+                        MusicLibraryLoadingView(rowsPerColumn: 7, scrollsHorizontally: model.tab == .all,
+                                                showsHorizontalPanel: searchSongsShowPanel)
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity, minHeight: 300)
+                    }
+                } else {
+                    tabContent
+                }
+            }
+            .contentCrossfade(on: model.tab)
+            .loadingCrossfade(model.isLoading && currentEmpty)
+        }
+    }
+
+    #if os(iOS)
+    /// 搜索框里粘贴了一起听邀请链接时认出来：只在网易云下认，
+    /// 认出来就显示邀请卡片、不再走普通搜索。
+    private var recognizedListenTogetherInvitation: ListenTogetherClipboardInvitation? {
+        guard MusicProviderContext.shared.current == .netease,
+              !searchText.trimmingCharacters(in: .whitespaces).isEmpty else {
+            return nil
+        }
+        return ListenTogetherLinkParser.parse(searchText)
+    }
+
+    /// 搜索页的邀请卡片：图标 + “已识别网易云音乐一起听分享链接。”+ 查看邀请。
+    /// 不用 ContentUnavailableView（iOS 17+ 才有，目标是 iOS 16），与移植过来的一起听
+    /// 房间页里的做法一致，用普通 VStack。
+    private func listenTogetherInvitationCard(_ invitation: ListenTogetherClipboardInvitation) -> some View {
+        VStack(spacing: 12) {
+            ListenTogetherIcon(height: 44)
+
+            Text(String(localized: "一起听邀请"))
+                .font(.title3.weight(.semibold))
+
+            Text(String(localized: "已识别网易云音乐一起听分享链接。"))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            Button(String(localized: "查看邀请")) {
+                presentedListenTogetherInvitation = invitation
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+    }
+    #endif
+
+    /// Upstream-style browse categories: 排行榜 + 播客 (NetEase only) + the
     /// current platform's explore categories. The host recreates this view on
     /// every platform switch (.id(account.sessionRevision)), so a plain read
     /// of the current provider is enough — each platform gets its own cards.
@@ -540,31 +624,6 @@ struct SearchView: View {
             }
             .padding(.horizontal, 16)
         }
-    }
-
-    /// Shared scrolling gives the row room for a finger's contact radius on
-    /// iPadOS 16; the minimum width and spacing keep one finger contact from
-    /// also covering the neighbouring chip, which iOS 16 resolves as no tap.
-    private var keywordChips: some View {
-        ScenePreservingScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 12) {
-                ForEach(searchKeywords, id: \.self) { keyword in
-                    Button { applyKeyword(keyword) } label: {
-                        Text(keyword).frame(minWidth: 52)
-                    }
-                    .buttonStyle(.bordered)
-                }
-            }
-            .padding(.horizontal, Theme.Layout.contentInset)
-        }
-    }
-
-    /// End text input before replacing the query: an active iPad input
-    /// session can otherwise keep its own text and swallow the chip tap.
-    private func applyKeyword(_ keyword: String) {
-        searchFocused = false
-        searchText = keyword
-        model.setQuery(keyword)
     }
 
     private var tabPicker: some View {
@@ -680,7 +739,7 @@ struct SearchView: View {
         ForEach(Array(items)) { artist in
             // Use the shared route so pushed pages receive iPad clearance,
             // the back row, and navigation-path lifecycle handling.
-            NavigationLink(value: Destination.artist(artist.id)) {
+            NavigationLink(value: Destination.artist(artist.id, artist.name)) {
                 VStack(spacing: Theme.Spacing.small) {
                     CachedAsyncImage(url: artist.picUrl?.resizedImageURL(256), animated: false)
                         .frame(width: 128, height: 128)
@@ -720,7 +779,7 @@ struct SearchView: View {
 }
 
 /// One browse-category card on the search page. Icon and gradient follow
-/// MeloX's 20 fixed categories; a name outside that list gets a default style.
+/// 20 fixed categories; a name outside that list gets a default style.
 private struct SearchBrowseCategory: Identifiable {
     let name: String
     var id: String { name }
@@ -790,7 +849,7 @@ private struct SearchBrowseCategory: Identifiable {
     }
 }
 
-/// MeloX's SearchCategoryCard: diagonal gradient, large tilted icon
+/// SearchCategoryCard: diagonal gradient, large tilted icon
 /// top-trailing, bold title bottom-leading, 1.55 aspect, 14pt radius.
 private struct SearchCategoryCard: View {
     let category: SearchBrowseCategory

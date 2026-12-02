@@ -108,8 +108,10 @@ final class PlayerService: ObservableObject {
     @Published private(set) var currentTrack: Track? {
         didSet {
             guard currentTrack?.id != oldValue?.id else { return }
+            // Clamp on load, same ±100 as setLyricsTiming: a stored value
+            // must never push the lyrics further off-sync than a tap can.
             lyricsTimingSteps = currentTrack.map {
-                UserDefaults.standard.integer(forKey: "lyrics.timing.\($0.id)")
+                max(-100, min(100, UserDefaults.standard.integer(forKey: "lyrics.timing.\($0.id)")))
             } ?? 0
         }
     }
@@ -128,6 +130,10 @@ final class PlayerService: ObservableObject {
 
     func setLyricsTiming(steps: Int) {
         guard let track = currentTrack else { return }
+        // Steps are tenths of a second; without a clamp, repeated taps can
+        // drift the lyrics many seconds off-sync. ±10s is plenty for a
+        // fine-tune offset. (No visible value: the user vetoed showing it.)
+        let steps = max(-100, min(100, steps))
         lyricsTimingSteps = steps
         scheduleLyricsResync()
         let key = "lyrics.timing.\(track.id)"
@@ -389,26 +395,14 @@ final class PlayerService: ObservableObject {
         }
         volume = UserDefaults.standard.object(forKey: "player.volume") as? Float ?? 0.8
         engine.outputVolume = volume
-        // The persisted overrides are restored before anything plays, so the
-        // recorder is armed for the first seam of the session rather than the
-        // first one after somebody opens the panel.
-        engine.setVerboseTrace(AutoMixDebugModel.shared.overrides.verboseEngineTrace)
-        // Likewise the master path: the limiter has to be in circuit before the
-        // first track is loaded, because that load is where the bent-rate pad
-        // it retires would otherwise be sized.
-        engine.setMasterLimiter(AutoMixDebugModel.shared.overrides.enableMasterLimiter)
-        // And the head compensation's manual pin, for the same reason: the very
-        // first splice of a session must arm under the regime the panel says
-        // it is in.
-        engine.setHeadLatencyPin(
-            AutoMixDebugModel.shared.overrides.headLatencyCompensationMS)
-        // The engine measures the seam's alignment on its own queue and folds
-        // it into a persisted calibration; this is the one wire that carries
-        // those numbers up to the panel, so the engine never has to know a
-        // panel exists.
-        SeamLatencyStore.shared.observe { report in
-            Task { @MainActor in AutoMixDebugModel.shared.setSeamLatency(report) }
-        }
+        // Engine defaults, set before anything plays: no trace recording, no
+        // master limiter, and the head compensation's own running estimate
+        // (no manual pin). The limiter has to be in circuit before the first
+        // track is loaded, because that load is where the bent-rate pad it
+        // retires would otherwise be sized.
+        engine.setVerboseTrace(false)
+        engine.setMasterLimiter(false)
+        engine.setHeadLatencyPin(nil)
         repeatMode = UserDefaults.standard.string(forKey: "player.repeat")
             .flatMap(RepeatMode.init) ?? .off
 
@@ -432,11 +426,6 @@ final class PlayerService: ObservableObject {
         let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                // The AutoMix debug panel refreshes off this tick rather than a
-                // timer of its own, so a closed window costs exactly one Bool
-                // test here. It runs before the guard below because a paused or
-                // buffering player is precisely when the panel is being read.
-                if AutoMixDebugModel.shared.isActive { self.publishDebugNow() }
                 // The queue-order pick rides this tick for the same reason:
                 // with the mode off it is one optional test, and with it on
                 // there is no second timer to own.
@@ -1363,8 +1352,6 @@ final class PlayerService: ObservableObject {
         engine.cancelScheduledTransition()
         pendingTransitionTrack = nil
         armedPlan = nil
-        AutoMixDebugModel.shared.setPlan(nil)
-        AutoMixDebugModel.shared.setScoreRefusal(nil)
         // Whatever the pre-render was aiming at is void: a re-arm re-derives
         // the plan, and `updateStemPrerender` starts again from there.
         //
@@ -1419,7 +1406,6 @@ final class PlayerService: ObservableObject {
         autoMixPickCommitted = false
         queueOrderSelector?.beginPick()
         autoMixStaleDeadlineNoted = false
-        AutoMixDebugModel.shared.clearNext()
         isBuffering = false
         enginePaused = false
 
@@ -1766,14 +1752,10 @@ final class PlayerService: ObservableObject {
         case .streamFailed(let deck, _):
             guard deck == activeDeck, deckLoaded else { return }
             handleStreamFailure()
-        case .transitionMidpoint(_, let to, let outcome):
-            // Freeze the seam *before* adopting: from here on `currentTrack`
-            // is the incoming song and the outgoing one is gone.
-            recordDebugSeam(outcome)
+        case .transitionMidpoint(_, let to, _):
             adoptTransitionedTrack(on: to)
         case .transitionCompleted:
             armedPlan = nil
-            AutoMixDebugModel.shared.setPlan(nil)
             cancelStemPrerender()
             schedulePrefetch()
         }
@@ -1888,8 +1870,6 @@ final class PlayerService: ObservableObject {
             // as the truthful "no playback-quality transfer is running".
             prefetchTask = nil
             prefetchedNext = nil
-            AutoMixDebugModel.shared.setNextTitle(
-                nil, stage: .deferred("AutoMix order is still choosing"))
             return
         }
         prefetchTask?.cancel()
@@ -1903,14 +1883,8 @@ final class PlayerService: ObservableObject {
         deckFiles[activeDeck.other] = nil
         }
         prefetchedNext = nil
-        guard let target else {
-            AutoMixDebugModel.shared.clearNext()
-            return
-        }
-        AutoMixDebugModel.shared.setNextTitle(target.name, stage: .resolving)
+        guard let target else { return }
         if target.id == currentTrack?.id, deckLoaded, !hasLocalFile {
-            AutoMixDebugModel.shared.setNextStage(
-                .deferred("same track still streaming into the cache"))
             // The next track IS the one still streaming into the cache
             // (single-track repeat-all). A parallel download would race the
             // .part mirror; streamDownloadCompleted re-runs this instead.
@@ -1919,37 +1893,27 @@ final class PlayerService: ObservableObject {
         let generation = resolveGeneration
         prefetchTask = Task { [weak self] in
             guard let self else { return }
-            guard let resolved = await self.resolveForPrefetch(target) else {
-                AutoMixDebugModel.shared.setNextStage(.failed("no playable source"))
-                return
-            }
+            guard let resolved = await self.resolveForPrefetch(target) else { return }
             guard !Task.isCancelled, generation == self.resolveGeneration else { return }
-            AutoMixDebugModel.shared.setNextStage(.downloading)
             let prepared: URL?
             if resolved.url.isFileURL {
                 prepared = resolved.url
             } else {
                 prepared = try? await EngineAudioCache.shared.download(from: resolved.url, key: resolved.key)
             }
-            guard let local = prepared else {
-                AutoMixDebugModel.shared.setNextStage(.failed("download failed"))
-                return
-            }
+            guard let local = prepared else { return }
             guard !Task.isCancelled, generation == self.resolveGeneration else { return }
-            AutoMixDebugModel.shared.setNextStage(.downloaded)
             // The words next: this track is about to be the *incoming* side of
             // a seam and, one song later, the outgoing side whose lyric line
             // decides where a vocal exchange hands over. One small JSON call.
             Task.detached(priority: .utility) { [id = target.id] in
                 await LyricsSidecar.fetchAndWrite(trackID: id, for: local)
             }
-            AutoMixDebugModel.shared.setNextStage(.analyzing)
             let analysis = await self.analysis(for: resolved.key, fileURL: local)
             guard !Task.isCancelled, generation == self.resolveGeneration,
                   self.autoAdvanceTarget()?.id == target.id else { return }
             // The `.lrc` write above is detached, so this may read a beat before
             // the file lands; the sidecar row is re-read on the next re-plan.
-            AutoMixDebugModel.shared.setNextAnalysis(analysis, localURL: local)
             self.prefetchedNext = PrefetchedNext(
                 track: target, key: resolved.key, localURL: local,
                 level: resolved.level, qishuiQualityOption: resolved.qishuiQualityOption,
@@ -1989,7 +1953,6 @@ final class PlayerService: ObservableObject {
                                     trimDB: loudnessTrimDB(for: next.analysis),
                                     peakDBFS: next.analysis?.peakDBFS)) != nil else {
             prefetchedNext = nil
-            AutoMixDebugModel.shared.setNextStage(.failed("incoming deck would not load the file"))
             return
         }
         deckFiles[incoming] = next.localURL
@@ -1998,7 +1961,6 @@ final class PlayerService: ObservableObject {
         armedPlan = planned
         noteArmedSignature(planned)
         pendingTransitionTrack = next.track
-        publishDebugPlan(planned, next: next)
     }
 
     private func makeTransitionPlan(for next: PrefetchedNext) -> PlannedTransition {
@@ -2013,34 +1975,28 @@ final class PlayerService: ObservableObject {
     /// that ever ran it was the segment render. So a score the compiler was
     /// always going to refuse (no bar line within half a bar of the hand-over,
     /// a grid that drifts through the seam) still cost a spawned render task
-    /// that died on the way, once per re-arm, and reported itself to the panel
+    /// that died on the way, once per re-arm, and reported itself
     /// as "render produced nothing" — a sentence that names neither the reason
     /// nor even the right layer.
     ///
     /// Asking first fixes all of it at once: nothing downstream ever sees a
     /// score that cannot be performed, so there is no render to spawn, no
     /// corpse to explain, and the seam plays today's blend — which is what it
-    /// was always going to play. The reason goes to the journal and to the
-    /// panel, once, in the words the compiler used.
+    /// was always going to play. The reason goes to the journal, once, in the
+    /// words the compiler used.
     ///
     /// It also makes the signature honest. A score that survives this is part
     /// of what the armed plan promises, so a re-arm that reaches the same plan
     /// *and* the same verdict reuses the render, exactly as the settle window
     /// wants it to.
     ///
-    /// **Where the verdict goes** is two separate decisions, and conflating them
-    /// was the field report's complaint. The *panel* gets it unconditionally and
-    /// in its own row (`AutoMixDebugSnapshot.scoreRefusal`, printed in the Plan
-    /// group next to the score it explains) — a refusal is a planning verdict,
-    /// and putting it in the pre-render's state row made a correct arm-time
-    /// decision read as a render that had failed. The *journal* gets it once per
-    /// seam, not once per arm: see `journalledScoreRefusal`.
+    /// The *journal* gets it once per seam, not once per arm: see
+    /// `journalledScoreRefusal`.
     private func vettingScore(_ planned: PlannedTransition,
                               next: PrefetchedNext) -> PlannedTransition {
         let vetted = Self.vettingScore(planned, outgoing: currentAnalysis,
                                        incoming: next.analysis,
                                        outgoingURL: currentLocalURL)
-        AutoMixDebugModel.shared.setScoreRefusal(vetted.refusal)
         guard let refusal = vetted.refusal else { return vetted.planned }
         let key = Self.scoreRefusalKey(
             outgoing: currentTrack?.id, incoming: next.track.id,
@@ -2123,17 +2079,8 @@ final class PlayerService: ObservableObject {
             // Analyses not ready (first listen, current track still
             // streaming): a plain crossfade still beats a hard cut.
             //
-            // No analysis means no beat grid, so this is the one refusal the
-            // force override cannot argue with — and the one a listener is most
-            // likely to hit, by flipping the toggle on a track heard for the
-            // first time. Say so rather than leaving the badge on next to a
-            // crossfade.
-            if AutoMixDebugModel.shared.overrides.forceBeatMatch {
-                AutoMixDebugModel.shared.setForceNote(
-                    "force requested but impossible: "
-                        + (currentAnalysis == nil ? "the playing track" : "the next track")
-                        + " has no analysis yet")
-            }
+            // No analysis means no beat grid, so a plain crossfade is the only
+            // option — most likely on a track heard for the first time.
             guard duration > 45 else { return .plain(.gapless) }
             let fade: TimeInterval = 6
             return .plain(.crossfade(duration: fade,
@@ -2183,29 +2130,8 @@ final class PlayerService: ObservableObject {
             sameAlbum: outgoingAlbum != 0 && outgoingAlbum == incomingAlbum,
             listedAdjacent: listedAdjacent)
         let config = plannerConfig
-        guard AutoMixDebugModel.shared.overrides.forceBeatMatch else {
-            AutoMixDebugModel.shared.setForceNote(nil)
-            return TransitionPlanner.plan(outgoing: currentAnalysis, incoming: next.analysis,
-                                          stems: stems, config: config, context: context)
-        }
-        // Forced: take the ledger too. Under the override every admission gate
-        // abstains, so whatever `blocker` names is one of the physical
-        // requirements the panel refuses to fake — which is exactly the sentence
-        // the listener needs when the seam comes out as a crossfade anyway.
-        // The traced overload decides identically; it only costs the ledger,
-        // and only on a seam somebody asked to force.
-        var trace: PlanTrace? = PlanTrace()
-        let planned = TransitionPlanner.plan(
-            outgoing: currentAnalysis, incoming: next.analysis, stems: stems,
-            config: config, context: context, trace: &trace)
-        if case .beatMatched = planned.plan {
-            AutoMixDebugModel.shared.setForceNote(nil)
-        } else {
-            AutoMixDebugModel.shared.setForceNote(
-                trace?.blocker.map { "force requested but impossible: \($0.label) — \($0.detail)" }
-                    ?? "force requested but impossible: no beat-matched plan and no blocking gate")
-        }
-        return planned
+        return TransitionPlanner.plan(outgoing: currentAnalysis, incoming: next.analysis,
+                                     stems: stems, config: config, context: context)
     }
 
     // MARK: - Stem pre-render
@@ -2505,29 +2431,23 @@ final class PlayerService: ObservableObject {
     private var stemPrerenderStable: (signature: TransitionSegment.Signature,
                                       since: TimeInterval)?
 
+    /// One-line signature of a transition segment, for the journal.
+    private static func debugSignature(_ signature: TransitionSegment.Signature) -> String {
+        String(format: "out %.2fs · in %.2fs · overlap %.2fs",
+               signature.outPoint, signature.inPoint, signature.overlapDuration)
+    }
+
     /// Polled from the progress timer: start, abandon or ignore the pre-render
     /// of the armed hand-over. Cheap — a few comparisons — until the moment it
     /// starts the one background job it will ever run for a given seam.
     private func updateStemPrerender() {
-        // Debug A/B: skip the render entirely so the seam is carried by the
-        // live two-deck path, which is the approximation a stem hand-over
-        // exists to beat. `setOverrides` tears down and re-arms when this is
-        // switched on, so a segment armed a moment ago is already gone.
-        if AutoMixDebugModel.shared.overrides.forceLivePath {
-            AutoMixDebugModel.shared.setPrerender(
-                .refused("force live path (debug override)"))
-            return
-        }
         guard transitionArmed, let planned = armedPlan else { return }
         // A hand-over with neither a stem technique nor a score has nothing to
         // pre-render, and the row must say that rather than keep whatever the
         // last seam left there. This is where a refused score lands — the plan
         // it leaves behind is a plain blend, and a plain blend is not a failed
         // render. The reason itself has its own row in the Plan group.
-        guard planned.style.stemTechnique != nil || planned.style.score != nil else {
-            AutoMixDebugModel.shared.setPrerender(.notNeeded)
-            return
-        }
+        guard planned.style.stemTechnique != nil || planned.style.score != nil else { return }
         guard let signature = TransitionSegment.Signature(plan: planned.plan),
               let outgoingURL = currentLocalURL, let next = prefetchedNext
         else { return }
@@ -2573,7 +2493,6 @@ final class PlayerService: ObservableObject {
         if case .refused(_, let refusedRunway) = stemPrerenderState,
            !Self.stemPrerenderRefusalStands(remaining: remaining, runway: refusedRunway) {
             stemPrerenderState = .idle
-            AutoMixDebugModel.shared.setPrerender(.idle)
             PlaybackJournal.note(String(
                 format: "prerender refusal lifted (%.1fs left now, %.1fs needed)",
                 remaining, refusedRunway))
@@ -2591,8 +2510,6 @@ final class PlayerService: ObservableObject {
                 stemPrerenderTask?.cancel()
                 stemPrerenderTask = nil
                 stemPrerenderState = .settled(signature)
-                AutoMixDebugModel.shared.setPrerender(
-                    .abandoned(String(format: "out of runway (%.1fs left)", remaining)))
             }
             return
         case .idle:
@@ -2618,7 +2535,6 @@ final class PlayerService: ObservableObject {
                 let why = String(
                     format: "not enough runway (%.1fs left, %.1fs needed for a %.1fs overlap)",
                     remaining, runway, signature.overlapDuration)
-                AutoMixDebugModel.shared.setPrerender(.refused(why))
                 PlaybackJournal.note("prerender refused \(why)")
                 return
             }
@@ -2637,7 +2553,7 @@ final class PlayerService: ObservableObject {
             planned: planned, outgoingURL: outgoingURL, incomingURL: next.localURL,
             outgoingTrimDB: loudnessTrimDB(for: currentAnalysis),
             incomingTrimDB: loudnessTrimDB(for: next.analysis),
-            masterLimiterActive: AutoMixDebugModel.shared.overrides.enableMasterLimiter,
+            masterLimiterActive: false,
             outgoingAnalysis: currentAnalysis, incomingAnalysis: next.analysis,
             config: plannerConfig)
         let generation = resolveGeneration
@@ -2648,8 +2564,6 @@ final class PlayerService: ObservableObject {
             return try provider(request)
         }
         stemPrerenderState = .running(signature)
-        AutoMixDebugModel.shared.setPrerender(
-            .rendering(Self.debugSignature(signature) + " · whole-mix"))
         stemPrerenderTask = Task { [weak self] in
             // Separation is Metal work and rendering is a synchronous pull
             // loop; both belong off the main actor entirely.
@@ -2667,23 +2581,13 @@ final class PlayerService: ObservableObject {
             }.value
             guard let self, !Task.isCancelled, generation == self.resolveGeneration else { return }
             switch outcome {
-            case .failure(let error):
-                AutoMixDebugModel.shared.setPrerender(
-                    .abandoned(error.localizedDescription))
+            case .failure:
+                break
             case .success(let segment):
                 // The engine rejects it if the seam moved underneath us or the
                 // playhead is already past the splice, and plays the live
                 // hand-over instead — this is a suggestion, not a command.
                 self.engine.armTransitionSegment(segment)
-                // The offer is fire-and-forget, so the outcome is asked for
-                // afterwards — but the engine now says *which* guard declined
-                // rather than leaving the panel to guess, which is how a render
-                // that finished 27 s early came to be reported as a seam that
-                // had moved. One queue hop, once per seam.
-                AutoMixDebugModel.shared.setPrerender(
-                    self.engine.lastSegmentDecline.map {
-                        .refused("engine declined — \($0.explanation)")
-                    } ?? .armed(Self.debugSignature(signature) + " · whole-mix"))
             }
             self.stemPrerenderTask = nil
             self.stemPrerenderState = .settled(signature)
@@ -2722,7 +2626,6 @@ final class PlayerService: ObservableObject {
         stemPrerenderTask = nil
         stemPrerenderState = .idle
         parkedPrerender = nil
-        AutoMixDebugModel.shared.setPrerender(.idle)
     }
 
     /// A render held across a disarm/re-arm pair, waiting to find out whether
@@ -2781,72 +2684,10 @@ final class PlayerService: ObservableObject {
     /// `Config.standard` with the one knob the user can see: the planner's
     /// loudness gate must measure the same thing the decks will play, so the
     /// compensation setting has to reach it.
-    ///
-    /// The debug panel's force override is applied here rather than at the one
-    /// planning call, so the stem pre-render is built against the very config
-    /// the plan was made under. Off — always, on iOS and for anyone who has not
-    /// opened the panel — `plannerConfig` returns exactly what it always did.
     private var plannerConfig: TransitionPlanner.Config {
         var config = TransitionPlanner.Config.standard
         config.loudnessCompensation = loudnessCompensationEnabled
-        return AutoMixDebugOverrides.plannerConfig(
-            config, overrides: AutoMixDebugModel.shared.overrides)
-    }
-
-    /// Flip the debug panel's overrides and re-derive the hand-over that is
-    /// already armed, so a toggle is heard at the *next* seam rather than the
-    /// one after it — flipping and then replaying the same seam is the whole
-    /// point of the switches.
-    ///
-    /// A plain re-plan is enough for the planner knobs: the engine only swaps a
-    /// hand-over that has not started, so it can never cut audio. Turning the
-    /// live path on needs more, because the engine has no un-arm call for a
-    /// pre-rendered segment — the seam is torn down and re-armed instead, the
-    /// same two calls a seek makes.
-    func setOverrides(_ new: AutoMixOverrides) {
-        let old = AutoMixDebugModel.shared.overrides
-        AutoMixDebugModel.shared.writeOverrides(new)
-        // Pure observation: pushed straight through, and deliberately not part
-        // of the re-arm test below — see `needsReArm`.
-        if new.verboseEngineTrace != old.verboseEngineTrace {
-            engine.setVerboseTrace(new.verboseEngineTrace)
-        }
-        // Pushed before the re-arm below, so a segment re-rendered because of
-        // this very flag is rendered under the regime the engine is now in.
-        // The track already on a deck keeps the pad it was loaded with — the
-        // pad is a load-time size, deliberately (see `LoudnessCompensation`),
-        // so the switch takes full effect on the next load, exactly like the
-        // body-level trim it sits beside.
-        if new.enableMasterLimiter != old.enableMasterLimiter {
-            engine.setMasterLimiter(new.enableMasterLimiter)
-        }
-        // Also pure arming arithmetic, and also deliberately not a re-arm: the
-        // pin is read when the *next* segment goes on the render clock, so a
-        // seam already armed keeps the compensation it was armed with — which
-        // is the honest thing for the A/B, since that seam's audio was
-        // scheduled under it.
-        if new.headLatencyCompensationMS != old.headLatencyCompensationMS {
-            engine.setHeadLatencyPin(new.headLatencyCompensationMS)
-        }
-        if new.needsReArm(comparedTo: old), transitionArmed {
-            disarmTransition()
-            armTransitionIfReady()
-        } else {
-            replanArmedTransition()
-        }
-    }
-
-    /// Spill the engine's knob-write ring into a file, on demand — the panel's
-    /// button, for the moment a listener hears something wrong and there is no
-    /// seam or alarm about to dump it for them.
-    func dumpEngineTrace(reason: String = "manual") {
-        engine.dumpEngineTrace(reason: reason)
-    }
-
-    /// The panel's other button: the master path as wired plus eight seconds
-    /// of output on tape, for a listener who hears it wrong *right now*.
-    func captureOutputNow() {
-        engine.captureOutputNow()
+        return config
     }
 
     /// Whether cross-track gain compensation is active right now. AutoMix off
@@ -2942,7 +2783,6 @@ final class PlayerService: ObservableObject {
         engine.replaceTransitionPlan(planned)
         armedPlan = planned
         noteArmedSignature(planned)
-        publishDebugPlan(planned, next: next)
     }
 
     /// The engine crossed the transition midpoint: the incoming deck is now
@@ -2975,13 +2815,6 @@ final class PlayerService: ObservableObject {
             guard let self, let trackID,
                   self.currentTrack?.id == trackID, self.isPlaying else { return }
             self.engine.journalAudioUnitReadback("t+25s")
-            // The "muffled" phase specimen; its bright counterpart is the
-            // engine's own capture at overlap begin. Eight seconds of output is
-            // a ~3 MB CAF on disk *per track*, so it is tied to the trace
-            // switch rather than taken from every listener all the time — the
-            // AU readback lines above are free and stay unconditional.
-            guard AutoMixDebugModel.shared.overrides.verboseEngineTrace else { return }
-            self.engine.captureOutputTap(seconds: 8, label: "t25-\(trackID)")
         }
     }
 
@@ -3057,10 +2890,6 @@ final class PlayerService: ObservableObject {
         autoMixPickCommitted = false
         queueOrderSelector?.beginPick()
         autoMixStaleDeadlineNoted = false
-        // The song that was "next" is now "now"; `schedulePrefetch` (via
-        // transitionCompleted) fills the group in again a moment later.
-        AutoMixDebugModel.shared.clearNext()
-        publishDebugNow()
 
         resolveGeneration += 1
         let generation = resolveGeneration
@@ -3149,314 +2978,6 @@ final class PlayerService: ObservableObject {
     private func persistCurrentLyricsSidecar(audio: URL? = nil) {
         guard let audio = audio ?? currentLocalURL, let lrc = currentLyricLRC else { return }
         Task.detached(priority: .utility) { LyricsSidecar.write(lrc, for: audio) }
-    }
-
-    // MARK: - AutoMix debug panel
-
-    // Everything below only *reads* state this class already keeps, and writes
-    // it into `AutoMixDebugModel`. Nothing here may change playback: the panel
-    // is a mirror, and a mirror that moved the thing it reflects would make the
-    // listening tests it exists for worthless.
-
-    private static func debugSignature(_ signature: TransitionSegment.Signature) -> String {
-        String(format: "out %.2fs · in %.2fs · overlap %.2fs",
-               signature.outPoint, signature.inPoint, signature.overlapDuration)
-    }
-
-    /// A player-level phase. The engine's own `TransitionPhase` lives on its
-    /// audio queue and is not reported, so this is what the *orchestrator*
-    /// believes — which is also what the plan/pre-render groups are keyed to.
-    private func debugPhaseLabel() -> String {
-        guard deckLoaded else { return currentTrack == nil ? "idle" : "no source" }
-        var phase = isBuffering ? "buffering" : (isPlaying ? "playing" : "paused")
-        if transitionArmed { phase += " · handover armed" }
-        return phase
-    }
-
-    private func publishDebugNow() {
-        // One queue hop for both decks, and only while the panel is open — see
-        // `PlaybackEngine.deckGains`. Reading them separately could straddle a
-        // transition tick, which is the exact instant a stuck rate is about to
-        // be explained away.
-        let gains = engine.deckGains()
-        func deck(_ which: Deck, _ snapshot: PlaybackEngine.DeckGainSnapshot)
-            -> AutoMixDebugDeck {
-            AutoMixDebugDeck(
-                role: which == activeDeck
-                    ? (transitionArmed ? "outgoing" : "playing")
-                    : (transitionArmed ? "incoming" : "idle"),
-                rate: snapshot.rate, trimDB: snapshot.trimDB, rideDB: snapshot.rideDB,
-                ratePadDB: snapshot.ratePadDB, inTransition: snapshot.inTransition)
-        }
-        AutoMixDebugModel.shared.setNow(AutoMixDebugNow(
-            title: currentTrack?.name,
-            phase: debugPhaseLabel(),
-            deck: activeDeck.rawValue.uppercased(),
-            position: livePlaybackTime,
-            duration: duration,
-            trimDB: loudnessTrimDB(for: currentAnalysis),
-            analyzed: currentAnalysis != nil,
-            deckA: deck(.a, gains.a),
-            deckB: deck(.b, gains.b)))
-        publishDebugOrder()
-    }
-
-    /// How long a preview scoring pass is reused for while the pick is still
-    /// pending. The table has to be *live* to be worth anything — the whole
-    /// question is "what is it weighing right now" — but a pass costs one
-    /// `TransitionPlanner.plan` per candidate, which is not a thing to run
-    /// five times a second. Two seconds is faster than a listener can read a
-    /// row and slow enough to be free.
-    private static let debugOrderPreviewInterval: TimeInterval = 2
-
-    private var lastDebugOrderPreview: Date = .distantPast
-
-    /// The queue-order group. Only ever called from `publishDebugNow`, which
-    /// only the open panel calls — so the preview pass below cannot cost a
-    /// closed window anything.
-    private func publishDebugOrder() {
-        guard let selector = queueOrderSelector else {
-            AutoMixDebugModel.shared.setOrder(AutoMixDebugOrder(mode: queueOrder.rawValue))
-            return
-        }
-        let remaining = autoMixRemaining()
-        let pool = selector.pool(remaining: remaining)
-        // While the pick is pending, re-score for display. This does not age
-        // anything — `noteRound` is the only thing that moves a counter — so
-        // previewing is free of consequence, and after the commit the table is
-        // the real one, frozen.
-        if autoMixPickPending, currentAnalysis != nil,
-           Date().timeIntervalSince(lastDebugOrderPreview) >= Self.debugOrderPreviewInterval {
-            lastDebugOrderPreview = Date()
-            // A preview pass is one full rank of the pool — the same work the
-            // real pick does, and measured under the same tripwire. It stays on
-            // the main actor because that is where `lastPick` lives and because
-            // one rank measures 0.9 ms in release (13.8 ms in debug) at a
-            // 156-track pool; the throttle above is what keeps it there.
-            let start = ContinuousClock.now
-            _ = selector.pick(
-                outgoing: currentTrack, outgoingAnalysis: currentAnalysis, pool: pool,
-                plannerConfig: plannerConfig,
-                outgoingLyricLineEnds: outgoingLyricTiming(for: currentLocalURL)?.lineEnds ?? [])
-            Self.noteIfSlow("debug-preview", (ContinuousClock.now - start).milliseconds,
-                            detail: "pool=\(pool.count)")
-        }
-        let candidates = selector.lastPick.enumerated().map { index, candidate in
-            AutoMixDebugCandidate(
-                id: candidate.track.id, title: candidate.track.name,
-                tier: candidate.score.tier.label,
-                tempo: candidate.score.tempoAffinity, key: candidate.score.keyAffinity,
-                style: candidate.score.styleAffinity, energy: candidate.score.energyContinuity,
-                aging: candidate.score.aging, samePenalty: candidate.score.sameArtistPenalty,
-                future: candidate.score.futureRichness,
-                total: candidate.score.total, chosen: index == 0)
-        }
-        let state: String
-        if isTrial {
-            state = "stood down — trial fragment (never cached, no analysis possible)"
-        } else if !playNextList.isEmpty {
-            state = "stood down — a manual “play next” is sovereign"
-        } else if autoMixPickCommitted {
-            state = "decided"
-        } else if currentAnalysis == nil {
-            state = "waiting for the playing track's own analysis"
-        } else {
-            state = "choosing"
-        }
-        AutoMixDebugModel.shared.setOrder(AutoMixDebugOrder(
-            mode: queueOrder.rawValue, state: state,
-            poolSize: remaining.count,
-            analyzed: pool.count,
-            rounds: selector.rounds, downloads: selector.downloadsThisPick,
-            downloadBudget: selector.config.maxDownloadsPerPick,
-            lookahead: selector.lookahead.map {
-                "\($0.track.name) — \($0.score.tier.label)"
-            },
-            deadline: duration > 0 ? autoMixDeadline : nil,
-            candidates: candidates))
-    }
-
-    private func publishDebugPlan(_ planned: PlannedTransition, next: PrefetchedNext) {
-        AutoMixDebugModel.shared.setPlan(AutoMixDebugPlan(
-            planned: planned, outgoing: currentAnalysis, incoming: next.analysis))
-        // The sidecar may have landed since the prefetch reported; a re-plan is
-        // the natural moment to re-read it, and it is one `stat`.
-        AutoMixDebugModel.shared.setNextAnalysis(next.analysis, localURL: next.localURL)
-        // A replay is waiting for exactly this: the seam it asked for, planned
-        // with both analyses in hand.
-        serviceSeamReplayIfPending()
-    }
-
-    /// The seam just became audible: freeze what was armed next to what the
-    /// engine says it actually ran, so a listener who heard something odd can
-    /// look afterwards instead of guessing.
-    private func recordDebugSeam(_ outcome: TransitionOutcome) {
-        let planned = armedPlan.map {
-            AutoMixDebugPlan(planned: $0, outgoing: currentAnalysis,
-                             incoming: prefetchedNext?.analysis)
-        }
-        AutoMixDebugModel.shared.recordSeam(AutoMixDebugSeam(
-            from: currentTrack?.name,
-            to: pendingTransitionTrack?.name,
-            // Kept so the pair can be queued up and heard again; both are
-            // cached files by now, so a replay is a queue rebuild and a seek.
-            outgoingTrack: currentTrack,
-            incomingTrack: pendingTransitionTrack,
-            gesture: armedPlan?.style.stemTechnique?.label,
-            overrides: AutoMixDebugModel.shared.overrides.badges,
-            configFingerprint: AutoMixFeedbackLog.configFingerprint(plannerConfig),
-            planned: planned,
-            path: outcome.path.rawValue,
-            executedKind: AutoMixDebugFormat.planKind(outcome.plan),
-            executedOutPoint: outcome.plan.outPoint,
-            executedOverlap: AutoMixDebugFormat.overlap(outcome.plan),
-            fallback: AutoMixDebugFormat.fallback(planned: planned, executed: outcome.plan),
-            prerender: AutoMixDebugModel.shared.currentPrerenderLabel))
-    }
-
-    // MARK: - Debug panel: jump, replay, mark
-
-    /// Why the panel's jump button is unavailable, or nil when it is not.
-    var seamJumpBlocker: String? {
-        guard transitionArmed, let planned = armedPlan else { return "nothing armed" }
-        guard let outPoint = planned.plan.outPoint else {
-            return "gapless — the seam is the end of the track"
-        }
-        guard outPoint > progress else { return "the out point is already behind us" }
-        return nil
-    }
-
-    /// The lead this seam needs, and why — the same computation the button
-    /// performs, exposed so the panel can show it before anyone presses.
-    func seamJumpPlan() -> AutoMixSeamJump.Result? {
-        guard seamJumpBlocker == nil, let planned = armedPlan,
-              let outPoint = planned.plan.outPoint else { return nil }
-        var inputs = AutoMixSeamJump.Inputs(outPoint: outPoint)
-        if case .beatMatched(let p) = planned.plan {
-            inputs.isBeatMatched = true
-            inputs.rampLeadSeconds = p.rampLeadSeconds
-        }
-        // The pad the *outgoing* deck will actually use, straight off the deck
-        // that is carrying the track — it is sized from that track's peak, so
-        // there is no useful constant to substitute.
-        inputs.padDB = engine.deckGains(of: activeDeck).padCeilingDB
-        inputs.segmentArmed = engine.hasArmedSegment
-        // This seam's window, not the flat floor: the jump button exists to land
-        // where every stage still has room, and for a wide overlap the room the
-        // pre-render needs is now the thing that sets the window
-        // (`stemPrerenderLeadWindow`). Landing 60 s out from a seam whose render
-        // wants 75 s is landing inside the runway, which is the one outcome the
-        // button is meant to prevent.
-        inputs.prerenderLead = Self.stemPrerenderLeadWindow(
-            runway: TransitionSegment.Signature(plan: planned.plan).map {
-                Self.stemPrerenderRunway(overlapDuration: $0.overlapDuration,
-                                         sides: Self.stemPrerenderSidesPerSeam)
-            } ?? 0)
-        inputs.prerenderHandoff = TransitionSegmentRenderer.handoff
-        return AutoMixSeamJump.compute(inputs)
-    }
-
-    /// Seek to the latest position that still leaves every stage of the
-    /// pipeline room to do its work. Goes through the ordinary `seek`, which
-    /// re-validates the armed hand-over against the new playhead — a jump must
-    /// not be a second, private path into the transition machinery.
-    func jumpToArmedSeam() {
-        guard let jump = seamJumpPlan() else { return }
-        seek(to: jump.target)
-    }
-
-    /// Set while a replay is waiting for its rebuilt queue to arm a hand-over.
-    /// One-shot: cleared by the jump it triggers, and by any track change.
-    private var pendingSeamReplay = false
-
-    /// Why the panel cannot replay this seam, or nil when it can.
-    func seamReplayBlocker(_ seam: AutoMixDebugSeam) -> String? {
-        guard seam.outgoingTrack != nil, seam.incomingTrack != nil else {
-            return "this seam was recorded without its tracks"
-        }
-        return nil
-    }
-
-    /// Queue the recorded pair again and jump to just before the seam, so the
-    /// same hand-over runs a second time.
-    ///
-    /// The plan is **re-derived, not replayed**: both analyses are cached, so
-    /// the planner should reach the same decision, and the panel badges the
-    /// difference if it does not. Replaying a frozen plan would hide exactly
-    /// the thing an A/B is trying to see — that a toggle changed the decision.
-    ///
-    /// The queue is rebuilt as an ad-hoc two-track list, which replaces
-    /// whatever was playing (personal FM included). That is the honest cost of
-    /// the feature and the panel says so.
-    func replaySeam(_ seam: AutoMixDebugSeam) {
-        guard seamReplayBlocker(seam) == nil,
-              let outgoing = seam.outgoingTrack, let incoming = seam.incomingTrack
-        else { return }
-        AutoMixDebugModel.shared.setReplayDiff(nil)
-        replayTarget = seam
-        play(tracks: [outgoing, incoming], source: .none, startAt: outgoing)
-        // Set after `play`, which runs `startPlaying` and clears it.
-        pendingSeamReplay = true
-    }
-
-    /// The seam a pending replay is trying to reproduce, for the diff badge.
-    private var replayTarget: AutoMixDebugSeam?
-
-    /// Called from `publishDebugPlan`: a replay waits for the *upgraded* plan,
-    /// not the first degraded one, because the outgoing analysis lands a beat
-    /// after playback starts and the seam is only real once it has.
-    private func serviceSeamReplayIfPending() {
-        guard pendingSeamReplay, currentAnalysis != nil, seamJumpBlocker == nil
-        else { return }
-        pendingSeamReplay = false
-        if let target = replayTarget?.planned, let planned = armedPlan {
-            AutoMixDebugModel.shared.setReplayDiff(
-                AutoMixDebugFormat.fallback(planned: target, executed: planned.plan))
-        }
-        replayTarget = nil
-        // Off this turn of the loop: we are inside `armTransitionIfReady`, and
-        // `seek` disarms and re-arms — doing that to the frame we are standing
-        // in would work, but only by accident.
-        Task { @MainActor [weak self] in
-            guard let self, let jump = self.seamJumpPlan() else { return }
-            self.seek(to: jump.target)
-        }
-    }
-
-    /// Append a listening verdict to the feedback corpus. `seam` nil marks the
-    /// hand-over that is armed right now, which has no executed side yet.
-    @discardableResult
-    func markSeam(verdict: AutoMixFeedbackEntry.Verdict, note: String?,
-                  seam: AutoMixDebugSeam?) -> Bool {
-        let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let armed = armedPlan.map {
-            AutoMixDebugPlan(planned: $0, outgoing: currentAnalysis,
-                             incoming: prefetchedNext?.analysis)
-        }
-        let entry = AutoMixFeedbackEntry(
-            at: seam?.at ?? Date(),
-            verdict: verdict,
-            note: (trimmed?.isEmpty ?? true) ? nil : trimmed,
-            outgoing: (seam?.outgoingTrack ?? currentTrack)
-                .map { .init(id: $0.id, title: $0.name) },
-            incoming: (seam?.incomingTrack ?? pendingTransitionTrack)
-                .map { .init(id: $0.id, title: $0.name) },
-            planned: (seam?.planned ?? armed).map(AutoMixFeedbackEntry.PlanRef.init),
-            executed: seam.map {
-                .init(kind: $0.executedKind, outPoint: $0.executedOutPoint,
-                      overlap: $0.executedOverlap)
-            },
-            gesture: seam?.gesture ?? armedPlan?.style.stemTechnique?.label,
-            intent: seam?.planned?.intentClass ?? armed?.intentClass,
-            path: seam?.path,
-            overrides: seam?.overrides ?? AutoMixDebugModel.shared.overrides.badges,
-            config: seam.map { $0.configFingerprint.isEmpty
-                ? AutoMixFeedbackLog.configFingerprint(plannerConfig)
-                : $0.configFingerprint }
-                ?? AutoMixFeedbackLog.configFingerprint(plannerConfig))
-        guard AutoMixFeedbackLog.append(entry) else { return false }
-        AutoMixDebugModel.shared.countMark()
-        return true
     }
 
     // MARK: - Offline playback

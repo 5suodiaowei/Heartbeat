@@ -2,7 +2,7 @@ import Foundation
 
 /// How the player page volume slider behaves.
 ///
-/// Mirrors MeloX's `PlayerVolumeControlMode`: the slider either drives the
+/// Mirrors `PlayerVolumeControlMode`: the slider either drives the
 /// system volume (the same volume the device buttons control), an app volume
 /// that is independent of the system volume, or is not shown at all.
 enum PlaybackVolumeControlMode: String, CaseIterable, Identifiable {

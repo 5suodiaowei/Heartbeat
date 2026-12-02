@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Adapted from MeloX a41ea0e1 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
+// Adapted from upstream a41ea0e1 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
 #if os(iOS) || CODA_STREAMING_TESTS
 @preconcurrency import AVFoundation
 
@@ -28,7 +28,10 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     private var source: URL?
     private var finishedPosition: TimeInterval?
     private var currentEntryID: AudioEntryId?
-    private var initialSeek: TimeInterval?
+    /// A seek stashed while its song was still loading, bound to the load it
+    /// was requested for (`itemID` is fresh per load): if that song fails
+    /// and another loads, the stash must not land on the new song.
+    private var initialSeek: (target: TimeInterval, itemID: UUID?)?
     private var isSeeking = false
     private var wantsPlayback = false
     private var playbackRate: Float = 1
@@ -62,6 +65,14 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         get { state == .playing ? playbackRate : 0 }
         set {
             if newValue == 0 { pause() }
+            else if newValue == playbackRate, state == .playing {
+                // Already playing at this rate: skip the redundant player
+                // write and the play() re-entry (resume + logging). The
+                // envelope sets rate every step, so without this the fade
+                // re-enters play() 20×/s for a rate that never moved.
+                // A paused deck still falls through to play() below.
+                return
+            }
             else {
                 playbackRate = newValue
                 player?.rate = newValue
@@ -72,6 +83,10 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     var volume: Float {
         get { outputVolume }
         set {
+            // Skip the redundant mixer write when already at this volume:
+            // the envelope sets volume every step, and the flat ends of
+            // the fade (0 / 1) would otherwise rewrite the same gain.
+            if newValue == outputVolume, isReady { return }
             outputVolume = newValue
             if isReady { player?.volume = newValue }
         }
@@ -84,16 +99,10 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         equalizer.update(configuration: configuration)
     }
 
-    // 智能混音恢复的 3 段 EQ：过渡包络用的低/中/高增益（MeloX 的 deck 同名方法）。
-    func setAutoMixEqualizer(lowGain: Float, midGain: Float, highGain: Float) {
-        equalizer.setAutoMixGains(low: lowGain, mid: midGain, high: highGain)
-    }
-    func resetAutoMixEqualizer() { setAutoMixEqualizer(lowGain: 0, midGain: 0, highGain: 0) }
-
     /// Put the playback rate back to 1 without starting playback. The
     /// `rate` setter calls `play()`, which must not run here: cancelling
-    /// a smart fade (pause / seek / AutoMix-off) must leave a paused deck
-    /// paused, and the swap must not re-trigger playback.
+    /// a fade (pause / seek) must leave a paused deck paused, and the
+    /// swap must not re-trigger playback.
     func resetRate() {
         playbackRate = 1
         player?.rate = 1
@@ -107,7 +116,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         itemIdentifier = identifier
         self.source = source
         wantsPlayback = autoplay
-        initialSeek = max(startAt, 0)
+        initialSeek = (target: max(startAt, 0), itemID: id)
         isSeeking = true
         transition(to: .loading)
         let format = await AudioPlaybackFormat.load(from: source)
@@ -123,7 +132,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         player.delegate = self
         // Pick up any curve change since the deck was built, then put the EQ
         // nodes on this player before it starts rendering (same spot as
-        // MeloX's deck).
+        // deck).
         equalizer.update(configuration: SettingsManager.shared.equalizer.configuration)
         equalizer.attach(to: player)
         if let sampleSink {
@@ -159,13 +168,21 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     }
 
     func seek(to seconds: TimeInterval) {
-        guard let player else { initialSeek = max(seconds, 0); return }
+        guard let player else { initialSeek = (target: max(seconds, 0), itemID: itemID); return }
+        if currentEntryID == nil, player.state != .stopped {
+            // The player exists but its entry has not started yet (still
+            // loading): AudioPlayer.seek would silently drop this seek, so
+            // stash it — audioPlayerDidStartPlaying applies it once the
+            // entry is installed.
+            initialSeek = (target: max(seconds, 0), itemID: itemID)
+            return
+        }
         isSeeking = true
         finishedPosition = nil
         player.volume = 0
         transition(to: .loading)
         if player.state == .stopped, let source {
-            initialSeek = max(seconds, 0)
+            initialSeek = (target: max(seconds, 0), itemID: itemID)
             currentEntryID = nil
             player.play(url: source)
             return
@@ -188,8 +205,6 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         wantsPlayback = false
         playbackRate = 1
         error = nil
-        // 智能混音恢复的 3 段 EQ：清掉过渡残留的包络增益（和 MeloX 的 deck.clear 一致）。
-        resetAutoMixEqualizer()
         loadContinuation?.resume(returning: false)
         loadContinuation = nil
         transition(to: .idle)
@@ -204,9 +219,13 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     func audioPlayerDidStartPlaying(player: AudioPlayer, with entryId: AudioEntryId) {
         guard player === self.player else { return }
         currentEntryID = entryId
-        guard let target = initialSeek else { return }
+        guard let stashed = initialSeek else { return }
         initialSeek = nil
-        player.seek(to: target)
+        // Only apply a stashed seek to the load it was requested for. A
+        // load that failed (or was superseded) must not hand its seek to
+        // whatever song loads next.
+        guard let stashedItemID = stashed.itemID, stashedItemID == itemID else { return }
+        player.seek(to: stashed.target)
     }
 
     func audioPlayerStateChanged(player: AudioPlayer,

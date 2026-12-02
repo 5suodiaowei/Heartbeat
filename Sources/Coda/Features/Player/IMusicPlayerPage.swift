@@ -5,12 +5,11 @@ import MediaPlayer
 import SwiftUI
 import UIKit
 
-// MARK: - iMusic player page, ported 1:1 (layout, controls, animations)
+// MARK: - player page, ported 1:1 (layout, controls, animations)
 //
-// Source: DreamDZL/iMusic, platforms/ios/Sources/Kumone/Features/Player/NowPlayingView.swift
 // (appleMusicCompactLayout and its dependencies). Wired to Coda's PlayerService.
 // The quality picker is a system Menu on the scrubber pill, like Coda's
-// NowPlayingQualityControl (the old iMusic full-screen sheet is gone).
+// NowPlayingQualityControl (the old full-screen sheet is gone).
 // iOS 16 compatible: haptics use UIImpactFeedbackGenerator, symbol effects use
 // Coda's PlayerSymbolTransition / PlayerSymbolBounce modifiers.
 
@@ -36,7 +35,7 @@ enum IMusicPressMotion {
     static let release = Animation.spring(response: 0.42, dampingFraction: 0.62)
 }
 
-/// Light impact haptics. iMusic uses `.sensoryFeedback` (iOS 17+); Coda
+/// Light impact haptics. uses `.sensoryFeedback` (iOS 17+); Coda
 /// targets iOS 16, so the generator is used directly.
 enum IMusicHaptics {
     static func lightImpact() {
@@ -69,26 +68,26 @@ extension ButtonStyle where Self == IMusicTransportButtonStyle {
     static var imusicPlayerTransport: IMusicTransportButtonStyle { IMusicTransportButtonStyle() }
 }
 
-// MARK: - PlayerService adapters (iMusic API surface, backed by Coda)
+// MARK: - PlayerService adapters (API surface, backed by Coda)
 
 extension PlayerService {
-    /// Currently requested quality tier (iMusic's `currentQuality`).
+    /// Currently requested quality tier (the `currentQuality`).
     var imusicCurrentQuality: AudioQuality { SettingsManager.shared.audioQuality }
 
-    /// LX-style identifier of the requested tier (iMusic's `requestedQuality`).
+    /// LX-style identifier of the requested tier (the `requestedQuality`).
     var imusicRequestedQuality: String? { SettingsManager.shared.audioQuality.lxType }
 
     /// Coda has no separate resolving flag; buffering is the equivalent state
     /// for the quality badge ("检测中").
     var imusicIsResolvingSource: Bool { isBuffering }
 
-    /// Switch the current track to the given quality (iMusic's `selectQuality`).
+    /// Switch the current track to the given quality (the `selectQuality`).
     func imusicSelectQuality(_ quality: AudioQuality) {
         Task { await switchAudioQuality(to: quality, alwaysHighest: false) }
     }
 
     /// Tiers the current source advertises for the current track
-    /// (iMusic's `availableQualitiesForCurrentTrack`). Same sources as
+    /// (the `availableQualitiesForCurrentTrack`). Same sources as
     /// NowPlayingQualityControl: the serving unblock source, else NetEase.
     /// Returns the options with their unified titles (measured bitrate,
     /// e.g. "无损 · 约 792 kbps") so the portrait menu shows exactly the
@@ -303,13 +302,13 @@ enum IMusicPlaybackPositionPolicy {
     }
 }
 
-// MARK: - Main layout (iMusic appleMusicCompactLayout, portrait iPhone)
+// MARK: - Main layout (appleMusicCompactLayout, portrait iPhone)
 
-/// iMusic's Apple Music-style player page, wired to Coda's PlayerService.
+/// The Apple Music-style player page, wired to Coda's PlayerService.
 /// Portrait iPhone only; iPad/macOS keep Coda's own layouts.
 /// The "…" menu is Coda's `NowPlayingTrackMoreMenu` (kept as-is per the
-/// user's instruction), not iMusic's menu. The quality picker sheet is
-/// iMusic's `QualityPickerSheet` (kept as-is).
+/// user's instruction), not the menu. The quality picker sheet is
+/// The `QualityPickerSheet` (kept as-is).
 struct IMusicPlayerPage: View {
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var lyricsCursor = PlayerService.shared.lyricsCursor
@@ -323,6 +322,39 @@ struct IMusicPlayerPage: View {
 
     @State private var artworkImage: PlatformImage?
     @State private var artworkSourceKey: String?
+    /// Track id the current artworkImage was loaded for. loadArtwork only
+    /// sets the image/key for the track it loaded, so this — not the
+    /// image's mere presence — proves the cover on screen belongs to the
+    /// current song (the search-fallback cover's URL differs from the
+    /// track's own picUrl, so the URL alone can't prove it).
+    @State private var artworkTrackID: Int?
+    /// Track ids whose cover search already came back empty (no
+    /// artist-matching hit, or the hit had no cover). A coverless song
+    /// used to re-search on every play, so a miss is remembered for
+    /// the life of this page instead of hitting the network again.
+    @State private var artworkNotFoundTrackIDs: Set<Int> = []
+    /// MeloX-style cover pop: 1.0 → 1.055 → 1.0 when a song starts playing.
+    /// Multiplies the paused/playing base scale (0.74 / 1.0); reset to 1
+    /// only when a pop is actually about to run (inside
+    /// animateArtworkBounce, after its guard) so a new pop never starts
+    /// mid-overshoot — never on pause, where the pause spring owns the
+    /// settle back to 1.
+    @State private var artworkBounceScale: CGFloat = 1
+    /// `.task(id:)` needs an Equatable id and tuples don't conform, so
+    /// the bounce trigger is a named struct (same pattern as
+    /// AccountIdentity in ListenTogetherAppCoordination.swift).
+    /// artworkTrackID is in the key on purpose: same-album consecutive
+    /// songs share the cover URL, so when loadArtwork's early return
+    /// records the new track id, the key change re-fires the task and
+    /// the pop fires — before this, whether it popped depended on
+    /// whether loadArtwork or the bounce task ran first.
+    private struct ArtworkBounceTrigger: Equatable {
+        let trackID: Int?
+        let artworkTrackID: Int?
+        let isPlaying: Bool
+        let isArtworkPage: Bool
+        let artworkSourceKey: String?
+    }
     @State private var activeIndex: Int?
     @State private var lyricLineFrames = IMusicLyricLineFrameStore()
     @State private var lyricViewportFrame: CGRect = .zero
@@ -341,6 +373,13 @@ struct IMusicPlayerPage: View {
     // scheduleLyricsRecenter).
     @State private var lyricRecenterRevision: UInt = 0
     @State private var lyricRecenterTask: Task<Void, Never>?
+    /// When the current deck hide/show spring ends. The deck flip runs a
+    /// 0.48s spring that glides the lyrics (the headroom spacer animates
+    /// with it); a line-change scroll landing inside that window snapshots
+    /// the mid-glide layout and fights the glide, so line changes defer
+    /// their scroll until the spring has settled (the recenter scheduled
+    /// with the flip settles the line at ~1.2s).
+    @State private var deckTransitionUntil: Date?
     @State private var isUserScrolling = false
     @State private var isLyricsDragActive = false
     @State private var resumeTask: Task<Void, Never>?
@@ -358,10 +397,23 @@ struct IMusicPlayerPage: View {
     /// When the current Menu opened. The Menu close signal is not
     /// reliable (Menu content has no teardown lifecycle — see
     /// MenuLifetimeObserver), so the flag can latch true after a
-    /// tap-outside dismissal; the auto-hide treats a flag older than
-    /// the stale-menu bound as a missed close instead of holding the
-    /// controls forever.
+    /// tap-outside dismissal. A stale flag is cleared two ways: by a
+    /// real page interaction (clearStaleMenuFlagOnInteraction), which
+    /// can only happen once the menu is actually closed — an open menu
+    /// intercepts every touch to the page — and by the 15s backstop in
+    /// scheduleLyricsControlsAutoHide, which presumes a flag that old
+    /// belongs to a menu dismissed without a signal. The backstop can
+    /// clear a menu genuinely open past 15s (controls may then hide
+    /// underneath it); that trade-off beats the controls never hiding
+    /// after a tap-outside dismissal.
     @State private var playerMenuOpenedAt: Date?
+    /// Last movement of a drag on the bottom deck. The deck drag
+    /// cancels the auto-hide task in onChanged and only re-schedules
+    /// it in onEnded, so a cancelled/interrupted drag leaves the
+    /// timer dead. The auto-hide instead treats a recent stamp as
+    /// "drag in progress" and re-arms itself; a cancelled drag stamps
+    /// nothing more, so the stamp goes stale and the hide proceeds.
+    @State private var deckDragUpdatedAt: Date?
     @State private var showAddToPlaylist = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .largeTitle) private var lyricFontSize: CGFloat = 34
@@ -385,6 +437,7 @@ struct IMusicPlayerPage: View {
         }
         _artworkImage = State(initialValue: seededImage)
         _artworkSourceKey = State(initialValue: seededImage == nil ? nil : player.currentTrack?.album.picUrl)
+        _artworkTrackID = State(initialValue: seededImage == nil ? nil : player.currentTrack?.id)
     }
 
     var body: some View {
@@ -397,7 +450,7 @@ struct IMusicPlayerPage: View {
         }
         .preferredColorScheme(settings.appearance.preferredColorScheme)
         .background(IMusicFrameRateAnchor(lease: motionFrameRate).frame(width: 0, height: 0))
-        .keepsScreenAwake(keepsScreenAwake)
+        .keepsScreenAwake(keepsScreenAwake, id: "imusicPlayer")
         .task(id: player.currentTrack.map { "\($0.id)|\($0.album.picUrl ?? "")" }) {
             await loadArtwork()
         }
@@ -415,7 +468,11 @@ struct IMusicPlayerPage: View {
                 // observer's deinit doesn't fire), so the controls stayed
                 // up forever after one menu open. The task keeps its
                 // countdown and re-arms itself at wake-up while a menu
-                // is up; the stale-menu bound is the backstop.
+                // is up; a latched flag is cleared by the next real page
+                // interaction (clearStaleMenuFlagOnInteraction) or by
+                // the 15s backstop in scheduleLyricsControlsAutoHide,
+                // which presumes a flag that old belongs to a menu
+                // dismissed without a signal.
                 playerMenuOpenedAt = Date()
                 // And hold the display at full refresh for the menu's
                 // entrance animation, like the page switch and tap-to-show
@@ -490,11 +547,29 @@ struct IMusicPlayerPage: View {
         }
     }
 
+    /// A search hit is the same song only when the name matches AND at
+    /// least one artist matches (trimmed, case-insensitive). Name alone
+    /// collides across artists — a different artist's same-named song
+    /// used to supply this song's cover. When the track itself carries
+    /// no artist, there is nothing to check against, so the name alone
+    /// decides.
+    private func isSameSong(_ candidate: Track, as track: Track) -> Bool {
+        guard candidate.name == track.name else { return false }
+        let wanted = Set(track.artists.map { $0.name.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty })
+        guard !wanted.isEmpty else { return true }
+        let found = Set(candidate.artists.map { $0.name.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty })
+        return !wanted.isDisjoint(with: found)
+    }
+
     private func loadArtwork() async {
         guard !Task.isCancelled else { return }
         if artworkImage != nil,
            artworkSourceKey == player.currentTrack?.album.picUrl,
            artworkSourceKey != nil {
+            // Cover already on screen for this track (same-album
+            // consecutive songs share the URL): record the track so the
+            // bounce guard knows this cover is current, not stale.
+            artworkTrackID = player.currentTrack?.id
             return
         }
         guard let track = player.currentTrack else {
@@ -502,14 +577,33 @@ struct IMusicPlayerPage: View {
             return
         }
         let trackID = track.id
-        var urlString = track.album.picUrl
+        // An empty picUrl is no cover, same as a missing one: don't hand
+        // "" to the image loader, search for the cover instead.
+        var urlString = track.album.picUrl.flatMap { $0.isEmpty ? nil : $0 }
         if urlString == nil {
+            if artworkNotFoundTrackIDs.contains(trackID) {
+                // Already searched for this song and found nothing: don't
+                // hit the network again, just clear the previous song's
+                // cover so it isn't left on screen for this song.
+                guard !Task.isCancelled, player.currentTrack?.id == trackID else { return }
+                setArtwork(nil)
+                return
+            }
             let query = [track.name, track.artistNames].filter { !$0.isEmpty }.joined(separator: " ")
             let result = try? await NeteaseAPI.search(query, type: .songs, limit: 6)
             guard !Task.isCancelled, player.currentTrack?.id == trackID else { return }
-            if let result,
-               let match = result.songs?.first(where: { $0.name == track.name }) ?? result.songs?.first {
-                urlString = match.album.picUrl
+            if let result {
+                if let match = result.songs?.first(where: { isSameSong($0, as: track) }),
+                   let cover = match.album.picUrl, !cover.isEmpty {
+                    urlString = cover
+                } else {
+                    // The search answered but no hit is this song (or the
+                    // hit has no cover): remember the miss so the next
+                    // play doesn't search again. A failed search
+                    // (result == nil) is NOT cached — that may be a
+                    // transient network error, so it retries next play.
+                    artworkNotFoundTrackIDs.insert(trackID)
+                }
             }
         }
         guard let urlString, let url = urlString.resizedImageURL(768) else {
@@ -524,6 +618,7 @@ struct IMusicPlayerPage: View {
             guard !Task.isCancelled, player.currentTrack?.id == trackID else { return }
             setArtwork(prepared)
             artworkSourceKey = urlString
+            artworkTrackID = trackID
         } else {
             guard player.currentTrack?.id == trackID else { return }
             setArtwork(nil)
@@ -531,13 +626,119 @@ struct IMusicPlayerPage: View {
     }
 
     private func setArtwork(_ image: PlatformImage?) {
-        if image == nil { artworkSourceKey = nil }
+        if image == nil { artworkSourceKey = nil; artworkTrackID = nil }
         guard image !== artworkImage else { return }
         if reduceMotion {
             artworkImage = image
         } else {
             withAnimation(.easeInOut(duration: 0.35)) { artworkImage = image }
         }
+    }
+
+    /// MeloX's next-song cover pop, ported 1:1 in shape: when a song starts
+    /// playing the cover springs to 1.055 (easeOut 0.17s) and settles back
+    /// to 1.0 (spring 0.42s, bounce 0.24).
+    ///
+    /// Trigger (MeloX ground truth, NowPlayingPortraitArtwork.swift):
+    /// MeloX fires on `shouldBounce = isArtworkPage && isPlaying`, and its
+    /// isPlaying goes false while loading (PlayerStore.bindEngine: .loading
+    /// → isPlaying = false, .playing → true), so a song change flips the
+    /// trigger false → true and the pop fires when the new song actually
+    /// starts playing. Heartbeat's isPlaying does NOT dip — loading counts
+    /// as playing (PlayerServiceIOS: isPlaying = .playing || .loading) —
+    /// so the same trigger would never fire on next/previous/auto-advance
+    /// here. The task is therefore keyed on the track id AND on the cover
+    /// actually arriving (artworkSourceKey): a track change alone fires
+    /// too early, while the old cover is still on screen, so the guard
+    /// below refuses until the new cover is set, and the key change on
+    /// arrival re-fires the pop onto the new cover. Same-album
+    /// consecutive songs share the cover URL, so the key also carries
+    /// artworkTrackID: loadArtwork's early return records the new track
+    /// id on the (same, already current) cover, and that key change
+    /// re-fires the pop no matter which of the two tasks ran first.
+    /// Respects reduce motion and never pops the
+    /// placeholder: the guard requires a real cover loaded for the
+    /// current track (artworkTrackID), so a first song with an uncached
+    /// cover pops when its cover lands, and a coverless song never pops.
+    private func animateArtworkBounce() async {
+        guard player.isPlaying,
+              isArtworkPage,
+              artworkImage != nil,
+              artworkTrackID == player.currentTrack?.id,
+              !reduceMotion else {
+            // No pop, no reset. The key includes isPlaying, so pausing
+            // re-fires this task — and the old task's cancel path plus
+            // the isPlaying onChange below already settle the scale to 1
+            // on the pause spring. Resetting here, unanimated, would
+            // snap the cover ~5.5% against that spring. A cancelled
+            // in-flight pop is settled by settleArtworkBounceAfterCancel,
+            // so the pop path below can safely reset from 1.
+            return
+        }
+        // The pop is actually going to run: start it from 1, never
+        // mid-overshoot of the previous pop.
+        artworkBounceScale = 1
+
+        await Task.yield()
+        guard !Task.isCancelled else {
+            settleArtworkBounceAfterCancel()
+            return
+        }
+        withAnimation(.easeOut(duration: 0.17)) {
+            artworkBounceScale = 1.055
+        }
+
+        do {
+            try await Task.sleep(for: .milliseconds(170))
+        } catch {
+            settleArtworkBounceAfterCancel()
+            return
+        }
+
+        guard !Task.isCancelled else {
+            settleArtworkBounceAfterCancel()
+            return
+        }
+        if #available(iOS 17, *) {
+            // .spring(duration:bounce:) is iOS 17-only; the file builds
+            // for iOS 16, so this needs the availability gate. (MeloX
+            // uses the iOS 17 spring unguarded — there is no guard
+            // pattern to copy from it.)
+            withAnimation(.spring(duration: 0.42, bounce: 0.24)) {
+                artworkBounceScale = 1
+            }
+        } else {
+            // iOS 16 fallback: the response/dampingFraction form is
+            // iOS 13+ (same form as artworkPlay/artworkPause above).
+            // dampingFraction 0.76 matches the existing iOS 16 fallback
+            // in NowPlayingPortraitArtwork.swift.
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.76)) {
+                artworkBounceScale = 1
+            }
+        }
+    }
+
+    /// Settles a cancelled bounce back to 1 without a jump. A pause
+    /// cancels the bounce task mid-flight; snapping to 1 would jump the
+    /// cover against the 0.74 pause scale animating at the same time, so
+    /// a paused cancel rides the same pause spring down with it. A
+    /// track-change cancel needs no animation — the new task resets to 1
+    /// and re-fires the pop itself.
+    private func settleArtworkBounceAfterCancel() {
+        if player.isPlaying {
+            artworkBounceScale = 1
+        } else {
+            withAnimation(reduceMotion ? nil : IMusicMotion.artworkPause) {
+                artworkBounceScale = 1
+            }
+        }
+    }
+
+    /// True while the main (large) cover page is up, MeloX's isArtworkPage:
+    /// the song page, not the lyrics or queue page (whose 56pt header
+    /// artwork never bounces).
+    private var isArtworkPage: Bool {
+        !showLyricsOnMobile && !queuePageVisible
     }
 
     // MARK: - Compact layout
@@ -606,6 +807,10 @@ struct IMusicPlayerPage: View {
                         anchorsCollapse: true
                     )
                     .scaleEffect(rect.width > 120 && !player.isPlaying && settings.shrinksPausedArtwork ? 0.74 : 1)
+                    // Only the main cover bounces: the 56pt lyrics/queue
+                    // header uses this same overlay view at a small size,
+                    // and a pop there would look like a glitch.
+                    .scaleEffect(rect.width > 120 ? artworkBounceScale : 1)
                     .animation(reduceMotion ? nil : (player.isPlaying ? IMusicMotion.artworkPlay : IMusicMotion.artworkPause), value: player.isPlaying)
                     .position(x: rect.midX, y: rect.midY)
                     .animation(portraitArtworkRect == .zero ? nil : pageAnimation, value: rect)
@@ -624,6 +829,27 @@ struct IMusicPlayerPage: View {
                     .onChange(of: resolvedRect) { next in
                         guard let next else { return }
                         portraitArtworkRect = next
+                    }
+                    .task(id: ArtworkBounceTrigger(
+                        trackID: player.currentTrack?.id,
+                        artworkTrackID: artworkTrackID,
+                        isPlaying: player.isPlaying,
+                        isArtworkPage: isArtworkPage,
+                        artworkSourceKey: artworkSourceKey
+                    )) {
+                        await animateArtworkBounce()
+                    }
+                    .onChange(of: player.isPlaying) { isPlaying in
+                        // Pausing mid-bounce: settle the pop to 1 on the
+                        // same pause spring as the 0.74 base scale, so the
+                        // cover doesn't jump when the bounce task is
+                        // cancelled (its own cancel path settles the same
+                        // way; both target 1, so whichever runs second is
+                        // a no-op).
+                        guard !isPlaying else { return }
+                        withAnimation(reduceMotion ? nil : IMusicMotion.artworkPause) {
+                            artworkBounceScale = 1
+                        }
                     }
                 }
             }
@@ -755,6 +981,14 @@ struct IMusicPlayerPage: View {
                     }
                 }
             }
+            // Same full-refresh lease as the lyrics drag: the queue scrolls
+            // over the same 30 Hz background, and nothing else asks for
+            // full rate while it moves. Simultaneous so row taps still work.
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 8)
+                    .onChanged { _ in motionFrameRate.request() }
+                    .onEnded { _ in motionFrameRate.request(duration: 2) }
+            )
             .accessibilityIdentifier("nowPlayingQueueScrollView")
         }
         .foregroundStyle(.white)
@@ -808,12 +1042,22 @@ struct IMusicPlayerPage: View {
                 }
                 .frame(height: playbackControlsHeight)
                 .simultaneousGesture(TapGesture().onEnded {
+                    clearStaleMenuFlagOnInteraction()
                     if showLyricsOnMobile { scheduleLyricsControlsAutoHide() }
                 })
                 .simultaneousGesture(DragGesture(minimumDistance: 8)
                     .onChanged { _ in
                         guard showLyricsOnMobile else { return }
-                        lyricsControlsTask?.cancel()
+                        clearStaleMenuFlagOnInteraction()
+                        // Stamp the drag: the auto-hide treats a recent
+                        // stamp as "drag in progress" and re-arms itself,
+                        // so a drag cancelled without onEnded can't leave
+                        // the timer dead (see scheduleLyricsControlsAutoHide).
+                        // Re-schedule instead of bare-cancelling: a bare
+                        // cancel leaves no task alive to notice the stamp
+                        // going stale, which is exactly how the timer died.
+                        deckDragUpdatedAt = Date()
+                        scheduleLyricsControlsAutoHide()
                         if isUserScrolling {
                             isUserScrolling = false
                             resumeTask?.cancel()
@@ -920,6 +1164,7 @@ struct IMusicPlayerPage: View {
             .accessibilityAction(named: Text("显示播放控制")) { revealLyricsControls() }
             .simultaneousGesture(SpatialTapGesture(coordinateSpace: .named("lyricsPage"))
                 .onEnded { value in
+                    clearStaleMenuFlagOnInteraction()
                     if let revealRegionHeight,
                        IMusicPresentationMetrics.isLyricsControlsRevealTap(
                            locationY: value.location.y,
@@ -936,15 +1181,25 @@ struct IMusicPlayerPage: View {
                           line.time.isFinite else { return }
                     resumeTask?.cancel()
                     isUserScrolling = false
-                    player.seek(to: line.time)
+                    // Same basis as the Coda column and the Panels list:
+                    // the displayed lines are shifted by the lyric
+                    // fine-tune offset, so seeking to the raw line time
+                    // lands late/early by that offset.
+                    player.seek(to: line.time - player.lyricsTimeOffset)
                     if lyricsControlsVisible { scheduleLyricsControlsAutoHide() }
                 })
         }
     }
 
+    /// True while the deck hide/show spring is still running.
+    private var isDeckTransitioning: Bool {
+        deckTransitionUntil.map { Date() < $0 } ?? false
+    }
+
     private func revealLyricsControls() {
         guard showLyricsOnMobile else { return }
         motionFrameRate.request()
+        deckTransitionUntil = Date().addingTimeInterval(0.55)
         withAnimation(pageAnimation) {
             lyricsControlsVisible = true
         }
@@ -952,11 +1207,51 @@ struct IMusicPlayerPage: View {
         scheduleLyricsControlsAutoHide()
     }
 
+    /// Clears a latched menu flag, but only on a real page interaction:
+    /// an open menu intercepts every touch, so a tap or drag reaching
+    /// the page proves the menu is actually closed. Called from the
+    /// lyrics-page tap/drag and the deck tap/drag handlers. Clearing
+    /// the flag fires the isPlayerMenuOpen onChange below, which
+    /// resumes the normal 3s auto-hide. A flag younger than the stale
+    /// bound is left alone — the menu may genuinely still be open and
+    /// its own close signal will clear it.
+    private func clearStaleMenuFlagOnInteraction() {
+        guard isPlayerMenuOpen,
+              let openedAt = playerMenuOpenedAt,
+              Date().timeIntervalSince(openedAt) > 15 else { return }
+        isPlayerMenuOpen = false
+        playerMenuOpenedAt = nil
+    }
+
     private func scheduleLyricsControlsAutoHide() {
         lyricsControlsTask?.cancel()
         lyricsControlsTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled, showLyricsOnMobile, !queuePageVisible, !isLyricsDragActive else { return }
+            guard !Task.isCancelled else { return }
+            // Off the lyrics page: nothing to hide, and setLyricsPage
+            // re-arms the timer when the user comes back.
+            guard showLyricsOnMobile else { return }
+            // Transient blocks — the queue is open, or a lyrics drag is
+            // in progress. Try again in 3s instead of dying: the block
+            // can clear without any event that would re-arm us (an
+            // interrupted drag never fires onEnded, so its flag can stay
+            // up after the drag is long over), and a dead timer leaves
+            // the controls up until the next tap or track change.
+            guard !queuePageVisible, !isLyricsDragActive else {
+                scheduleLyricsControlsAutoHide()
+                return
+            }
+            // A deck drag is in progress: its onChanged keeps stamping
+            // deckDragUpdatedAt, so a wake-up within 3s of the last
+            // movement re-arms instead of hiding. A cancelled drag
+            // never fires onEnded, but it also stamps nothing more, so
+            // the stamp goes stale and the hide proceeds — the timer
+            // can't die with the drag.
+            if let updatedAt = deckDragUpdatedAt,
+               Date().timeIntervalSince(updatedAt) < 3 {
+                scheduleLyricsControlsAutoHide()
+                return
+            }
             if isPlayerMenuOpen || showAddToPlaylist {
                 // A menu/sheet is still up: try again in 3s instead of
                 // giving up. But the menu flag can latch: its close
@@ -964,15 +1259,22 @@ struct IMusicPlayerPage: View {
                 // that never fires on a tap-outside dismissal (Menu
                 // content has no teardown lifecycle — onDisappear and
                 // didMoveToWindow already proved this in 1.0.2/1.0.3).
-                // A real menu session is a few seconds, so a flag older
-                // than 15s is a missed close, not a menu still open:
-                // clear it and return — the close handler re-arms the
-                // hide from now, so the controls can never stay up
-                // forever. The sheet flag is a plain binding whose close
-                // signal is reliable, so the bound applies to the menu
-                // only; if the sheet is still up, its own close handler
-                // re-arms the hide when it dismisses.
-                if isPlayerMenuOpen, !showAddToPlaylist,
+                // Without any backstop the task re-arms forever and the
+                // controls never hide after one tap-outside dismissal.
+                // So a flag older than 15s is presumed closed here and
+                // cleared: clearing fires the isPlayerMenuOpen onChange,
+                // which re-arms the normal 3s hide. Trade-off, kept
+                // deliberately: a long "…" menu genuinely open past 15s
+                // has its flag cleared and the controls may hide
+                // underneath it — recoverable with one tap to reveal,
+                // and far better than the controls never hiding at all.
+                // The 15s bound matches clearStaleMenuFlagOnInteraction,
+                // so the two paths agree on what "stale" means. The
+                // sheet flag is a plain binding whose close signal is
+                // reliable, so it gets no backstop: if the sheet is
+                // still up, its own close handler re-arms the hide when
+                // it dismisses.
+                if isPlayerMenuOpen,
                    let openedAt = playerMenuOpenedAt,
                    Date().timeIntervalSince(openedAt) > 15 {
                     isPlayerMenuOpen = false
@@ -984,6 +1286,7 @@ struct IMusicPlayerPage: View {
             }
             guard !UIAccessibility.isVoiceOverRunning else { return }
             motionFrameRate.request()
+            deckTransitionUntil = Date().addingTimeInterval(0.55)
             withAnimation(pageAnimation) {
                 lyricsControlsVisible = false
             }
@@ -1109,6 +1412,11 @@ struct IMusicPlayerPage: View {
         Button {
             playPauseTrigger += 1
             IMusicHaptics.lightImpact()
+            // Hold full refresh for the cover scale spring: without it the
+            // panel can sit at the low rate paced by the 30 Hz background
+            // link when paused, and the 0.74 <-> 1 scale animates on a
+            // starved frame budget (choppy / dropped frames vs Coda).
+            motionFrameRate.request()
             player.togglePlayPause()
         } label: {
             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
@@ -1167,16 +1475,29 @@ struct IMusicPlayerPage: View {
                         .clipped()
                     }
                     .frame(height: compact ? 22 : 28)
-                    Text(player.currentTrack?.artistNames ?? "")
-                        .font(compact ? Font.subheadline : Font.title3)
-                        .foregroundStyle(.white.opacity(0.62))
-                        .lineLimit(1)
+                    if let track = player.currentTrack {
+                        NowPlayingTrackDestinationLinks(
+                            track: track,
+                            font: compact ? Font.subheadline : Font.title3,
+                            color: .white.opacity(0.62),
+                            onOpenDestination: onOpenDestination
+                        )
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityLabel("歌手：\(player.currentTrack?.artistNames ?? "")")
+                        .accessibilityLabel("歌手：\(track.artistNames)")
+                    } else {
+                        Text("")
+                            .font(compact ? Font.subheadline : Font.title3)
+                            .foregroundStyle(.white.opacity(0.62))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 if let track = player.currentTrack {
+                    // In a Listen Together room, show the room badge next to
+                    // the title row (same spot as the landscape layout).
+                    ListenTogetherNowPlayingBadge()
                     // Add to playlist lives in the "…" menu now: the menu
                     // item calls back here and opens the existing
                     // AddToPlaylistSheet (same picker as the panel and track
@@ -1312,6 +1633,14 @@ struct IMusicPlayerPage: View {
                         guard index != activeIndex else { return }
                         activeIndex = index
                         guard !isUserScrolling, let index else { return }
+                        // A deck hide/show is gliding the content right
+                        // now (the headroom spacer animates with the
+                        // 0.48s spring). An animated scroll on top of it
+                        // snapshots the mid-glide layout and fights the
+                        // glide. Skip the scroll here; the recenter
+                        // scheduled with the flip settles the line once
+                        // the spring has settled (~1.2s).
+                        guard !isDeckTransitioning else { return }
                         scrollToLyric(index, proxy: proxy)
                     }
                     .onChange(of: lyricRecenterRevision) { _ in
@@ -1341,16 +1670,29 @@ struct IMusicPlayerPage: View {
                     .simultaneousGesture(
                         DragGesture()
                             .onChanged { value in
+                                // Keep the panel at full refresh for the whole drag:
+                                // without it the 30 Hz background link paces the
+                                // lyrics scroll down to ~30 fps. Re-arming on every
+                                // move extends the lease past the 0.85 s default.
+                                motionFrameRate.request()
+                                clearStaleMenuFlagOnInteraction()
                                 guard abs(value.translation.height) > abs(value.translation.width),
                                       !isLyricsDragActive else { return }
                                 isLyricsDragActive = true
-                                lyricsControlsTask?.cancel()
+                                // Re-schedule instead of bare-cancelling:
+                                // the task re-arms itself while the drag
+                                // flag is up, so a drag cancelled without
+                                // onEnded leaves a live timer behind rather
+                                // than a dead one (same hole as the deck drag).
+                                scheduleLyricsControlsAutoHide()
                                 isUserScrolling = true
                                 resumeTask?.cancel()
                             }
                             .onEnded { _ in
                                 guard isLyricsDragActive else { return }
                                 isLyricsDragActive = false
+                                // Cover the momentum scroll after the finger lifts.
+                                motionFrameRate.request(duration: 2)
                                 resumeTask?.cancel()
                                 resumeTask = Task { @MainActor in
                                     try? await Task.sleep(for: .milliseconds(2500))
@@ -1389,10 +1731,31 @@ struct IMusicPlayerPage: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ProgressView()
-                .controlSize(.small)
-                .tint(.white)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // No lyrics yet. While the load is still in flight this is
+            // just the spinner — but a failed load used to spin forever
+            // here, because fetchLyrics never produces an empty
+            // ParsedLyrics on failure. Surface the failure with the
+            // same "歌词加载失败" + retry the Coda page shows, instead.
+            VStack(spacing: 10) {
+                if player.lyricsLoadFailed {
+                    Image(systemName: "quote.bubble")
+                        .font(.system(size: 32, weight: .light))
+                        .foregroundStyle(.white.opacity(0.45))
+                    Text("歌词加载失败")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white.opacity(0.65))
+                    Button("重新加载") {
+                        Task { await player.loadCurrentLyricsIfNeeded() }
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.white)
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -1503,7 +1866,7 @@ struct IMusicPlayerPage: View {
     }
 }
 
-// MARK: - Scrubber (iMusic NowPlayingScrubber, white-on-dark variant)
+// MARK: - Scrubber (NowPlayingScrubber, white-on-dark variant)
 
 struct IMusicScrubber: View {
     @EnvironmentObject private var player: PlayerService
@@ -1710,30 +2073,6 @@ struct IMusicScrubber: View {
                     } else if availableQualities.isEmpty {
                         Text("当前音源暂无可切换音质")
                     }
-                    // Same "总是最高" row as Coda's NowPlayingQualityControl:
-                    // one shared alwaysHighestAudioQuality setting, so the
-                    // portrait and landscape menus stay in sync. On: this
-                    // row is checked and each new song plays at its highest
-                    // available tier, so the highest tier row is checked
-                    // too. Off: only the selected tier row is checked.
-                    Button {
-                        // Button, not Toggle: same reason as the tier
-                        // rows — a Toggle neither dismisses the Menu nor
-                        // moves its checkmark, so taps looked dead.
-                        let newValue = !settings.alwaysHighestAudioQuality
-                        // Toggling dismisses the Menu: report it closed
-                        // so the lyrics page re-arms the 3s auto-hide.
-                        isMenuOpen = false
-                        Task { await player.switchAudioQuality(to: newValue ? nil : settings.audioQuality, alwaysHighest: newValue) }
-                    } label: {
-                        Label {
-                            Text("总是最高")
-                        } icon: {
-                            // Same as the tier rows: only draw the
-                            // checkmark when on (Menu ignores .opacity()).
-                            if settings.alwaysHighestAudioQuality { Image(systemName: "checkmark") }
-                        }
-                    }
                     // Zero-size lifetime observer: SwiftUI Menu exposes no
                     // isPresented binding, and the earlier UIKit-based detector
                     // (didMoveToWindow) never fired — Menu content is not
@@ -1764,32 +2103,12 @@ struct IMusicScrubber: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                // During a handover the pill takes this slot (see the
-                // overlay below): hide the menu instead of removing it,
-                // so an open menu is not force-dismissed and the
-                // lifetime observer is not torn down mid-presentation.
-                .opacity(player.isAutoMixTransitioning ? 0 : 1)
-                .accessibilityHidden(player.isAutoMixTransitioning)
-                .disabled(player.isAutoMixTransitioning)
                 .accessibilityLabel("选择播放音质，当前为\(qualityDisplayName)")
                 Spacer()
                 Text(showsRemainingTime
                      ? "−\(Formatters.duration(max(player.duration - (isDragging ? dragProgress : position), 0)))"
                      : Formatters.duration(player.duration))
             }
-            .overlay {
-                // MeloX swaps the pill and the quality menu in this
-                // center slot with a 0.25s animation; the menu above
-                // is only hidden (not removed), so the row keeps the
-                // menu label's height and nothing jumps.
-                if player.isAutoMixTransitioning {
-                    AutoMixTransitionStatusPill()
-                }
-            }
-            // MeloX's `.smooth(duration: 0.25)`; the spring below is
-            // the codebase's iOS 16 fallback for it (see
-            // PortraitPageMotion.smooth).
-            .animation(.spring(response: 0.25, dampingFraction: 1), value: player.isAutoMixTransitioning)
             .font(.caption.weight(.medium).monospacedDigit())
             .foregroundStyle(.white.opacity(0.56))
         }
@@ -1818,69 +2137,7 @@ struct IMusicScrubber: View {
     }
 }
 
-/// "混音中" pill (MeloX's `NowPlayingAutoMixStatus`, same slot as the
-/// quality menu): shows while a smart/fixed AutoMix handover is running,
-/// with the handover's 0→1 progress and percentage. The player pages
-/// swap it with the quality menu in the time row's center slot, with
-/// MeloX's 0.25s animation. iOS 16 notes: MeloX's `.smooth` → spring
-/// fallback at the use sites, `.rect` → RoundedRectangle,
-/// `.variableColor` → guarded (static icon on iOS 16).
-struct AutoMixTransitionStatusPill: View {
-    @EnvironmentObject private var player: PlayerService
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        HStack(spacing: 5) {
-            waveformIcon
-            Text("混音中")
-                .fontWeight(.medium)
-            ProgressView(value: player.autoMixTransitionProgress ?? 0)
-                .progressViewStyle(.linear)
-                .tint(.white)
-                .frame(width: 30)
-            Text("\(progressPercent)%")
-                .monospacedDigit()
-                .frame(minWidth: 24, alignment: .trailing)
-        }
-        .font(.caption2.monospacedDigit())
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4)
-        .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .foregroundStyle(.white.opacity(0.86))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("自动混音中")
-        .accessibilityValue(accessibilityValue)
-    }
-
-    @ViewBuilder
-    private var waveformIcon: some View {
-        if #available(iOS 17, *) {
-            Image(systemName: "waveform")
-                .font(.system(size: 9, weight: .semibold))
-                .symbolEffect(
-                    .variableColor.iterative,
-                    options: .repeating.speed(1.2),
-                    isActive: !reduceMotion && player.isAutoMixTransitioning
-                )
-        } else {
-            Image(systemName: "waveform")
-                .font(.system(size: 9, weight: .semibold))
-        }
-    }
-
-    private var accessibilityValue: String {
-        if let songName = player.autoMixIncomingSongName {
-            return "正在过渡到\(songName)，\(progressPercent)%"
-        }
-        return "\(progressPercent)%"
-    }
-
-    private var progressPercent: Int {
-        Int((player.autoMixTransitionProgress ?? 0) * 100)
-    }
-}
-
-// MARK: - Volume (iMusic CompactVolumeControl, iOS)
+// MARK: - Volume (CompactVolumeControl, iOS)
 
 private struct IMusicVolumeControl: View {
     @EnvironmentObject private var settings: SettingsManager
@@ -2156,7 +2413,7 @@ private final class IMusicSystemVolume: ObservableObject {
 }
 
 
-// MARK: - Queue row (iMusic MinimalQueueRow)
+// MARK: - Queue row (MinimalQueueRow)
 
 struct IMusicMinimalQueueRow: View {
     let track: Track
@@ -2209,7 +2466,7 @@ struct IMusicMinimalQueueRow: View {
     }
 }
 
-// MARK: - Route picker (iMusic RoutePickerButton)
+// MARK: - Route picker (RoutePickerButton)
 
 struct IMusicRoutePickerButton: View {
     var diameter: CGFloat = 40

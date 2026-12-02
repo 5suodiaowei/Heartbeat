@@ -1,6 +1,6 @@
 import Foundation
 
-/// How long one recognition run listens (MeloX's durations, verbatim).
+/// How long one recognition run listens (durations, verbatim).
 enum SongRecognitionDuration: Int, CaseIterable, Identifiable {
     case quick = 3
     case balanced = 6
@@ -36,25 +36,40 @@ enum SongRecognitionDuration: Int, CaseIterable, Identifiable {
     }
 }
 
-/// Where the audio to identify comes from (MeloX's three sources, verbatim).
+/// Where the audio to identify comes from (two sources, verbatim).
 enum SongRecognitionAudioSource: String, CaseIterable, Identifiable {
     case microphone
-    case appAudio
     case systemAudio
 
     var id: String { rawValue }
 
     static var availableCases: [Self] {
-        #if canImport(ScreenCaptureKit)
-        if #available(iOS 27, *) { return allCases }
+        // The runtime check below is not the only gate: with the
+        // iOS 26.5 SDK `canImport(ScreenCaptureKit)` is false for iOS
+        // (the framework arrived with the iOS 27 SDK), so this
+        // collapses to microphone-only until the iOS build moves to
+        // Xcode 27 — see the #warning in
+        // SongRecognitionSystemAudioCapture.swift. The os(iOS) gate
+        // keeps macOS on microphone-only: the capture class is
+        // iOS-only, so a future macOS with ScreenCaptureKit must
+        // not be offered the mode.
+        #if os(iOS) && canImport(ScreenCaptureKit)
+        if isSystemAudioSupported { return allCases }
         #endif
-        return [.microphone, .appAudio]
+        return [.microphone]
+    }
+
+    /// iOS 27+ at runtime. A plain runtime version check, not `#available`:
+    /// the release is built with the iOS 26.5 SDK, which does not know
+    /// iOS 27, so `#available(iOS 27, *)` stays false even on iOS 27 devices
+    /// and the system-audio mode never shows up.
+    static var isSystemAudioSupported: Bool {
+        ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
     }
 
     var title: String {
         switch self {
         case .microphone: String(localized: "麦克风")
-        case .appAudio: String(localized: "应用内音频")
         case .systemAudio: String(localized: "系统音频")
         }
     }
@@ -62,7 +77,6 @@ enum SongRecognitionAudioSource: String, CaseIterable, Identifiable {
     var detail: String {
         switch self {
         case .microphone: String(localized: "用麦克风收听周围正在放的音乐")
-        case .appAudio: String(localized: "识别 Heartbeat 正在播放的声音，支持耳机播放。")
         case .systemAudio: String(localized: "识别系统正在播放的音频，可选任意 App 或整个系统")
         }
     }
@@ -70,7 +84,6 @@ enum SongRecognitionAudioSource: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .microphone: "mic.fill"
-        case .appAudio: "music.note"
         case .systemAudio: "speaker.wave.2.fill"
         }
     }
@@ -88,7 +101,7 @@ enum SongRecognitionAudioSource: String, CaseIterable, Identifiable {
     }
 }
 
-/// Persisted song-recognition settings. MeloX's preferences, rewritten as
+/// Persisted song-recognition settings. preferences, rewritten as
 /// ObservableObject for iOS 16 (same pattern as SkylineLyricsPreferences).
 /// Owned by SettingsManager as `songRecognition`.
 final class SongRecognitionPreferences: ObservableObject {

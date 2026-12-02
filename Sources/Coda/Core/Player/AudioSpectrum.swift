@@ -2,6 +2,11 @@ import Accelerate
 import AVFoundation
 import Foundation
 import os
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Real-time band levels pulled out of the playing audio.
 ///
@@ -56,7 +61,37 @@ final class AudioSpectrum {
     /// the new store, both valid, same as the macOS side's nonisolated store.
     private nonisolated(unsafe) var store = SpectrumStore()
     #endif
-    private init() {}
+    private init() {
+        #if os(iOS)
+        NotificationCenter.default.addObserver(self, selector: #selector(appDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(appWillEnterForeground),
+            name: UIApplication.willEnterForegroundNotification, object: nil)
+        #else
+        NotificationCenter.default.addObserver(self, selector: #selector(appDidEnterBackground),
+            name: NSApplication.didResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(appWillEnterForeground),
+            name: NSApplication.didBecomeActiveNotification, object: nil)
+        #endif
+    }
+
+    /// Backgrounded: nothing on screen can show the spectrum, so the FFT
+    /// stops even while consumers still hold demand; it resumes on return
+    /// without the consumers having to re-demand.
+    @objc private func appDidEnterBackground() {
+        SpectrumStore.isForeground = false
+    }
+
+    @objc private func appWillEnterForeground() {
+        SpectrumStore.isForeground = true
+    }
+
+    /// A visible consumer started needing spectrum data (fluid background,
+    /// track-list bars). Nonisolated so plain UI views can call it.
+    nonisolated static func demandSpectrum() { SpectrumStore.demand += 1 }
+
+    /// A visible consumer stopped needing spectrum data.
+    nonisolated static func releaseSpectrum() { SpectrumStore.demand = max(0, SpectrumStore.demand - 1) }
 
     /// True while the tap is actually delivering samples for the current track.
     var isLive: Bool { store.isLive }
@@ -232,6 +267,18 @@ private final class SpectrumStore: @unchecked Sendable {
     private let previousMagnitudes: UnsafeMutablePointer<Float>
     private let detectors: UnsafeMutablePointer<SpectrumOnsetDetector>
     let onsets = SpectrumOnsetMailbox()
+
+    /// Number of visible consumers currently needing spectrum data (fluid
+    /// background, track-list bars). Incremented/decremented by UI consumers
+    /// via `AudioSpectrum.demandSpectrum()` / `releaseSpectrum()`; the audio
+    /// thread only reads it. A torn read costs at most one skipped or extra FFT.
+    nonisolated(unsafe) static var demand = 0
+
+    /// False while the app is backgrounded: no consumer can be visible then,
+    /// so the FFT is skipped even if demand is non-zero. Flipped by
+    /// `AudioSpectrum` from app-lifecycle notifications.
+    nonisolated(unsafe) static var isForeground = true
+
     private var pendingBass: Float = 0
     private var pendingMelody: Float = 0
 
@@ -341,6 +388,11 @@ private final class SpectrumStore: @unchecked Sendable {
     /// first buffer of the list either way, which is the left channel there and
     /// the interleaved frames if the format ever changes under us.
     func ingest(_ buffer: AVAudioPCMBuffer) {
+        // Skip the FFT while no visible consumer needs spectrum data, or
+        // while the app is backgrounded (nothing on screen can show it then).
+        // The sink stays installed so playback is unaffected; only the
+        // analysis is skipped.
+        guard Self.demand > 0, Self.isForeground else { return }
         adoptIfNeeded(buffer.format.streamDescription.pointee)
         process(buffer.mutableAudioBufferList, frames: Int(buffer.frameLength))
     }

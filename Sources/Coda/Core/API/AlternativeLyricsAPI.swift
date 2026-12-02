@@ -340,7 +340,7 @@ enum AlternativeLyricsAPI {
     }
 
     private static func qqPlayLyricInfo(songID: Int, mid: String, requestsQRC: Bool) async throws -> [String: Any] {
-        // Request QRC first, following MeloX's QQ Music client profile.
+        // Request QRC first, following QQ Music client profile.
         let body: [String: Any] = ["comm": ["ct": 11, "cv": "1003006", "uin": 0, "tmeAppID": "qqmusiclight"],
             "req_0": ["module": "music.musichallSong.PlayLyricInfo", "method": "GetPlayLyricInfo",
                       "param": ["songID": songID, "songMID": mid, "crypt": 1, "ct": 19, "cv": 2111,

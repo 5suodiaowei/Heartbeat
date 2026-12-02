@@ -47,7 +47,7 @@ struct KaraokeGlyphRenderer {
     private var ranges: [NSRange] = []
     private var size: CGFloat = 0
     /// The line's own colour: the revealed glyphs' glow shadow uses it,
-    /// so a coloured line glows in its own colour (MeloX) instead of
+    /// so a coloured line glows in its own colour (upstream) instead of
     /// white. Callers that pass white — portrait, landscape, desktop —
     /// keep exactly the white glow they had.
     private var glowColor: PlatformColor = .white

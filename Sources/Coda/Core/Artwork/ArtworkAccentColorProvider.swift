@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copied from MeloX 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
+// Copied from Upstream 4934cc9 (GPL-3.0-only). See ThirdPartyNotices/MeloX.md.
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import Foundation
