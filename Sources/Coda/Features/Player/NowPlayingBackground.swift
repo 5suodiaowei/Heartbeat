@@ -14,8 +14,16 @@ struct NowPlayingBackground: View {
     @EnvironmentObject private var settings: SettingsManager
     @Environment(\.accessibilityReduceMotion)
     private var accessibilityReduceMotion
-    @Environment(\.accessibilityDimFlashingLights)
-    private var accessibilityDimFlashingLights
+    @Environment(\.self) private var environmentValues
+    /// `accessibilityDimFlashingLights` is iOS 17+; the app still supports
+    /// iOS 16, where the setting doesn't exist, so it reads as false there.
+    private var accessibilityDimFlashingLights: Bool {
+        if #available(iOS 17.0, *) {
+            return environmentValues.accessibilityDimFlashingLights
+        } else {
+            return false
+        }
+    }
     @Environment(\.isLuminanceReduced)
     private var isLuminanceReduced
     @Environment(\.scenePhase) private var scenePhase
