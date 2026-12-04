@@ -295,6 +295,7 @@ private extension Track {
         self.disc = disc
         self.noCopyright = noCopyright
         self.isCloud = isCloud
+        self.popularity = 0
         self.embeddedPrivilege = embeddedPrivilege
     }
 }

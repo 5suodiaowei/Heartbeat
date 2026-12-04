@@ -497,6 +497,15 @@ struct IMusicPlayerPage: View {
                 scheduleLyricsControlsAutoHide()
             }
         }
+        .onChange(of: player.isPlaying) { isPlaying in
+            // Coda: the deck only auto-hides while playing (see the
+            // isPlaying guard in scheduleLyricsControlsAutoHide). Resume
+            // restarts the 3s countdown so the controls hide again after
+            // playback resumes.
+            guard isPlaying, showLyricsOnMobile, lyricsControlsVisible,
+                  !isPlayerMenuOpen, !showAddToPlaylist else { return }
+            scheduleLyricsControlsAutoHide()
+        }
     }
 
     // MARK: - Backdrop
@@ -789,12 +798,15 @@ struct IMusicPlayerPage: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                // Keep the spacer in the layout and animate its height:
-                // a conditional spacer appears/disappears with the default
-                // opacity transition, so its height jumped instantly and the
-                // lyrics lurched whenever the controls hid or showed.
+                // Coda: the lyrics page is full-height and the controls
+                // float over it, so this spacer must not change height
+                // when the deck hides — a height change re-layouts the
+                // lyrics (headroom + scroll anchor both move) and the
+                // active line jumps. Reserve the deck height only off
+                // the lyrics page (song/queue), where the deck is always
+                // visible; on the lyrics page it is always 0.
                 Color.clear
-                    .frame(height: deckVisible ? controlsHeight : 0)
+                    .frame(height: (showLyricsOnMobile && !queuePageVisible) ? 0 : controlsHeight)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlayPreferenceValue(IMusicPlayerArtworkAnchorKey.self) { anchor in
@@ -856,13 +868,21 @@ struct IMusicPlayerPage: View {
             .modifier(trackSwipe)
 
             ZStack {
-                if deckVisible {
+                // Coda: the deck stays mounted and glides down + shrinks
+                // + fades when the controls hide, instead of being
+                // removed. It is an overlay, so it never moves the lyrics.
+                if deckVisible || lyricsDeckHidden {
                     appleMusicPlaybackControls(height: controlsHeight)
                         .modifier(IMusicNowPlayingDismissExclusion())
+                        .offset(y: lyricsDeckHidden ? 64 : 0)
+                        .scaleEffect(lyricsDeckHidden ? 0.82 : 1)
+                        .opacity(lyricsDeckHidden ? 0 : 1)
+                        .allowsHitTesting(!lyricsDeckHidden)
                         .transition(.opacity)
                 }
             }
             .animation(pageAnimation, value: deckVisible)
+            .animation(pageAnimation, value: lyricsControlsVisible)
         }
     }
 
@@ -934,6 +954,13 @@ struct IMusicPlayerPage: View {
     }
 
     private var queuePageVisible: Bool { showQueueOnMobile }
+
+    /// True while the lyrics-page deck is hidden by auto-hide (Coda's
+    /// collapsed state). The deck stays mounted and glides away instead
+    /// of being removed, so hiding it never re-layouts the lyrics.
+    private var lyricsDeckHidden: Bool {
+        showLyricsOnMobile && !queuePageVisible && !lyricsControlsVisible
+    }
 
     private var appleMusicQueuePage: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -1143,6 +1170,14 @@ struct IMusicPlayerPage: View {
                     }
                     .foregroundStyle(.white)
                     .padding(.bottom, 8)
+                    // The lyrics page is full-height now (the spacer below
+                    // it is always 0 so hiding the deck can't re-layout the
+                    // lyrics), so without this the translate row would sit
+                    // at the very bottom of the screen, in the deck's row.
+                    // Keep it above the deck, where it was when the spacer
+                    // reserved the deck height. lyricsDeckHeight is constant
+                    // while on this page, so this never moves the lyrics.
+                    .padding(.bottom, lyricsDeckHeight)
                 }
             }
             .padding(.horizontal, 32)
@@ -1175,18 +1210,9 @@ struct IMusicPlayerPage: View {
                         revealLyricsControls()
                         return
                     }
-                    guard lyricViewportFrame.contains(value.location),
-                          let id = lyricLineFrames.frames.first(where: { $0.value.contains(value.location) })?.key,
-                          let line = player.lyrics?.lines.first(where: { $0.id == id }),
-                          line.time.isFinite else { return }
-                    resumeTask?.cancel()
-                    isUserScrolling = false
-                    // Same basis as the Coda column and the Panels list:
-                    // the displayed lines are shifted by the lyric
-                    // fine-tune offset, so seeking to the raw line time
-                    // lands late/early by that offset.
-                    player.seek(to: line.time - player.lyricsTimeOffset)
-                    if lyricsControlsVisible { scheduleLyricsControlsAutoHide() }
+                    // Lyric taps are handled by the row Buttons above, which
+                    // show the same transparent press box as the landscape
+                    // column. This gesture only reveals the controls.
                 })
         }
     }
@@ -1231,6 +1257,9 @@ struct IMusicPlayerPage: View {
             // Off the lyrics page: nothing to hide, and setLyricsPage
             // re-arms the timer when the user comes back.
             guard showLyricsOnMobile else { return }
+            // Coda: the deck only auto-hides while playing. Paused, the
+            // controls stay up so the user can resume without tapping.
+            guard player.isPlaying else { return }
             // Transient blocks — the queue is open, or a lyrics drag is
             // in progress. Try again in 3s instead of dying: the block
             // can clear without any event that would re-arm us (an
@@ -1606,8 +1635,21 @@ struct IMusicPlayerPage: View {
                             // opening lines no longer leave half the screen blank.
                             Color.clear.frame(height: lyricTopHeadroom)
                             ForEach(lyrics.lines) { line in
-                                bigLyricLine(line, isActive: line.id == activeIndex)
-                                    .id(line.id)
+                                Button {
+                                    guard line.time.isFinite else { return }
+                                    resumeTask?.cancel()
+                                    isUserScrolling = false
+                                    // Same basis as the Coda column and the Panels list:
+                                    // the displayed lines are shifted by the lyric
+                                    // fine-tune offset, so seeking to the raw line time
+                                    // lands late/early by that offset.
+                                    player.seek(to: line.time - player.lyricsTimeOffset)
+                                    if lyricsControlsVisible { scheduleLyricsControlsAutoHide() }
+                                } label: {
+                                    bigLyricLine(line, isActive: line.id == activeIndex)
+                                }
+                                .buttonStyle(LyricPressButtonStyle())
+                                .id(line.id)
                             }
                             Color.clear.frame(height: geometry.size.height * 0.78)
                         }
@@ -1815,14 +1857,18 @@ struct IMusicPlayerPage: View {
     // callbacks land outside the deck's animation transaction, so the
     // headroom would snap while the deck was still fading and the lyrics
     // would ghost over the half-faded controls.
+    // Coda: the active line sits at a fixed anchor (36% of the viewport)
+    // whether the controls are shown or hidden. The old code moved the
+    // target when the deck hid (46% of the short page vs 50% of the full
+    // page), so the headroom and the scroll anchor both moved and the
+    // lyrics jumped twice. Now the target is a fixed fraction of the
+    // full height in both states, so hiding the deck moves nothing.
     private var lyricTargetY: CGFloat {
-        if lyricsTargetBaseHeight > 0 {
-            if lyricsControlsVisible {
-                return lyricsTargetBaseHeight * 0.46
-            }
-            return (lyricsTargetBaseHeight + lyricsDeckHeight) * 0.5
+        let fullHeight = lyricsTargetBaseHeight + lyricsDeckHeight
+        if fullHeight > 0 {
+            return fullHeight * 0.36
         }
-        return lyricsPageHeight > 0 ? lyricsPageHeight * 0.46 : 0
+        return lyricsPageHeight > 0 ? lyricsPageHeight * 0.36 : 0
     }
 
     private var lyricReadingAnchor: UnitPoint {
@@ -2193,10 +2239,11 @@ private struct IMusicVolumeControl: View {
                     Capsule()
                         .fill(.white.opacity(isDragging ? 1 : 0.72))
                         .frame(width: max(trackHeight, width * min(max(level, 0), 1)), height: trackHeight)
-                        .transaction { transaction in
-                            transaction.animation = nil
-                            transaction.disablesAnimations = true
-                        }
+                        // 只禁 level 变化的动画（拖动时填充跟手不滞后），
+                        // 不禁整条控制栏的隐藏/出现动画：之前用 .transaction
+                        // 把填充的动画全关了，出现时填充不跟着轨道走，
+                        // 会飘在轨道上面单独出现。
+                        .animation(nil, value: level)
                 }
                 .frame(height: trackHeight)
                 .animation(.spring(response: 0.26, dampingFraction: 0.82), value: isDragging)

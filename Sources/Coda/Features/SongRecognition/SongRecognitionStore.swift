@@ -422,7 +422,32 @@ final class SongRecognitionStore: ObservableObject {
                 )
             )
         }
-        return results
+        // The matcher ranks by acoustic confidence, which often puts a
+        // cover / live / remix first. Rank the list so the original (and
+        // most popular) version is on top instead: originals first, then
+        // higher NetEase popularity, keeping the matcher's order on ties.
+        return results.sorted { a, b in
+            let aVersion = Self.isNonOriginalVersion(a.song.name)
+            let bVersion = Self.isNonOriginalVersion(b.song.name)
+            if aVersion != bVersion { return !aVersion }
+            if a.song.popularity != b.song.popularity {
+                return a.song.popularity > b.song.popularity
+            }
+            return false
+        }
+    }
+
+    /// True when the title marks a non-original version: live, cover,
+    /// remix, DJ, backing track, acoustic, demo, or a speed/pitch edit.
+    private static func isNonOriginalVersion(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        let markers = [
+            "live", "现场", "翻唱", "cover", "remix",
+            "dj", "伴奏", "instrumental", "karaoke",
+            "acoustic", "unplugged", "不插电",
+            "demo", "小样", "sped up", "slowed", "reverb",
+        ]
+        return markers.contains { lower.contains($0) }
     }
 
     /// Maps each matched NetEase song to the current platform's catalog,

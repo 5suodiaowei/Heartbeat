@@ -53,6 +53,9 @@ struct Track: Codable, Hashable, Identifiable {
     let noCopyright: Bool
     /// Cloud-disk song marker (`pc` field present).
     let isCloud: Bool
+    /// NetEase popularity 0–100 (`pop` field). 0 when the endpoint
+    /// doesn't carry it; used to rank recognition results.
+    let popularity: Int
     /// Some endpoints (cloudsearch, FM) embed the privilege in the track itself.
     let embeddedPrivilege: TrackPrivilege?
 
@@ -67,6 +70,7 @@ struct Track: Codable, Hashable, Identifiable {
         case dt, duration
         case alia, alias
         case tns, fee, mv, no, cd, noCopyrightRcmd, pc, privilege
+        case pop
     }
 
     init(id: Int, song: ProviderSong, artists: [ArtistRef], album: AlbumRef) {
@@ -84,6 +88,7 @@ struct Track: Codable, Hashable, Identifiable {
         disc = nil
         noCopyright = false
         isCloud = song.kugouCloud != nil
+        popularity = 0
         embeddedPrivilege = nil
     }
 
@@ -110,6 +115,7 @@ struct Track: Codable, Hashable, Identifiable {
         noCopyright = c.contains(.noCopyrightRcmd)
             && (try? c.decodeNil(forKey: .noCopyrightRcmd)) == false
         isCloud = c.contains(.pc) && (try? c.decodeNil(forKey: .pc)) == false
+        popularity = (try? c.decode(Int.self, forKey: .pop)) ?? 0
         embeddedPrivilege = try? c.decode(TrackPrivilege.self, forKey: .privilege)
     }
 
@@ -129,6 +135,7 @@ struct Track: Codable, Hashable, Identifiable {
         try c.encodeIfPresent(disc, forKey: .cd)
         if isCloud { try c.encode([String: String](), forKey: .pc) }
         if noCopyright { try c.encode([String: String](), forKey: .noCopyrightRcmd) }
+        try c.encode(popularity, forKey: .pop)
         try c.encodeIfPresent(embeddedPrivilege, forKey: .privilege)
     }
 }

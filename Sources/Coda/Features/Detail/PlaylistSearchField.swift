@@ -7,11 +7,12 @@ struct PlaylistInlineSearchField: UIViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
     var placeholder: String = String(localized: "搜索")
+    var accessibilityLabel: String = String(localized: "搜索歌单内歌曲")
 
     func makeUIView(context: Context) -> UITextField {
         let field = UITextField()
         field.placeholder = placeholder
-        field.accessibilityLabel = String(localized: "搜索歌单内歌曲")
+        field.accessibilityLabel = accessibilityLabel
         field.accessibilityHint = String(localized: "按歌名、歌手或专辑搜索")
         field.accessibilityIdentifier = "likedSongsSearch"
         field.font = .preferredFont(forTextStyle: .body)
@@ -138,6 +139,7 @@ struct PlaylistInlineSearchField: View {
     @Binding var text: String
     @Binding var isFocused: Bool
     var placeholder: String = String(localized: "搜索")
+    var accessibilityLabel: String = String(localized: "搜索歌单内歌曲")
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -147,7 +149,7 @@ struct PlaylistInlineSearchField: View {
             .focused($focused)
             .onChange(of: focused) { isFocused = $0 }
             .onChange(of: isFocused) { focused = $0 }
-            .accessibilityLabel(placeholder)
+            .accessibilityLabel(accessibilityLabel)
             .accessibilityHint("按歌名、歌手或专辑搜索")
     }
 }

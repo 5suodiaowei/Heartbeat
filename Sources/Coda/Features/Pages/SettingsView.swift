@@ -104,10 +104,6 @@ struct SettingsView: View {
                     Text("跟随系统会根据设备外观自动切换浅色和深色主题。")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
-                    Toggle("主界面环境背景", isOn: $settings.showMainWindowAmbientBackground)
-                    Text("主界面背景随封面颜色变化。")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
                 }
 
                 #if os(iOS)

@@ -305,31 +305,48 @@ struct NowPlayingView: View {
                                                  metrics: ControlMetrics? = nil,
                                                  showsVolume: Bool = true,
                                                  showsEdgeButtons: Bool = true,
+                                                 unifiedHideAnimation: Bool = false,
+                                                 collapsed: Bool = false,
                                                  @ViewBuilder utility: () -> Utility) -> some View {
         let metrics = metrics ?? ControlMetrics(width: width)
+        // unifiedHideAnimation: the whole stack hides as one piece — down
+        // 64, shrink to 0.82, fade out, 0.48s spring — like the portrait
+        // deck, instead of the staggered per-layer slide. The per-layer
+        // animation is off in that case; the stack-level modifiers below
+        // do the whole job. `collapsed` is a parameter (not the iOS-only
+        // portraitControlsCollapsed state) so this shared function also
+        // compiles on macOS.
+        let layersAnimated = animated && !unifiedHideAnimation
+        let hidden = unifiedHideAnimation && collapsed
         return VStack(spacing: 0) {
-            controlLayer(animated: animated, offset: 180, showDelay: 0.025, hideDelay: 0.075) {
+            controlLayer(animated: layersAnimated, offset: 180, showDelay: 0.025, hideDelay: 0.075) {
                 NowPlayingScrubber(showsRemainingTime: true, rowHeight: metrics.progressHeight,
                                    trackHeight: metrics.trackHeight)
             }
             Color.clear.frame(height: metrics.progressGap)
-            controlLayer(animated: animated, offset: 165, showDelay: 0.05, hideDelay: 0.05) {
+            controlLayer(animated: layersAnimated, offset: 165, showDelay: 0.05, hideDelay: 0.05) {
                 PlayerTransportControls(width: width, height: metrics.transportHeight,
                                         showsEdgeButtons: showsEdgeButtons)
             }
             if showsVolume {
                 Color.clear.frame(height: metrics.transportGap)
-                controlLayer(animated: animated, offset: 148, showDelay: 0.075, hideDelay: 0.025) {
+                controlLayer(animated: layersAnimated, offset: 148, showDelay: 0.075, hideDelay: 0.025) {
                     volumeControl(rowHeight: metrics.volumeHeight, trackHeight: metrics.trackHeight)
                 }
             }
             Color.clear.frame(height: metrics.utilityGap)
-            controlLayer(animated: animated, offset: 128, showDelay: 0.10, hideDelay: 0) {
+            controlLayer(animated: layersAnimated, offset: 128, showDelay: 0.10, hideDelay: 0) {
                 utility().frame(height: metrics.utilityHeight)
             }
         }
         .frame(width: width)
         .fixedSize(horizontal: false, vertical: true)
+        .offset(y: hidden ? 64 : 0)
+        .scaleEffect(hidden ? 0.82 : 1)
+        .opacity(hidden ? 0 : 1)
+        .animation(unifiedHideAnimation
+                   ? (reducePlayerMotion ? nil : .spring(response: 0.48, dampingFraction: 0.9))
+                   : nil, value: collapsed)
     }
 
     @ViewBuilder
@@ -707,7 +724,8 @@ struct NowPlayingView: View {
     }
 
     private func portraitPlaybackControls(width: CGFloat, allowsArtwork: Bool,
-                                          metrics: ControlMetrics? = nil) -> some View {
+                                          metrics: ControlMetrics? = nil,
+                                          unifiedHideAnimation: Bool = false) -> some View {
         let controlsWidth = portraitControlsWidth(availableWidth: width)
         // Landscape (allowsArtwork == false) drops the volume row: the
         // progress bar, transport and quality pill move down as a group to
@@ -718,7 +736,9 @@ struct NowPlayingView: View {
         // controls are off by default, and the landscape queue panel
         // has none either).
         return playbackControls(width: controlsWidth, animated: true, metrics: metrics,
-                                showsVolume: allowsArtwork, showsEdgeButtons: true) {
+                                showsVolume: allowsArtwork, showsEdgeButtons: true,
+                                unifiedHideAnimation: unifiedHideAnimation,
+                                collapsed: portraitControlsCollapsed) {
             portraitUtilityBar(allowsArtwork: allowsArtwork)
         }
         .background {
@@ -1063,7 +1083,12 @@ struct NowPlayingView: View {
             // Playlist, comments and queue panels keep only the bottom bar, as in portrait.
             Group {
                 if showsFullControls {
-                    portraitPlaybackControls(width: controlsWidth, allowsArtwork: false, metrics: metrics)
+                    portraitPlaybackControls(width: controlsWidth, allowsArtwork: false, metrics: metrics,
+                                           // Same hide as the portrait deck: the whole
+                                           // stack slides down 64, shrinks to 0.82
+                                           // and fades on one 0.48s spring, instead
+                                           // of the staggered per-layer slide.
+                                           unifiedHideAnimation: true)
                 } else {
                     portraitUtilityBar(allowsArtwork: false)
                         .frame(width: portraitControlsWidth(availableWidth: controlsWidth),
@@ -2032,22 +2057,12 @@ struct NowPlayingTrackMoreMenu: View {
         #if os(iOS)
         // Buttons stay in one row only with a ControlGroup: an HStack of
         // buttons in a menu is flattened into separate vertical rows.
-        // The footer does NOT render in a Menu, so the caption must be
-        // a plain Text in the Section to show at all.
-        // A plain Text is not a menu item, so the Menu puts a divider
-        // between it and the buttons. A disabled Button IS a menu item,
-        // so it should sit in the same section with no divider.
         Section {
             if #available(iOS 16.4, *) {
                 lyricsTimingButtons.menuActionDismissBehavior(.disabled)
             } else {
                 lyricsTimingButtons
             }
-            Button("歌词快慢微调") {}
-                .disabled(true)
-                .font(.system(size: 6))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .center)
         }
         #else
         VStack(alignment: .leading, spacing: 10) {

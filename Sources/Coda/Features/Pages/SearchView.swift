@@ -431,16 +431,23 @@ struct SearchView: View {
             HStack(spacing: Theme.Spacing.small) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
-                TextField("搜索歌曲、歌手、专辑、歌单", text: $searchText)
-                    .textFieldStyle(.plain)
-                    .focused($searchFocused)
-                    #if os(iOS)
-                    .submitLabel(.search)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .autocorrectionDisabled()
-                    .onSubmit { searchFocused = false }
-                    .accessibilityLabel("搜索歌曲、歌手、专辑、歌单")
+                // Marked-text-aware field: while pinyin is still being
+                // composed (markedTextRange != nil) the binding does not
+                // update, so onChange/setQuery cannot fire and re-render
+                // the view mid-composition — which is what committed the
+                // first letter by itself and broke pinyin input.
+                PlaylistInlineSearchField(
+                    text: $searchText,
+                    // $searchFocused is a FocusState binding, not a plain
+                    // Binding<Bool>, so bridge it: the wrapper only needs
+                    // to read/set the focused flag.
+                    isFocused: Binding(
+                        get: { searchFocused },
+                        set: { searchFocused = $0 }
+                    ),
+                    placeholder: String(localized: "搜索歌曲、歌手、专辑、歌单"),
+                    accessibilityLabel: String(localized: "搜索歌曲、歌手、专辑、歌单")
+                )
                 if !searchText.isEmpty {
                     Button {
                         searchText = ""

@@ -28,6 +28,10 @@ final class CustomSourcesPresentation: ObservableObject {
     }
 
     func exportToClipboard() {
+        guard !CustomSourceStore.shared.sources.isEmpty else {
+            ToastCenter.shared.show(String(localized: "没有音源可导出"))
+            return
+        }
         do {
             Platform.copyToPasteboard(string: try CustomSourceStore.shared.exportData())
             ToastCenter.shared.show(String(localized: "已复制 \(CustomSourceStore.shared.sources.count) 个音源到剪贴板"))
@@ -128,7 +132,7 @@ struct CustomSourcesSection: View {
             DisclosureGroup(isExpanded: $isImportExpanded) {
                 importActions
             } label: {
-                Text("展开")
+                Text("导入")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
@@ -175,7 +179,6 @@ struct CustomSourcesSection: View {
             actionLabel("导出音源到剪贴板", systemImage: "square.and.arrow.up")
         }
         .modifier(AccountActionStyle())
-        .disabled(store.sources.isEmpty)
         Button { presentation.importFromClipboard() } label: {
             actionLabel("从剪贴板导入音源", systemImage: "square.and.arrow.down")
         }
@@ -186,6 +189,9 @@ struct CustomSourcesSection: View {
     private func actionLabel(_ title: LocalizedStringKey, systemImage: String) -> some View {
         Label(title, systemImage: systemImage)
             .frame(maxWidth: .infinity, alignment: .leading)
+            // DisclosureGroup 会把里面的行再往右缩进约 20pt，抵掉它，让图标
+            // 跟“自定义音源”的“自”字左对齐；图标和字的相对位置不动。
+            .padding(.leading, -20)
             .contentShape(Rectangle())
     }
 

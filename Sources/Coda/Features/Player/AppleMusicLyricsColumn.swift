@@ -78,8 +78,14 @@ struct AppleMusicLyricsColumn: View {
     /// bar. Then the anchor is raised so the whole line stays above the
     /// overlay top and the scroll mask's fade band, which starts 10% of the
     /// height above the overlay. Everywhere else this stays 0.36.
+    /// Coda keeps the anchor fixed at 0.36, so hiding the controls moves
+    /// nothing. This anchor must NOT depend on whether the controls are
+    /// currently visible: the overlay height is constant (the controls stay
+    /// mounted and only slide/fade), but isVisible flips when they hide,
+    /// so gating on it moved the anchor mid-hide and the lyrics re-scrolled
+    /// while the progress bar slid down — the dropped frames.
     private func effectiveAnchor(for height: CGFloat) -> UnitPoint {
-        guard let lyricsInterface, lyricsInterface.isVisible, height > 0 else { return anchor }
+        guard let lyricsInterface, height > 0 else { return anchor }
         let overlay = lyricsInterface.bottomOverlayHeight
         guard overlay > 0 else { return anchor }
         let visibleFraction = max(0, (height - overlay) / height)
@@ -183,14 +189,7 @@ struct AppleMusicLyricsColumn: View {
                             .onGeometryChange(for: CGRect.self) { row in
                                 row.frame(in: .named("appleMusicLyricContent"))
                             } action: { frame in
-                                // Content-space frames do not move while a
-                                // movement only re-offsets rows, so skip the
-                                // per-frame writes; the first pass after the
-                                // movement ends refreshes any heights the
-                                // lazy stack revised during the jump.
-                                if movement == nil {
-                                    scrollGeometry.measured[index] = frame
-                                }
+                                scrollGeometry.measured[index] = frame
                             }
                             // A retained row can reappear with an unchanged
                             // frame, which reports no new geometry.
@@ -254,24 +253,14 @@ struct AppleMusicLyricsColumn: View {
                 .onPreferenceChange(LyricsScrollOffset.self) { offset in
                     scrollGeometry.offset = offset
                     #if os(iOS)
-                    // While a movement exists, movingOffset is driven by the
-                    // movement's own spring (see follow()); the real content
-                    // offset already sits at the destination and must not
-                    // overwrite it or end the movement early.
-                    if movement == nil {
+                    if let movement {
                         scrollGeometry.movingOffset = offset
+                        if let offset, movement.hasArrived(at: offset) {
+                            self.movement = nil
+                        }
                     }
                     #endif
                 }
-                #if os(iOS)
-                .onChange(of: scrollGeometry.movingOffset) { value in
-                    // The synthetic scroll offset arriving ends the wave;
-                    // the rows are already within half a point of rest.
-                    if let movement, let value, movement.hasArrived(at: value) {
-                        self.movement = nil
-                    }
-                }
-                #endif
                 .task(id: seekFeedback?.id) {
                     guard let feedback = seekFeedback else { return }
                     // Keep confirmation through the scroll spring, including
@@ -339,8 +328,13 @@ struct AppleMusicLyricsColumn: View {
                         if index == feedback.index { return }
                         seekFeedback = nil
                     }
-                    if seeked {
-                        follow(index, proxy: proxy, height: viewport.size.height, animated: false)
+                    // A consecutive advance to the very next line is normal
+                    // playback, not a seek, even when a routine clock resync
+                    // bumped the revision just before it. Treating it as a
+                    // seek jumps instantly and kills the scroll wave.
+                    let consecutiveAdvance = scrollGeometry.followedIndex.map { index == $0 + 1 } ?? false
+                    if seeked && !consecutiveAdvance {
+                        follow(index, proxy: proxy, height: viewport.size.height, animated: true)
                     } else if isUserScrolling {
                         activeIndex = index
                         scrollGeometry.followedIndex = index
@@ -357,7 +351,7 @@ struct AppleMusicLyricsColumn: View {
                     if cursor.activeIndex == scrollGeometry.followedIndex,
                        isUserScrolling || movement != nil { return }
                     seekFeedback = nil
-                    follow(cursor.activeIndex, proxy: proxy, height: viewport.size.height, animated: false)
+                    follow(cursor.activeIndex, proxy: proxy, height: viewport.size.height, animated: true)
                 }
                 .onChange(of: lyrics) { _ in
                     seekFeedback = nil
@@ -411,12 +405,12 @@ struct AppleMusicLyricsColumn: View {
     }
 
     private func lyricsViewportMask(height: CGFloat) -> some View {
-        #if os(iOS)
-        let overlay = lyricsInterface.map { $0.isVisible ? $0.bottomOverlayHeight : 0 } ?? 0
-        #else
-        let overlay: CGFloat = 0
-        #endif
-        let bottom = min(1, max(0.12, (height - overlay) / max(height, 1)))
+        // Full-height mask: the lyrics are no longer faded out above the
+        // controls overlay, so they show through the transparent controls
+        // behind them, like the portrait deck. The active line is still
+        // kept above the overlay by effectiveAnchor, so the progress bar
+        // never covers it.
+        let bottom: CGFloat = 1
         return LinearGradient(stops: [
             .init(color: .clear, location: 0),
             .init(color: .black, location: min(0.10, bottom * 0.2)),
@@ -424,7 +418,6 @@ struct AppleMusicLyricsColumn: View {
             .init(color: .clear, location: bottom),
             .init(color: .clear, location: 1)
         ], startPoint: .top, endPoint: .bottom)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.34), value: bottom)
     }
 
     private func follow(
@@ -471,10 +464,7 @@ struct AppleMusicLyricsColumn: View {
             : nil
         var transaction = Transaction(animation: nil)
         if let nextMovement {
-            // The movement's per-row offsets carry the visible motion, so
-            // the native scroll jumps to the destination at once instead
-            // of animating alongside them.
-            transaction.disablesAnimations = true
+            transaction.animation = nextMovement.animation
         } else if allowsMotion {
             // Even without mounted geometry, let the native scroll view
             // move continuously during playback and lyric taps.
@@ -483,24 +473,8 @@ struct AppleMusicLyricsColumn: View {
             transaction.disablesAnimations = true
         }
         activeIndex = index
-        if let nextMovement {
-            scrollGeometry.movingOffset = scrollGeometry.offset
-            movement = nextMovement
-            // Drive the wave off the movement's own spring: the synthetic
-            // scroll offset animates origin -> destination, and each row's
-            // offset is a remap of that progress (see LyricScrollMovement).
-            // The ScrollView has already arrived, so the rows visibly
-            // travel from their old screen positions to the new ones.
-            let destination = nextMovement.destination
-            DispatchQueue.main.async {
-                guard movement?.id == nextMovement.id else { return }
-                withAnimation(nextMovement.animation) {
-                    scrollGeometry.movingOffset = destination
-                }
-            }
-        } else {
-            movement = nil
-        }
+        if nextMovement != nil { scrollGeometry.movingOffset = scrollGeometry.offset }
+        movement = nextMovement
         #endif
         scroll(proxy, to: index, height: height, transaction: transaction)
     }
@@ -577,9 +551,7 @@ struct AppleMusicLyricsColumn: View {
         let frames = scrollGeometry.frames
         let visible = frames.keys.filter { row in
             guard let frame = frames[row] else { return false }
-            // The live clock during a movement is the synthetic offset, not
-            // the real one (which has already jumped to the destination).
-            let carried = movement?.offset(for: row, scrollOffset: scrollGeometry.movingOffset) ?? 0
+            let carried = movement?.offset(for: row, scrollOffset: offset) ?? 0
             let currentY = frame.minY + offset + carried
             let targetY = frame.minY + destination
             return (currentY < height && currentY + frame.height > 0)
@@ -598,7 +570,7 @@ struct AppleMusicLyricsColumn: View {
             spring: spring,
             maximumDuration: remaining.map { $0 * 0.8 }
         ) { row in
-            movement?.offset(for: row, scrollOffset: scrollGeometry.movingOffset) ?? 0
+            movement?.offset(for: row, scrollOffset: offset) ?? 0
         }
     }
     #endif
@@ -644,9 +616,7 @@ private struct LyricScrollMovement {
     }
 
     private let origin: CGFloat
-    /// The content offset the native scroll has already jumped to;
-    /// `follow()` animates the synthetic scroll offset towards it.
-    let destination: CGFloat
+    private let destination: CGFloat
     private let rows: [Int: Row]
     let animation: Animation
 
@@ -670,15 +640,13 @@ private struct LyricScrollMovement {
         guard let row = rows[index], let scrollOffset else { return 0 }
         let distance = origin - destination
         let progress = min(max((origin - scrollOffset) / distance, 0), 1)
-        guard progress > 0 else { return distance + row.initialOffset }
+        guard progress > 0 else { return row.initialOffset }
         guard progress < 1 else { return 0 }
-        // Remap progress so trailing rows start slower and catch up.
-        // The correction is zero at the destination.
+        // Remap native progress so trailing rows start slower and catch up.
+        // The correction is zero at the destination, even when the platform
+        // applies its own scroll curve or finishes early.
         let rowProgress = progress * progress / (progress + row.lag * (1 - progress))
-        // The native scroll has already jumped to the destination, so the
-        // row still owes the full remaining displacement; at progress 0 it
-        // sits exactly where it was on screen before the jump.
-        return (distance + row.initialOffset) * (1 - rowProgress)
+        return distance * (progress - rowProgress) + row.initialOffset * (1 - rowProgress)
     }
 }
 
@@ -1003,7 +971,9 @@ private struct AppleMusicLyricRow: View, Equatable {
 
 /// Button's native pressed state yields to scroll gestures and supports
 /// keyboard/VoiceOver activation without a competing drag recognizer.
-private struct LyricPressButtonStyle: ButtonStyle {
+/// Shared with the portrait lyrics page so its rows get the same
+/// transparent press box as the landscape column.
+struct LyricPressButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.nowPlayingFlushPanelEdges) private var flushPanelEdges
 

@@ -80,7 +80,7 @@ struct MusicAccountsSection: View {
                 .modifier(AccountActionStyle())
                 .disabled(manager.isSwitching)
             } label: {
-                Text("展开")
+                Text("数据")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
@@ -257,10 +257,12 @@ struct MusicAccountsSection: View {
     }
 
     /// The label spans the row so the whole row, not just its text, is tappable.
+    /// DisclosureGroup 再往里缩进约 20pt，抵掉它，让图标跟“账号管理”的“账”字左对齐。
     private func actionLabel(_ title: LocalizedStringKey, systemImage: String) -> some View {
         Label(title, systemImage: systemImage)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
+            .padding(.leading, -20)
     }
 
     private func perform(_ action: () async throws -> Void) async {
