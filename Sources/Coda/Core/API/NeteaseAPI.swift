@@ -1167,8 +1167,8 @@ enum NeteaseAPI {
         guard id > 0 else { throw MusicProviderError.missingTrack }
         do {
             let data = try await client.lyricsEAPI("/song/lyric/v1", [
-                "id": id, "cp": false, "tv": 0, "lv": 0, "rv": 0,
-                "kv": 0, "yv": 0, "ytv": 0, "yrv": 0
+                "id": id, "cp": false, "tv": -1, "lv": -1, "rv": -1,
+                "kv": -1, "yv": -1, "ytv": -1, "yrv": -1
             ])
             return try client.decoded(LyricResponse.self, from: data)
         } catch is CancellationError {
@@ -1362,6 +1362,9 @@ enum NeteaseAPI {
         case albums = 10
         case artists = 100
         case playlists = 1000
+        /// DJ radio / podcasts (NetEase cloudsearch type 1009). Only NetEase
+        /// supports podcast search; other providers return no djRadios.
+        case djRadios = 1009
     }
 
     struct SearchResult: Decodable {
@@ -1369,6 +1372,7 @@ enum NeteaseAPI {
         let albums: [AlbumSummary]?
         let artists: [ArtistSummary]?
         let playlists: [PlaylistSummary]?
+        let djRadios: [Podcast]? = nil
         let songCount: Int?
         let albumCount: Int?
         let artistCount: Int?
@@ -1388,42 +1392,6 @@ enum NeteaseAPI {
                                    "limit": limit, "offset": offset, "total": true])
         return resp.result ?? SearchResult(songs: nil, albums: nil, artists: nil, playlists: nil,
                                            songCount: nil, albumCount: nil, artistCount: nil, playlistCount: nil)
-    }
-
-    struct SearchSuggestResponse: Decodable {
-        struct Body: Decodable {
-            let songs: [Track]?
-            let artists: [ArtistSummary]?
-            let albums: [AlbumSummary]?
-            let playlists: [PlaylistSummary]?
-        }
-
-        let result: Body?
-    }
-
-    static func searchSuggest(_ keywords: String) async throws -> SearchSuggestResponse.Body? {
-        if MusicProviderContext.shared.current != .netease { return nil }
-        try MusicProviderContext.shared.requireNetease()
-        return try await eapi(SearchSuggestResponse.self, "/search/suggest/web", ["s": keywords]).result
-    }
-
-    struct SearchDefaultResponse: Decodable {
-        struct Body: Decodable {
-            let showKeyword: String?
-            let realkeyword: String?
-        }
-
-        let data: Body?
-    }
-
-    static func searchDefaultKeyword() async throws -> String? {
-        if MusicProviderContext.shared.current != .netease { return nil }
-        try MusicProviderContext.shared.requireNetease()
-        let body = try await eapi(SearchDefaultResponse.self, "/search/defaultkeyword/get").data
-        // showKeyword is decorated hint text ("大家都在搜 …"); realkeyword is the query.
-        return [body?.realkeyword, body?.showKeyword]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first { !$0.isEmpty }
     }
 
     // MARK: - Personalized extras

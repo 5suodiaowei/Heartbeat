@@ -28,12 +28,6 @@ struct KugouLiveHomeTests {
         #expect(searched.contains { $0.id == singer.id })
     }
 
-    @Test func hotWordsComeFromTheLiveChart() async throws {
-        let words = try await KugouMusicAPI.shared.hotWords(limit: 8)
-        #expect(words.count == 8)
-        print("hot", words)
-    }
-
     @Test func everyExploreSortReturnsOpenablePlaylists() async throws {
         var firsts = Set<Int>()
         for sort in KugouMusicAPI.PlaylistSort.allCases {

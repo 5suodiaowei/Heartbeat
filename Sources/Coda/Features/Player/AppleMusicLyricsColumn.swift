@@ -69,16 +69,17 @@ struct AppleMusicLyricsColumn: View {
     #endif
     @State private var seekFeedback: LyricSeekFeedback?
 
-    private let anchor = UnitPoint(x: 0.5, y: 0.36)
+    /// iMusic: the sung line rests about a fifth of the way down the lyric viewport.
+    private let anchor = UnitPoint(x: 0.5, y: 0.18)
 
     #if os(iOS)
-    /// The anchor the active line scrolls to. Normally 0.36 — except when
+    /// The anchor the active line scrolls to. Normally 0.18 — except when
     /// the portrait controls overlay floats over the lyrics (iPhone
-    /// landscape), where 0.36 would put the active line under the progress
+    /// landscape), where 0.18 would put the active line under the progress
     /// bar. Then the anchor is raised so the whole line stays above the
     /// overlay top and the scroll mask's fade band, which starts 10% of the
-    /// height above the overlay. Everywhere else this stays 0.36.
-    /// Coda keeps the anchor fixed at 0.36, so hiding the controls moves
+    /// height above the overlay. Everywhere else this stays 0.18.
+    /// iMusic keeps the anchor fixed at 0.18, so hiding the controls moves
     /// nothing. This anchor must NOT depend on whether the controls are
     /// currently visible: the overlay height is constant (the controls stay
     /// mounted and only slide/fade), but isVisible flips when they hide,
@@ -110,7 +111,7 @@ struct AppleMusicLyricsColumn: View {
     /// `scrollTo` aligns one unit point of the row with the same point of the
     /// (extended) scroll view; solve for the one that lands on the anchor.
     /// On iOS the anchor is the effective one (raised while the portrait
-    /// controls overlay floats over the lyrics); on Mac it is the fixed 0.36.
+    /// controls overlay floats over the lyrics); on Mac it is the fixed 0.18.
     private func scrollAnchor(for index: Int, height: CGFloat) -> UnitPoint {
         #if os(iOS)
         let base = effectiveAnchor(for: height)
@@ -332,9 +333,11 @@ struct AppleMusicLyricsColumn: View {
                     // playback, not a seek, even when a routine clock resync
                     // bumped the revision just before it. Treating it as a
                     // seek jumps instantly and kills the scroll wave.
-                    let consecutiveAdvance = scrollGeometry.followedIndex.map { index == $0 + 1 } ?? false
-                    if seeked && !consecutiveAdvance {
-                        follow(index, proxy: proxy, height: viewport.size.height, animated: true)
+                    // Coda: a seek restores the position instantly; the tap
+                    // already started its own animated follow, and the
+                    // seekFeedback guard above returns before this runs.
+                    if seeked {
+                        follow(index, proxy: proxy, height: viewport.size.height, animated: false)
                     } else if isUserScrolling {
                         activeIndex = index
                         scrollGeometry.followedIndex = index
@@ -351,7 +354,7 @@ struct AppleMusicLyricsColumn: View {
                     if cursor.activeIndex == scrollGeometry.followedIndex,
                        isUserScrolling || movement != nil { return }
                     seekFeedback = nil
-                    follow(cursor.activeIndex, proxy: proxy, height: viewport.size.height, animated: true)
+                    follow(cursor.activeIndex, proxy: proxy, height: viewport.size.height, animated: false)
                 }
                 .onChange(of: lyrics) { _ in
                     seekFeedback = nil
@@ -950,7 +953,10 @@ private struct AppleMusicLyricRow: View, Equatable {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .opacity(opacity)
-            .scaleEffect(isActive || isBrowsing || isSeekTarget ? 1 : 0.98, anchor: .leading)
+            // iMusic: the sung line swells to 1.06 while the previous one
+            // relaxes, on the lyric emphasis spring.
+            .scaleEffect(isActive ? 1.06 : 1, anchor: .leading)
+            .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.78), value: isActive)
             // A transparent shadow still costs an offscreen pass per visible row.
             // Karaoke glyphs carry their own glow; blurring the whole row again
             // on every wipe frame drops frames.
@@ -962,35 +968,12 @@ private struct AppleMusicLyricRow: View, Equatable {
             .animation(reduceMotion || blurGate.suppressed ? nil : .timingCurve(0.33, 0, 0.2, 0.1, duration: 0.12), value: blur)
             .contentShape(Rectangle())
         }
-        .buttonStyle(LyricPressButtonStyle())
+        // iMusic: a tapped line just seeks — no press box. The line becomes
+        // the sung line and swells via the scale above.
+        .buttonStyle(.plain)
         .accessibilityAddTraits(isActive ? [.isSelected] : [])
         .accessibilityHint("跳转到这句歌词")
         .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: isBrowsing)
-    }
-}
-
-/// Button's native pressed state yields to scroll gestures and supports
-/// keyboard/VoiceOver activation without a competing drag recognizer.
-/// Shared with the portrait lyrics page so its rows get the same
-/// transparent press box as the landscape column.
-struct LyricPressButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.nowPlayingFlushPanelEdges) private var flushPanelEdges
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(.white.opacity(configuration.isPressed ? 0.12 : 0))
-                    // Flush columns have no horizontal gutter: expanding the
-                    // background there cuts its rounded corners off at the viewport.
-                    .padding(.horizontal, flushPanelEdges ? 0 : -8)
-                    .padding(.vertical, -8)
-                    .allowsHitTesting(false)
-            }
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: configuration.isPressed ? 0.10 : 0.38),
-                       value: configuration.isPressed)
     }
 }
 

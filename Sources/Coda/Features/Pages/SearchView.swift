@@ -1,5 +1,10 @@
 import SwiftUI
 
+/// 综合页（单曲 / 歌手 / 专辑 / 歌单分区）+ 各分类页，
+/// 作用域是内容里的分段选择器（综合 / 单曲 / 歌手 / 专辑 / 歌单）。
+/// 搜索框保持系统 .searchable 不变（样式跟现在一样），不做内联输入框；
+/// 没有关键词 chips，没有热门推荐；浏览类别保持原样。
+/// 播客没有搜索入口，播客仍可从浏览类别的“播客”卡片进。
 @MainActor
 final class SearchViewModel: ObservableObject {
     enum Tab: String, CaseIterable, Identifiable {
@@ -24,7 +29,15 @@ final class SearchViewModel: ObservableObject {
 
     private func searchSupported(_ keyword: String, _ type: NeteaseAPI.SearchType, _ limit: Int, _ offset: Int) async throws -> NeteaseAPI.SearchResult {
         let feature: MusicServiceFeature
-        switch type { case .songs: feature = .searchSongs; case .artists: feature = .searchArtists; case .albums: feature = .searchAlbums; case .playlists: feature = .searchPlaylists }
+        switch type {
+        case .songs: feature = .searchSongs
+        case .artists: feature = .searchArtists
+        case .albums: feature = .searchAlbums
+        case .playlists: feature = .searchPlaylists
+        case .djRadios:
+            // Podcasts are not searched here; return an empty result.
+            return .init(songs: nil, albums: nil, artists: nil, playlists: nil, songCount: nil, albumCount: nil, artistCount: nil, playlistCount: nil)
+        }
         guard MusicProviderContext.shared.current.supports(feature) else {
             return .init(songs: nil, albums: nil, artists: nil, playlists: nil, songCount: nil, albumCount: nil, artistCount: nil, playlistCount: nil)
         }
@@ -44,8 +57,6 @@ final class SearchViewModel: ObservableObject {
         let songOffset: Int
         let hasMoreSongs: Bool
         let cardPages: [Tab: CardPage]
-        let consecutiveEmptySongPages: Int
-        let consecutiveEmptyCardPages: [Tab: Int]
     }
     private var snapshots: [Tab: Snapshot] = [:]
     private var generation = UUID()
@@ -65,13 +76,6 @@ final class SearchViewModel: ObservableObject {
     @Published private(set) var songPageError: String?
     private var songOffset = 0
     private var cardPages: [Tab: CardPage] = [:]
-    /// Runs of fetched pages that added no new songs/cards. A page of
-    /// pure duplicates still advances the offset, so paging continues
-    /// past it — but a search that only ever repeats must not fetch
-    /// forever, so the run is capped (see `maxConsecutiveEmptyPages`).
-    private var consecutiveEmptySongPages = 0
-    private var consecutiveEmptyCardPages: [Tab: Int] = [:]
-    private static let maxConsecutiveEmptyPages = 3
     @Published private var loadingCards: Set<Tab> = []
     @Published private var cardErrors: [Tab: String] = [:]
     private let search: Loader
@@ -92,8 +96,6 @@ final class SearchViewModel: ObservableObject {
         songPageError = nil
         songOffset = 0
         cardPages = [:]
-        consecutiveEmptySongPages = 0
-        consecutiveEmptyCardPages = [:]
         loadingCards = []
         cardErrors = [:]
         loadedTabs.removeAll()
@@ -126,8 +128,6 @@ final class SearchViewModel: ObservableObject {
             albums = saved.albums; playlists = saved.playlists
             songOffset = saved.songOffset; hasMoreSongs = saved.hasMoreSongs
             cardPages = saved.cardPages
-            consecutiveEmptySongPages = saved.consecutiveEmptySongPages
-            consecutiveEmptyCardPages = saved.consecutiveEmptyCardPages
             return
         }
         let request = UUID()
@@ -175,7 +175,7 @@ final class SearchViewModel: ObservableObject {
                     updateCardPage(tab, count: playlists.count, total: result.playlistCount, limit: 50)
                 }
             }
-            snapshots[tab] = Snapshot(songs: songs, artists: artists, albums: albums, playlists: playlists, songOffset: songOffset, hasMoreSongs: hasMoreSongs, cardPages: cardPages, consecutiveEmptySongPages: consecutiveEmptySongPages, consecutiveEmptyCardPages: consecutiveEmptyCardPages)
+            snapshots[tab] = Snapshot(songs: songs, artists: artists, albums: albums, playlists: playlists, songOffset: songOffset, hasMoreSongs: hasMoreSongs, cardPages: cardPages)
             loadedTabs.insert(tab)
         } catch {
             guard !Task.isCancelled, generation == request else { return }
@@ -186,7 +186,6 @@ final class SearchViewModel: ObservableObject {
     private func updateSongPage(_ result: NeteaseAPI.SearchResult, limit: Int) {
         let count = result.songs?.count ?? 0
         songOffset = count
-        consecutiveEmptySongPages = 0
         hasMoreSongs = count == limit && (result.songCount.map { count < $0 } ?? true)
     }
 
@@ -200,7 +199,9 @@ final class SearchViewModel: ObservableObject {
         let limit = activeTab == .all ? 28 : 100
         isLoadingMoreSongs = true
         songPageError = nil
-        defer { if generation == request { isLoadingMoreSongs = false } }
+        // 无条件清掉：切作用域会换 generation，带条件的 defer 在那时会
+        // 跳过清理，isLoadingMoreSongs 永远留在 true，加载更多就卡死了。
+        defer { isLoadingMoreSongs = false }
         do {
             let result = try await search(keyword, .songs, limit, offset)
             guard !Task.isCancelled, generation == request, tab == activeTab else { return }
@@ -209,16 +210,10 @@ final class SearchViewModel: ObservableObject {
             let additions = page.filter { seen.insert($0.id).inserted }
             songs.append(contentsOf: additions)
             songOffset += page.count
-            if additions.isEmpty {
-                consecutiveEmptySongPages += 1
-            } else {
-                consecutiveEmptySongPages = 0
-            }
-            hasMoreSongs = page.count == limit
-                && consecutiveEmptySongPages < Self.maxConsecutiveEmptyPages
+            hasMoreSongs = !additions.isEmpty && page.count == limit
                 && (result.songCount.map { songOffset < $0 } ?? true)
             snapshots[activeTab] = Snapshot(songs: songs, artists: artists, albums: albums,
-                playlists: playlists, songOffset: songOffset, hasMoreSongs: hasMoreSongs, cardPages: cardPages, consecutiveEmptySongPages: consecutiveEmptySongPages, consecutiveEmptyCardPages: consecutiveEmptyCardPages)
+                playlists: playlists, songOffset: songOffset, hasMoreSongs: hasMoreSongs, cardPages: cardPages)
         } catch {
             guard !Task.isCancelled, generation == request, tab == activeTab else { return }
             songPageError = error.localizedDescription
@@ -228,7 +223,6 @@ final class SearchViewModel: ObservableObject {
     private func updateCardPage(_ kind: Tab, count: Int, total: Int?, limit: Int) {
         cardPages[kind] = CardPage(offset: count,
             hasMore: count == limit && (total.map { count < $0 } ?? true))
-        consecutiveEmptyCardPages[kind] = 0
     }
 
     func horizontalLoading(for kind: Tab) -> HorizontalPageLoading {
@@ -248,7 +242,8 @@ final class SearchViewModel: ObservableObject {
         let type: NeteaseAPI.SearchType = kind == .artists ? .artists : kind == .albums ? .albums : .playlists
         loadingCards.insert(kind)
         cardErrors[kind] = nil
-        defer { if generation == request { loadingCards.remove(kind) } }
+        // 无条件清掉，理由同 loadMoreSongs：切作用域会换 generation。
+        defer { loadingCards.remove(kind) }
         do {
             let result = try await search(query.trimmingCharacters(in: .whitespacesAndNewlines), type, limit, page.offset)
             guard !Task.isCancelled, generation == request, tab == activeTab else { return }
@@ -267,17 +262,10 @@ final class SearchViewModel: ObservableObject {
                 added = Self.appendUnique(result.playlists ?? [], to: &playlists)
             }
             let offset = page.offset + count
-            if added == 0 {
-                consecutiveEmptyCardPages[kind, default: 0] += 1
-            } else {
-                consecutiveEmptyCardPages[kind] = 0
-            }
             cardPages[kind] = CardPage(offset: offset,
-                hasMore: count == limit
-                    && (consecutiveEmptyCardPages[kind] ?? 0) < Self.maxConsecutiveEmptyPages
-                    && (total.map { offset < $0 } ?? true))
+                hasMore: added > 0 && count == limit && (total.map { offset < $0 } ?? true))
             snapshots[activeTab] = Snapshot(songs: songs, artists: artists, albums: albums,
-                playlists: playlists, songOffset: songOffset, hasMoreSongs: hasMoreSongs, cardPages: cardPages, consecutiveEmptySongPages: consecutiveEmptySongPages, consecutiveEmptyCardPages: consecutiveEmptyCardPages)
+                playlists: playlists, songOffset: songOffset, hasMoreSongs: hasMoreSongs, cardPages: cardPages)
         } catch {
             guard !Task.isCancelled, generation == request, tab == activeTab else { return }
             cardErrors[kind] = error.localizedDescription
@@ -290,7 +278,6 @@ final class SearchViewModel: ObservableObject {
         items += additions
         return additions.count
     }
-
 }
 
 struct SearchView: View {
@@ -298,14 +285,12 @@ struct SearchView: View {
     @StateObject private var model: SearchViewModel
     @StateObject private var exploreModel = ExploreViewModel()
     @State private var searchText: String = ""
-    @FocusState private var searchFocused: Bool
+    @State private var searchPresented = false
     @Binding private var focusRequested: Bool
     @Environment(\.openDestination) private var openDestination
     @State private var showSettings = false
     #if os(iOS)
     @State private var presentedListenTogetherInvitation: ListenTogetherClipboardInvitation?
-    #endif
-    #if os(iOS)
     @Environment(\.iPadChrome) private var iPadChrome
     #endif
 
@@ -316,157 +301,21 @@ struct SearchView: View {
     }
 
     var body: some View {
-        searchPage
-        .onSubmit(of: .search) {
-            model.setQuery(searchText)
-            #if os(iOS)
-            if UIDevice.current.userInterfaceIdiom == .pad, iPadChrome == .legacy {
-                searchFocused = false
+        searchContent
+            // 搜索框保持系统 .searchable 不变（样式跟现在一样）。
+            // 带 isPresented 的那版要 iOS 17，低版本走不带它的（见 SearchFieldPresentation）。
+            .modifier(SearchFieldPresentation(text: $searchText, isPresented: $searchPresented, prompt: "搜索歌曲、歌手、专辑、歌单"))
+            .onChange(of: searchText) { newValue in
+                model.setQuery(newValue)
             }
-            #endif
-        }
-        .onChange(of: searchText) { newValue in
-            model.setQuery(newValue)
-        }
-        .appRootNavigationTitle(String(localized: "搜索"))
-        .toolbar {
-            #if os(iOS)
-            if MusicProviderContext.shared.current == .netease {
-                ToolbarItem(placement: .primaryAction) {
-                    NavigationLink(value: Destination.listenTogether) {
-                        ListenTogetherIcon(height: 24)
-                    }
-                    .accessibilityLabel("一起听")
-                    .accessibilityHint("和朋友一起听歌")
-                }
+            .task(id: "\(model.tab.rawValue):\(searchText)") {
+                #if os(iOS)
+                // 搜索框里是一起听邀请链接时不走普通搜索（邀请卡片已代替了结果区）。
+                if recognizedListenTogetherInvitation != nil { return }
+                #endif
+                do { try await Task.sleep(nanoseconds: 400_000_000) } catch { return }
+                await model.load(tab: model.tab)
             }
-            if MusicProviderContext.shared.current == .netease {
-                ToolbarItem(placement: .primaryAction) {
-                    NavigationLink(value: Destination.songRecognition) {
-                        Image(systemName: "waveform")
-                            .foregroundStyle(Theme.accent)
-                    }
-                    .accessibilityLabel("听歌识曲")
-                    .accessibilityHint("识别正在播放的歌曲")
-                }
-            }
-            #endif
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showSettings = true
-                } label: {
-                    Image(systemName: "gearshape")
-                        .foregroundStyle(Theme.accent)
-                }
-                .accessibilityLabel("设置")
-            }
-        }
-        .sheet(isPresented: $showSettings) {
-            NavigationStack {
-                SettingsView()
-                    .navigationTitle("设置")
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("完成") {
-                                showSettings = false
-                            }
-                        }
-                    }
-            }
-            .environment(\.openDestination, { destination in
-                showSettings = false
-                openDestination(destination)
-            })
-        }
-        .task(id: "\(model.tab.rawValue):\(searchText)") {
-            do { try await Task.sleep(nanoseconds: 400_000_000) } catch { return }
-            #if os(iOS)
-            // 搜索框里是一起听邀请链接时不走普通搜索（邀请卡片已代替了结果区）。
-            if recognizedListenTogetherInvitation != nil { return }
-            #endif
-            await model.load(tab: model.tab)
-        }
-        #if os(iOS)
-        .listenTogetherInvitationSheet(invitation: $presentedListenTogetherInvitation)
-        #endif
-        // QQ 的真实分类来自接口：切到 QQ 时拉一份，浏览类别就有了 QQ 的分类卡片。
-        .task(id: MusicProviderContext.shared.current.rawValue) {
-            guard MusicProviderContext.shared.current == .qq else { return }
-            await exploreModel.refreshQQCategories()
-        }
-        .overlay(alignment: .top) {
-            if let error = model.errorMessage {
-                ErrorStateView(message: error) { Task { await model.load(tab: model.tab) } }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var searchPage: some View {
-        if phoneLayout.isEnabled {
-            // The field scrolls with the page instead of living in the tab bar.
-            searchContent
-        } else {
-            #if os(iOS)
-            searchContent
-            #else
-            VStack(spacing: 0) {
-                inlineSearchField
-                    .padding(.horizontal, Theme.Layout.contentInset)
-                    .pageHeaderTopPadding(8)
-                    .padding(.bottom, Theme.Spacing.component)
-                searchContent
-            }
-            #endif
-        }
-    }
-
-    private var inlineSearchField: some View {
-        // The search field is the system `.searchable` capsule: a fully
-        // rounded pill with a system-background fill and a hairline border,
-        // plus a separate circular × (the system Cancel button) outside the
-        // field on the right, shown only while the search is active.
-        // Appearance only — placeholder and search behavior are untouched.
-        HStack(spacing: Theme.Spacing.small) {
-            HStack(spacing: Theme.Spacing.small) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                // Marked-text-aware field: while pinyin is still being
-                // composed (markedTextRange != nil) the binding does not
-                // update, so onChange/setQuery cannot fire and re-render
-                // the view mid-composition — which is what committed the
-                // first letter by itself and broke pinyin input.
-                PlaylistInlineSearchField(
-                    text: $searchText,
-                    // $searchFocused is a FocusState binding, not a plain
-                    // Binding<Bool>, so bridge it: the wrapper only needs
-                    // to read/set the focused flag.
-                    isFocused: Binding(
-                        get: { searchFocused },
-                        set: { searchFocused = $0 }
-                    ),
-                    placeholder: String(localized: "搜索歌曲、歌手、专辑、歌单"),
-                    accessibilityLabel: String(localized: "搜索歌曲、歌手、专辑、歌单")
-                )
-                if !searchText.isEmpty {
-                    Button {
-                        searchText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                            .frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("清除搜索")
-                }
-            }
-            .padding(.leading, Theme.Spacing.component)
-            .padding(.trailing, searchText.isEmpty ? 16 : 4)
-            .frame(minHeight: 48)
-            .background(Platform.windowBackgroundColor, in: Capsule())
-            .overlay(Capsule().strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("iPadSearchBar")
             .task(id: focusRequested) {
                 guard focusRequested else { return }
                 // Only a sidebar click requests focus. Consume it once the field is
@@ -477,29 +326,81 @@ struct SearchView: View {
                 #if os(macOS)
                 // On iPad, opening Explore must not raise the keyboard; the field
                 // focuses only when tapped.
-                searchFocused = true
+                searchPresented = true
                 #endif
             }
-            .onDisappear { searchFocused = false }
-            // `.searchable` Cancel button: a circular × outside the
-            // field, visible only while the search is active. Tapping it
-            // dismisses the keyboard (cancels the search) and leaves the
-            // typed text alone, like the system Cancel button.
-            if searchFocused {
-                Button {
-                    searchFocused = false
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .bold))
-                        .frame(width: 40, height: 40)
-                        .background(Platform.windowBackgroundColor, in: Circle())
-                        .overlay(Circle().strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
+            .appRootNavigationTitle(searchText.isEmpty
+                                    ? String(localized: "探索")
+                                    : String(localized: "搜索：\(searchText)"))
+            .toolbar {
+                #if os(iOS)
+                if MusicProviderContext.shared.current == .netease {
+                    ToolbarItem(placement: .primaryAction) {
+                        NavigationLink(value: Destination.listenTogether) {
+                            ListenTogetherIcon(height: 24)
+                        }
+                        .accessibilityLabel("一起听")
+                        .accessibilityHint("和朋友一起听歌")
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("取消搜索")
+                if MusicProviderContext.shared.current == .netease {
+                    ToolbarItem(placement: .primaryAction) {
+                        NavigationLink(value: Destination.songRecognition) {
+                            Image(systemName: "waveform")
+                                .foregroundStyle(Theme.accent)
+                        }
+                        .accessibilityLabel("听歌识曲")
+                        .accessibilityHint("识别正在播放的歌曲")
+                    }
+                }
+                #endif
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                            .foregroundStyle(Theme.accent)
+                    }
+                    .accessibilityLabel("设置")
+                }
             }
+            .sheet(isPresented: $showSettings) {
+                NavigationStack {
+                    SettingsView()
+                        .navigationTitle("设置")
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") {
+                                    showSettings = false
+                                }
+                            }
+                        }
+                }
+                .environment(\.openDestination, { destination in
+                    showSettings = false
+                    openDestination(destination)
+                })
+            }
+            #if os(iOS)
+            .listenTogetherInvitationSheet(invitation: $presentedListenTogetherInvitation)
+            #endif
+            // QQ 的真实分类来自接口：切到 QQ 时拉一份，浏览类别就有了 QQ 的分类卡片。
+            .task(id: MusicProviderContext.shared.current.rawValue) {
+                guard MusicProviderContext.shared.current == .qq else { return }
+                await exploreModel.refreshQQCategories()
+            }
+            .overlay(alignment: .top) {
+                if let error = model.errorMessage {
+                    ErrorStateView(message: error) { Task { await model.load(tab: model.tab) } }
+                }
+            }
+    }
+
+    /// 当前平台能用的作用域：综合一直有，别的看平台支不支持。
+    private var visibleTabs: [SearchViewModel.Tab] {
+        SearchViewModel.Tab.allCases.filter {
+            SearchViewModel.supports($0, provider: MusicProviderContext.shared.current)
         }
-        .animation(.easeInOut(duration: 0.2), value: searchFocused)
     }
 
     @ViewBuilder
@@ -510,31 +411,19 @@ struct SearchView: View {
     private var mixedResults: some View {
         ScenePreservingScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.section) {
-                #if os(iOS)
-                if UIDevice.current.userInterfaceIdiom == .pad || phoneLayout.isEnabled {
-                    inlineSearchField
-                        .padding(.horizontal, phoneLayout.contentInset)
-                        .pageHeaderTopPadding(8)
-                }
-                #else
-                if phoneLayout.isEnabled {
-                    inlineSearchField
-                        .padding(.horizontal, phoneLayout.contentInset)
-                        .pageHeaderTopPadding(8)
-                }
-                #endif
-                if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+                if searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+                    // 没打字时只显示浏览类别（不抄热门推荐）。
+                    browseCategoriesSection
+                } else {
                     #if os(iOS)
                     if let invitation = recognizedListenTogetherInvitation {
                         listenTogetherInvitationCard(invitation)
                     } else {
-                        searchTabArea
+                        searchResults
                     }
                     #else
-                    searchTabArea
+                    searchResults
                     #endif
-                } else {
-                    browseCategoriesSection
                 }
                 PlayerClearanceSpacer()
             }
@@ -542,25 +431,144 @@ struct SearchView: View {
         }
     }
 
-    /// 分类切换 + 当前分类的结果区。
-    private var searchTabArea: some View {
+    @ViewBuilder
+    private var searchResults: some View {
+        tabPicker
         Group {
-            tabPicker
-
-            Group {
-                if model.isLoading && currentEmpty {
-                    if model.tab == .all || model.tab == .songs {
-                        MusicLibraryLoadingView(rowsPerColumn: 7, scrollsHorizontally: model.tab == .all,
-                                                showsHorizontalPanel: searchSongsShowPanel)
-                    } else {
-                        ProgressView().frame(maxWidth: .infinity, minHeight: 300)
-                    }
+            if model.isLoading && currentEmpty {
+                if model.tab == .all || model.tab == .songs {
+                    MusicLibraryLoadingView(rowsPerColumn: 7, scrollsHorizontally: model.tab == .all,
+                                            showsHorizontalPanel: searchSongsShowPanel)
                 } else {
-                    tabContent
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 300)
+                }
+            } else {
+                tabContent
+                if isEffectivelyEmpty, !model.isLoading {
+                    EmptyStateView(icon: "magnifyingglass", title: "没有找到相关结果")
+                        .frame(minHeight: 300)
                 }
             }
-            .contentCrossfade(on: model.tab)
-            .loadingCrossfade(model.isLoading && currentEmpty)
+        }
+        .contentCrossfade(on: model.tab)
+        .loadingCrossfade(model.isLoading && currentEmpty)
+    }
+
+    private var tabPicker: some View {
+        Picker("", selection: $model.tab) {
+            ForEach(visibleTabs) { tab in
+                Text(LocalizedStringKey(tab.rawValue)).tag(tab)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .padding(.horizontal, Theme.Layout.contentInset)
+        .padding(.top, Theme.Spacing.control)
+    }
+
+    private var currentEmpty: Bool {
+        switch model.tab {
+        case .all: return model.songs.isEmpty && model.artists.isEmpty
+        case .songs: return model.songs.isEmpty
+        case .artists: return model.artists.isEmpty
+        case .albums: return model.albums.isEmpty
+        case .playlists: return model.playlists.isEmpty
+        }
+    }
+
+    /// 空状态用的“真没结果”：综合页要四个分区都空才算没结果（只看单曲/歌手
+    /// 的话，专辑/歌单有结果时也会冒出“没有找到相关结果”）。
+    private var isEffectivelyEmpty: Bool {
+        switch model.tab {
+        case .all:
+            return model.songs.isEmpty && model.artists.isEmpty && model.albums.isEmpty && model.playlists.isEmpty
+        case .songs: return model.songs.isEmpty
+        case .artists: return model.artists.isEmpty
+        case .albums: return model.albums.isEmpty
+        case .playlists: return model.playlists.isEmpty
+        }
+    }
+
+    private var searchSongsShowPanel: Bool { !phoneLayout.isEnabled }
+
+    @ViewBuilder
+    private var tabContent: some View {
+        switch model.tab {
+        case .all:
+            if !model.songs.isEmpty {
+                VStack(alignment: .leading, spacing: Theme.Spacing.section) {
+                    SectionHeader(title: "单曲") {
+                        model.tab = .songs
+                    }
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                    MusicTrackPanel(tracks: model.songs, scrollsHorizontally: true,
+                                    showsHorizontalPanel: searchSongsShowPanel,
+                                    horizontalLoading: .init(hasMore: model.hasMoreSongs,
+                                        isLoading: model.isLoadingMoreSongs, error: model.songPageError,
+                                        loadMore: { await model.loadMoreSongs() }))
+                }
+            }
+            if !model.artists.isEmpty {
+                Shelf(title: "歌手", seeAll: { model.tab = .artists },
+                      itemCount: model.artists.count, resetKey: model.artists.first?.id,
+                      loading: model.horizontalLoading(for: .artists), circularCover: true, cardWidth: 140) { visibleCount in
+                    artistCards(model.artists.prefix(visibleCount))
+                }
+            }
+            if !model.albums.isEmpty {
+                Shelf(title: "专辑", seeAll: { model.tab = .albums },
+                      itemCount: model.albums.count, resetKey: model.albums.first?.id,
+                      loading: model.horizontalLoading(for: .albums)) { visibleCount in
+                    albumCards(model.albums.prefix(visibleCount))
+                }
+            }
+            if !model.playlists.isEmpty {
+                Shelf(title: "歌单", seeAll: { model.tab = .playlists },
+                      itemCount: model.playlists.count, resetKey: model.playlists.first?.id,
+                      loading: model.horizontalLoading(for: .playlists)) { visibleCount in
+                    playlistCards(model.playlists.prefix(visibleCount))
+                }
+            }
+        case .songs:
+            songResults(model.songs)
+            songPageFooter
+        case .artists:
+            CardGrid(minWidth: 140, fixedColumnWidth: false) {
+                artistCards(model.artists)
+            }
+            .padding(.horizontal, Theme.Layout.contentInset)
+        case .albums:
+            CardGrid {
+                albumCards(model.albums)
+            }
+            .padding(.horizontal, Theme.Layout.contentInset)
+        case .playlists:
+            CardGrid {
+                playlistCards(model.playlists)
+            }
+            .padding(.horizontal, Theme.Layout.contentInset)
+        }
+    }
+
+    @ViewBuilder
+    private func songResults(_ tracks: [Track]) -> some View {
+        MusicTrackPanel(tracks: tracks, onLastTrackAppear: requestMoreSongs)
+    }
+
+    private func requestMoreSongs() {
+        guard model.songPageError == nil else { return }
+        Task { await model.loadMoreSongs() }
+    }
+
+    @ViewBuilder
+    private var songPageFooter: some View {
+        if model.isLoadingMoreSongs, model.tab == .songs {
+            MusicLibraryLoadingView(rowsPerColumn: 2)
+        } else if model.songPageError != nil {
+            Button("加载更多失败，点击重试") {
+                Task { await model.loadMoreSongs() }
+            }
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -630,115 +638,6 @@ struct SearchView: View {
                 }
             }
             .padding(.horizontal, 16)
-        }
-    }
-
-    private var tabPicker: some View {
-        Picker("", selection: $model.tab) {
-            ForEach(SearchViewModel.Tab.allCases.filter { SearchViewModel.supports($0, provider: MusicProviderContext.shared.current) }) { tab in
-                Text(LocalizedStringKey(tab.rawValue)).tag(tab)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .padding(.horizontal, Theme.Layout.contentInset)
-        .padding(.top, Theme.Spacing.control)
-    }
-
-    private var currentEmpty: Bool {
-        switch model.tab {
-        case .all: return model.songs.isEmpty && model.artists.isEmpty
-        case .songs: return model.songs.isEmpty
-        case .artists: return model.artists.isEmpty
-        case .albums: return model.albums.isEmpty
-        case .playlists: return model.playlists.isEmpty
-        }
-    }
-
-    @ViewBuilder
-    private func songResults(_ tracks: [Track]) -> some View {
-        MusicTrackPanel(tracks: tracks, onLastTrackAppear: requestMoreSongs)
-    }
-
-    private func requestMoreSongs() {
-        guard model.songPageError == nil else { return }
-        Task { await model.loadMoreSongs() }
-    }
-
-    @ViewBuilder
-    private var songPageFooter: some View {
-        if model.isLoadingMoreSongs, model.tab == .songs {
-            MusicLibraryLoadingView(rowsPerColumn: 2)
-        } else if model.songPageError != nil {
-            Button("加载更多失败，点击重试") {
-                Task { await model.loadMoreSongs() }
-            }
-            .frame(maxWidth: .infinity)
-        }
-    }
-
-    private var searchSongsShowPanel: Bool { !phoneLayout.isEnabled }
-
-    @ViewBuilder
-    private var tabContent: some View {
-        switch model.tab {
-        case .all:
-            if !model.songs.isEmpty {
-                VStack(alignment: .leading, spacing: Theme.Spacing.section) {
-                    SectionHeader(title: "单曲") {
-                        model.tab = .songs
-                    }
-                    .padding(.horizontal, Theme.Layout.contentInset)
-                    MusicTrackPanel(tracks: model.songs, scrollsHorizontally: true,
-                                    showsHorizontalPanel: searchSongsShowPanel,
-                                    horizontalLoading: .init(hasMore: model.hasMoreSongs,
-                                        isLoading: model.isLoadingMoreSongs, error: model.songPageError,
-                                        loadMore: { await model.loadMoreSongs() }))
-                }
-            }
-            if !model.artists.isEmpty {
-                Shelf(title: "歌手", seeAll: { model.tab = .artists },
-                      itemCount: model.artists.count, resetKey: model.artists.first?.id,
-                      loading: model.horizontalLoading(for: .artists), circularCover: true, cardWidth: 140) { visibleCount in
-                    artistCards(model.artists.prefix(visibleCount))
-                }
-            }
-            if !model.albums.isEmpty {
-                Shelf(title: "专辑", seeAll: { model.tab = .albums },
-                      itemCount: model.albums.count, resetKey: model.albums.first?.id,
-                      loading: model.horizontalLoading(for: .albums)) { visibleCount in
-                    albumCards(model.albums.prefix(visibleCount))
-                }
-            }
-            if !model.playlists.isEmpty {
-                Shelf(title: "歌单", seeAll: { model.tab = .playlists },
-                      itemCount: model.playlists.count, resetKey: model.playlists.first?.id,
-                      loading: model.horizontalLoading(for: .playlists)) { visibleCount in
-                    playlistCards(model.playlists.prefix(visibleCount))
-                }
-            }
-            if currentEmpty, !model.isLoading {
-                EmptyStateView(icon: "magnifyingglass", title: "没有找到相关结果")
-                    .frame(minHeight: 300)
-            }
-        case .songs:
-            songResults(model.songs)
-            songPageFooter
-        case .artists:
-            CardGrid(minWidth: 140, fixedColumnWidth: false) {
-                artistCards(model.artists)
-            }
-            .padding(.horizontal, Theme.Layout.contentInset)
-        case .albums:
-            CardGrid {
-                albumCards(model.albums)
-            }
-            .padding(.horizontal, Theme.Layout.contentInset)
-        case .playlists:
-            CardGrid {
-                playlistCards(model.playlists)
-            }
-            .padding(.horizontal, Theme.Layout.contentInset)
         }
     }
 
@@ -883,5 +782,33 @@ private struct SearchCategoryCard: View {
         .aspectRatio(1.55, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// 搜索框的系统 .searchable。带 isPresented 的那版要 iOS 17 / macOS 14，
+/// 最低支持 iOS 16 / macOS 15 的机器走下面不带 isPresented 的那版，
+/// 一样能搜、一样有提示字，只是不支持从代码里拉起搜索框。
+private struct SearchFieldPresentation: ViewModifier {
+    @Binding var text: String
+    @Binding var isPresented: Bool
+    let prompt: String
+
+    func body(content: Content) -> some View {
+        // 搜索框默认是“下滑才出现”，打开搜索页时藏在导航栏里，
+        // 得下滑一下才露出来。displayMode 钉死 .always，让它一直显示。
+        // navigationBarDrawer 只在 iOS 上有，macOS 用默认样式。
+        #if os(iOS)
+        if #available(iOS 17, *) {
+            content.searchable(text: $text, isPresented: $isPresented, placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
+        } else {
+            content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
+        }
+        #else
+        if #available(macOS 14, *) {
+            content.searchable(text: $text, isPresented: $isPresented, prompt: prompt)
+        } else {
+            content.searchable(text: $text, prompt: prompt)
+        }
+        #endif
     }
 }

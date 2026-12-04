@@ -64,13 +64,6 @@ extension BodianMusicAPI {
         return (data["resultList"] as? [[String: Any]] ?? []).map { Self.string($0["relword"]) }
     }
 
-    func hotSearchWords() async throws -> [String] {
-        let data = try await data("search/topic/word/list")
-        return (data["hotWord"] as? [[String: Any]] ?? [])
-            .sorted { (Self.int($0["sort"]) ?? 0) < (Self.int($1["sort"]) ?? 0) }
-            .map { Self.string($0["key"]) }
-    }
-
     // MARK: Charts and categories
 
     /// 22 public charts in groups; the H5 group links out and carries no id.

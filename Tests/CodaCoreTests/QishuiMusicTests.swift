@@ -822,7 +822,7 @@ struct QishuiMusicTests {
         #expect(SearchViewModel.supports(.albums, provider: .qishui))
         #expect(MusicProvider.qishui.supportsFavoriteChanges)
         #expect(MusicProvider.qishui.supports(.likedSongs))
-        for feature: MusicServiceFeature in [.playlistCreation, .playlistDeletion, .playlistTrackAddition, .playlistChanges, .searchSuggestions, .playlistSubscriptions, .collectionAlbums, .collectionArtists, .recentPlays, .playbackReporting] {
+        for feature: MusicServiceFeature in [.playlistCreation, .playlistDeletion, .playlistTrackAddition, .playlistChanges, .playlistSubscriptions, .collectionAlbums, .collectionArtists, .recentPlays, .playbackReporting] {
             #expect(MusicProvider.qishui.supports(feature))
         }
         for feature: MusicServiceFeature in [.downloads, .dailySongs, .personalFM, .cloud] {

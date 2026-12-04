@@ -51,33 +51,8 @@ extension QishuiMusicAPI {
                          payload: try Self.playlistMediaPayload(playlistID: playlistID, trackIDs: trackIDs))
     }
 
-    // MARK: - Search keywords
-
-    private static var keywordQuery: [String: String] {
-        ["aid": "386088", "app_name": "luna_pc", "device_platform": "windows", "version_code": "30030000"]
-    }
-
-    /// `GET /luna/pc/sug` (official client SearchBox, `sug_scene=main`).
-    func searchSuggestions(keyword: String, limit: Int = 8) async throws -> [String] {
-        let keyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty else { return [] }
-        var query = Self.keywordQuery
-        query["q"] = keyword
-        query["sug_scene"] = "main"
-        query["sug_search_id"] = UUID().uuidString.lowercased()
-        let body = try await send(host: .pc, path: "/luna/pc/sug", query: query, cookie: nil,
-                                  userAgent: "LunaPC/3.3.0(359450208)").0
-        return Array(Self.keywordTexts(body["sugs"] ?? body["data"] ?? body, excluding: keyword).prefix(limit))
-    }
-
-    /// `GET /luna/suggest-words/default`: hot or recommended search words.
-    func hotSearchWords(limit: Int = 8) async throws -> [String] {
-        let body = try await send(host: .pc, path: "/luna/suggest-words/default", query: Self.keywordQuery, cookie: nil,
-                                  userAgent: "LunaPC/3.3.0(359450208)").0
-        return Array(Self.keywordTexts(body, excluding: "").prefix(limit))
-    }
-
     /// Accepts plain strings or objects; the response shape varies by client version.
+    /// Kept for the keyword-parsing tests; the suggestion endpoint that used it is gone.
     nonisolated static func keywordTexts(_ value: Any?, excluding excluded: String) -> [String] {
         let keys = ["suggestion", "word", "query", "sug", "text", "keyword", "content", "display_text", "show_word", "title"]
         var seen = Set<String>(), result: [String] = []
@@ -102,4 +77,5 @@ extension QishuiMusicAPI {
         walk(value, depth: 0)
         return result
     }
+
 }

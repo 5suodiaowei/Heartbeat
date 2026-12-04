@@ -361,6 +361,7 @@ final class QQMusicAPI {
         case .artists: listKey = "singer"; searchType = 1
         case .albums: listKey = "item_album"; searchType = 2
         case .playlists: listKey = "item_songlist"; searchType = 3
+        case .djRadios: throw ProviderRequestError.unknown("QQ 音乐不支持播客搜索")
         }
         let pageSize = 20
         var start = offset % pageSize
@@ -419,31 +420,15 @@ final class QQMusicAPI {
             }
         case .playlists:
             result.playlists = rows.compactMap(Self.playlist(fromQQDiss:))
+        case .djRadios:
+            // 播客搜索只接网易云；QQ 没有这个接口，走不到这里。
+            break
         }
         return result
     }
 
-    func searchSuggestions(keyword: String) async throws -> [String] {
-        let data = try await operation("music.smartboxCgi.SmartBoxCgi", "GetSmartBoxResult",
-            ["search_id": Self.searchID(), "query": keyword, "num_per_page": 0, "page_idx": 0])
-        let rows = data["items"] as? [[String: Any]] ?? []
-        var seen = Set<String>()
-        return rows.compactMap { row in
-            guard row["type"] as? Int == 0, let hint = row["hint"] as? String else { return nil }
-            let keyword = hint.trimmingCharacters(in: .whitespacesAndNewlines)
-            return !keyword.isEmpty && seen.insert(keyword).inserted ? keyword : nil
-        }
-    }
-
     private static func searchID() -> String {
         String(Int64.random(in: 100_000_000_000_000_000...999_999_999_999_999_999))
-    }
-
-    /// QQ 音乐热搜词
-    func hotKeys(limit: Int = 10) async throws -> [String] {
-        let data = try await operation("music.musicsearch.HotkeyService", "GetHotkeyForQQMusicMobile", [:])
-        let rows = data["vec_hotkey"] as? [[String: Any]] ?? []
-        return Array(rows.compactMap { $0["query"] as? String }.prefix(limit))
     }
 
     // MARK: - 歌单管理（创建 / 删除 / 我喜欢）

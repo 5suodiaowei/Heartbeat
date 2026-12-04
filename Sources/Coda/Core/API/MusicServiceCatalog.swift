@@ -9,7 +9,7 @@ enum MusicServiceFeature: String, CaseIterable {
     case dailySongs, recommendationFeedback, personalFM, fmFeedback, intelligenceList, newAlbums, topArtists
     case toplists, toplistSongs, highQualityPlaylists, playlistDetail, songDetails
     case userPlaylists, likedSongs, favoriteChanges, collectionAlbums, collectionArtists
-    case searchSongs, searchArtists, searchAlbums, searchPlaylists, searchSuggestions
+    case searchSongs, searchArtists, searchAlbums, searchPlaylists
     case albumDetail, artistDetail, artistAlbums, similarArtists
     case playback, playbackReporting, audioQualities, lyrics, comments, commentChanges
     case playlistCreation, playlistDeletion, playlistTrackAddition, playlistChanges, playlistSubscriptions, recentPlays, cloud, cloudChanges, downloads
@@ -69,7 +69,6 @@ enum MusicServiceCatalog {
         .searchArtists: .init(netease: "search(type: .artists)", qq: "searchArtists", kugou: "searchArtists", qishui: "luna/search/artist", bodian: "search/artist/list"),
         .searchAlbums: .init(netease: "search(type: .albums)", qq: "searchAlbums", kugou: "searchAlbums", qishui: "luna/search/album", bodian: "search/album/list"),
         .searchPlaylists: .init(netease: "search(type: .playlists)", qq: "DoSearchForQQMusicLite", kugou: "searchPlaylists / v1/search/special", qishui: "luna/search/playlist", bodian: "search/playlist/list"),
-        .searchSuggestions: .init(netease: "searchSuggest / searchDefaultKeyword", qq: "GetSmartBoxResult / GetHotkeyForQQMusicMobile", kugou: "hotWords / v2/getSearchTip", qishui: "luna/suggest-words / luna/pc/sug", bodian: "search/tip/v2/list / search/topic/word/list"),
         .albumDetail: .init(netease: "album", qq: "albumSongs / GetAlbumSongList", kugou: "albumSongs / v1/album_audio/lite", qishui: "luna/pc/albums/{id}", bodian: "service/album/{id} / album/music/{id}", kugouNote: "缺少 album_id 时才按名称匹配唯一专辑"),
         .artistDetail: .init(netease: "artist", qq: "artistHotSongs / GetSingerSongList", kugou: "artistSongs", qishui: "luna/pc/artists/{id}", bodian: "service/artist/{id} / artist/music/{id}"),
         .artistAlbums: .init(netease: "artistAlbums", qq: "artistAlbums / GetAlbumList", kugou: "searchAlbums → artist-name match", qishui: "luna/pc/artists/{id}/albums", bodian: "service/artist/album/{id}", kugouNote: "搜索匹配，非完整唱片目录"),

@@ -358,28 +358,9 @@ struct IMusicPlayerPage: View {
     @State private var activeIndex: Int?
     @State private var lyricLineFrames = IMusicLyricLineFrameStore()
     @State private var lyricViewportFrame: CGRect = .zero
-    @State private var lyricsPageHeight: CGFloat = 0
-    // The lyrics page height while the bottom deck is visible (full height
-    // minus the deck), plus the deck height itself. The reading target is
-    // derived from this fixed geometry — 46% of it while the deck is
-    // visible, 50% of the full height once the deck hides — so the active
-    // line glides to the middle of the screen. Both values are fixed at
-    // layout time; deriving the target from the live page height instead
-    // would drag it around as the page grows and shrinks.
-    @State private var lyricsTargetBaseHeight: CGFloat = 0
+    // The bottom deck height, fixed at layout time. The translate row sits
+    // above the deck by this amount.
     @State private var lyricsDeckHeight: CGFloat = 0
-    // Bumped to re-scroll the active line onto the current reading target
-    // once the deck hide/show spring has settled (see
-    // scheduleLyricsRecenter).
-    @State private var lyricRecenterRevision: UInt = 0
-    @State private var lyricRecenterTask: Task<Void, Never>?
-    /// When the current deck hide/show spring ends. The deck flip runs a
-    /// 0.48s spring that glides the lyrics (the headroom spacer animates
-    /// with it); a line-change scroll landing inside that window snapshots
-    /// the mid-glide layout and fights the glide, so line changes defer
-    /// their scroll until the spring has settled (the recenter scheduled
-    /// with the flip settles the line at ~1.2s).
-    @State private var deckTransitionUntil: Date?
     @State private var isUserScrolling = false
     @State private var isLyricsDragActive = false
     @State private var resumeTask: Task<Void, Never>?
@@ -771,7 +752,7 @@ struct IMusicPlayerPage: View {
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("appleMusicQueuePage")
                     } else if showLyricsOnMobile {
-                        appleMusicLyricsPage(revealRegionHeight: controlsHeight, fullHeight: size.height, usesSharedArtwork: true)
+                        appleMusicLyricsPage(revealRegionHeight: controlsHeight, usesSharedArtwork: true)
                             .transition(.identity)
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("appleMusicLyricsPage")
@@ -907,7 +888,6 @@ struct IMusicPlayerPage: View {
         isUserScrolling = false
         isLyricsDragActive = false
         lyricsControlsTask?.cancel()
-        lyricRecenterTask?.cancel()
         withTransaction(Transaction(animation: nil)) {
             pageRevision &+= 1
             lyricsControlsVisible = true
@@ -1115,7 +1095,6 @@ struct IMusicPlayerPage: View {
 
     private func appleMusicLyricsPage(
         revealRegionHeight: CGFloat? = nil,
-        fullHeight: CGFloat = 0,
         usesSharedArtwork: Bool = false
     ) -> some View {
         GeometryReader { geometry in
@@ -1155,9 +1134,13 @@ struct IMusicPlayerPage: View {
                         .modifier(IMusicNowPlayingDismissRequest())
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if hasLyricTranslation, lyricsControlsVisible {
-                    HStack {
+                // The translate button floats above the deck as an overlay,
+                // not a layout row: as a row it consumed the deck height
+                // (292pt) and shortened the lyrics ScrollView, so songs
+                // with a translation never showed lyrics under the deck
+                // while songs without one did.
+                .overlay(alignment: .bottomTrailing) {
+                    if hasLyricTranslation, lyricsControlsVisible {
                         Button { settings.showLyricsTranslation.toggle() } label: {
                             Image(systemName: "character.bubble.fill")
                                 .font(.system(size: 20, weight: .medium))
@@ -1165,19 +1148,10 @@ struct IMusicPlayerPage: View {
                                 .background(.white.opacity(0.2), in: Circle())
                         }
                         .buttonStyle(.plain)
+                        .foregroundStyle(.white)
                         .accessibilityLabel(settings.showLyricsTranslation ? "隐藏歌词翻译" : "显示歌词翻译")
-                        Spacer()
+                        .padding(.bottom, lyricsDeckHeight + 8)
                     }
-                    .foregroundStyle(.white)
-                    .padding(.bottom, 8)
-                    // The lyrics page is full-height now (the spacer below
-                    // it is always 0 so hiding the deck can't re-layout the
-                    // lyrics), so without this the translate row would sit
-                    // at the very bottom of the screen, in the deck's row.
-                    // Keep it above the deck, where it was when the spacer
-                    // reserved the deck height. lyricsDeckHeight is constant
-                    // while on this page, so this never moves the lyrics.
-                    .padding(.bottom, lyricsDeckHeight)
                 }
             }
             .padding(.horizontal, 32)
@@ -1185,14 +1159,10 @@ struct IMusicPlayerPage: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
             .contentShape(Rectangle())
             .coordinateSpace(name: "lyricsPage")
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lyricsPageHeight = $0 }
             .onAppear {
-                lyricsTargetBaseHeight = fullHeight - (revealRegionHeight ?? 0)
                 lyricsDeckHeight = revealRegionHeight ?? 0
             }
-            .onChange(of: fullHeight) { lyricsTargetBaseHeight = $0 - (revealRegionHeight ?? 0) }
             .onChange(of: revealRegionHeight) {
-                lyricsTargetBaseHeight = fullHeight - ($0 ?? 0)
                 lyricsDeckHeight = $0 ?? 0
             }
             .accessibilityElement(children: .contain)
@@ -1210,26 +1180,29 @@ struct IMusicPlayerPage: View {
                         revealLyricsControls()
                         return
                     }
-                    // Lyric taps are handled by the row Buttons above, which
-                    // show the same transparent press box as the landscape
-                    // column. This gesture only reveals the controls.
+                    // Otherwise a tapped line seeks to its timestamp. Only taps
+                    // inside the lyric viewport count; the header never seeks.
+                    guard lyricViewportFrame.contains(value.location),
+                          let id = lyricLineFrames.frames.first(where: { $0.value.contains(value.location) })?.key,
+                          let line = player.lyrics?.lines.first(where: { $0.id == id }),
+                          line.time.isFinite else { return }
+                    resumeTask?.cancel()
+                    isUserScrolling = false
+                    // The displayed lines are shifted by the lyric fine-tune
+                    // offset, so seeking to the raw line time lands
+                    // late/early by that offset.
+                    player.seek(to: line.time - player.lyricsTimeOffset)
+                    if lyricsControlsVisible { scheduleLyricsControlsAutoHide() }
                 })
         }
-    }
-
-    /// True while the deck hide/show spring is still running.
-    private var isDeckTransitioning: Bool {
-        deckTransitionUntil.map { Date() < $0 } ?? false
     }
 
     private func revealLyricsControls() {
         guard showLyricsOnMobile else { return }
         motionFrameRate.request()
-        deckTransitionUntil = Date().addingTimeInterval(0.55)
         withAnimation(pageAnimation) {
             lyricsControlsVisible = true
         }
-        scheduleLyricsRecenter()
         scheduleLyricsControlsAutoHide()
     }
 
@@ -1315,30 +1288,9 @@ struct IMusicPlayerPage: View {
             }
             guard !UIAccessibility.isVoiceOverRunning else { return }
             motionFrameRate.request()
-            deckTransitionUntil = Date().addingTimeInterval(0.55)
             withAnimation(pageAnimation) {
                 lyricsControlsVisible = false
             }
-            scheduleLyricsRecenter()
-        }
-    }
-
-    /// Re-scrolls the active line onto the current reading target once the
-    /// deck hide/show spring has settled. The headroom glide carries the
-    /// line in the common case, but a line change that lands inside the
-    /// 0.48s transition snapshots the mid-animation layout in scrollToLyric
-    /// and can leave the line well below center until the next line change;
-    /// this glides it the rest of the way. It fires ~1.2s after the flip,
-    /// when the 0.48s spring is settled — firing earlier would snapshot a
-    /// still-moving headroom and overshoot by the remaining travel. A
-    /// no-op when the line is already on target.
-    private func scheduleLyricsRecenter() {
-        lyricRecenterTask?.cancel()
-        lyricRecenterTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(1200))
-            guard !Task.isCancelled, showLyricsOnMobile, !queuePageVisible,
-                  !isUserScrolling, !isLyricsDragActive else { return }
-            lyricRecenterRevision &+= 1
         }
     }
 
@@ -1630,26 +1582,10 @@ struct IMusicPlayerPage: View {
                 ScrollViewReader { proxy in
                     ScrollView(showsIndicators: false) {
                         LazyVStack(alignment: .leading, spacing: 24) {
-                            // Fixed headroom (see lyricTopHeadroom): the first
-                            // line already sits on the reading target, so the
-                            // opening lines no longer leave half the screen blank.
-                            Color.clear.frame(height: lyricTopHeadroom)
+                            Color.clear.frame(height: geometry.size.height * 0.06)
                             ForEach(lyrics.lines) { line in
-                                Button {
-                                    guard line.time.isFinite else { return }
-                                    resumeTask?.cancel()
-                                    isUserScrolling = false
-                                    // Same basis as the Coda column and the Panels list:
-                                    // the displayed lines are shifted by the lyric
-                                    // fine-tune offset, so seeking to the raw line time
-                                    // lands late/early by that offset.
-                                    player.seek(to: line.time - player.lyricsTimeOffset)
-                                    if lyricsControlsVisible { scheduleLyricsControlsAutoHide() }
-                                } label: {
-                                    bigLyricLine(line, isActive: line.id == activeIndex)
-                                }
-                                .buttonStyle(LyricPressButtonStyle())
-                                .id(line.id)
+                                bigLyricLine(line, isActive: line.id == activeIndex)
+                                    .id(line.id)
                             }
                             Color.clear.frame(height: geometry.size.height * 0.78)
                         }
@@ -1675,23 +1611,6 @@ struct IMusicPlayerPage: View {
                         guard index != activeIndex else { return }
                         activeIndex = index
                         guard !isUserScrolling, let index else { return }
-                        // A deck hide/show is gliding the content right
-                        // now (the headroom spacer animates with the
-                        // 0.48s spring). An animated scroll on top of it
-                        // snapshots the mid-glide layout and fights the
-                        // glide. Skip the scroll here; the recenter
-                        // scheduled with the flip settles the line once
-                        // the spring has settled (~1.2s).
-                        guard !isDeckTransitioning else { return }
-                        scrollToLyric(index, proxy: proxy)
-                    }
-                    .onChange(of: lyricRecenterRevision) { _ in
-                        // Settles the active line onto the current reading
-                        // target after a deck hide/show (see
-                        // scheduleLyricsRecenter). A no-op when the line is
-                        // already on target.
-                        guard !isUserScrolling, let index = lyricsCursor.activeIndex else { return }
-                        activeIndex = index
                         scrollToLyric(index, proxy: proxy)
                     }
                     .onAppear {
@@ -1842,71 +1761,37 @@ struct IMusicPlayerPage: View {
         .animation(.easeOut(duration: 0.25), value: isUserScrolling)
     }
 
-    // The reading target follows the deck: 46% of the deck-visible height
-    // (full height minus the deck) while the controls are showing, 50% of
-    // the full height once they hide, so the active line glides to the
-    // middle of the screen. The target is a pure function of
-    // lyricsControlsVisible, which flips inside the same
-    // withAnimation(pageAnimation) transaction as the deck fade and the
-    // spacer shrink — so the headroom derived from it animates with the
-    // same 0.48s spring and the line glides in sync with the fading
-    // controls instead of jumping. (The old 6a58619 approach pinned the
-    // target to the deck-visible geometry so the lyrics never moved; the
-    // user has since asked for the glide to center instead.) Deriving the
-    // target from the live page height would still be wrong: geometry
-    // callbacks land outside the deck's animation transaction, so the
-    // headroom would snap while the deck was still fading and the lyrics
-    // would ghost over the half-faded controls.
-    // Coda: the active line sits at a fixed anchor (36% of the viewport)
-    // whether the controls are shown or hidden. The old code moved the
-    // target when the deck hid (46% of the short page vs 50% of the full
-    // page), so the headroom and the scroll anchor both moved and the
-    // lyrics jumped twice. Now the target is a fixed fraction of the
-    // full height in both states, so hiding the deck moves nothing.
-    private var lyricTargetY: CGFloat {
-        let fullHeight = lyricsTargetBaseHeight + lyricsDeckHeight
-        if fullHeight > 0 {
-            return fullHeight * 0.36
-        }
-        return lyricsPageHeight > 0 ? lyricsPageHeight * 0.36 : 0
-    }
-
-    private var lyricReadingAnchor: UnitPoint {
-        let height = lyricViewportFrame.height
-        guard height > 0, lyricTargetY > 0 else { return UnitPoint(x: 0.5, y: 0.4) }
-        let y = (lyricTargetY - lyricViewportFrame.minY) / height
-        return UnitPoint(x: 0.5, y: min(max(y, 0.05), 0.95))
-    }
-
-    // Fixed headroom, NOT a fraction of the viewport height: a
-    // viewport-relative spacer grows when the deck hides and shoves every
-    // line down. Sized so the first line already sits on the reading
-    // target with offset 0 — no blank half-screen above the opening lines.
-    private var lyricTopHeadroom: CGFloat {
-        guard lyricTargetY > 0 else { return 280 }
-        let top = lyricViewportFrame.minY > 0 ? lyricViewportFrame.minY : 92
-        return max(24, lyricTargetY - top - 20)
-    }
+    /// The sung line rests about a fifth of the way down the lyric viewport.
+    private static let lyricReadingAnchor = UnitPoint(x: 0.5, y: 0.18)
 
     private static let activeLyricScale: CGFloat = 1.06
 
+    /// Glide in with the same spring as a lyric advance instead of snapping
+    /// the list to the active line on appear. Scrolling is deferred a turn:
+    /// the list has not laid out yet while `onAppear` runs, and `scrollTo`
+    /// on an unlaid list does nothing.
     private func adoptCursor(proxy: ScrollViewProxy) {
         let index = lyricsCursor.activeIndex
         activeIndex = index
         guard let index else { return }
         DispatchQueue.main.async {
-            // Glide in with the same spring as a lyric advance instead of
-            // snapping the list to the active line on appear.
-            scrollToLyric(index, proxy: proxy)
+            // Re-read at execution time: a line change may have fired in
+            // the deferred turn, and scrolling to the stale line would
+            // leave the list one line behind until the next line change.
+            guard let current = self.lyricsCursor.activeIndex else { return }
+            self.scrollToLyric(current, proxy: proxy)
         }
     }
 
+    /// Move the sung line into reading position. The short spring settles in
+    /// well under a line's length, so the view never trails the audio; the
+    /// previous 0.8s response could still be moving when the next line began.
     private func scrollToLyric(_ index: Int, proxy: ScrollViewProxy) {
         if reduceMotion {
-            proxy.scrollTo(index, anchor: lyricReadingAnchor)
+            proxy.scrollTo(index, anchor: Self.lyricReadingAnchor)
         } else {
             withAnimation(IMusicMotion.lyricScroll) {
-                proxy.scrollTo(index, anchor: lyricReadingAnchor)
+                proxy.scrollTo(index, anchor: Self.lyricReadingAnchor)
             }
         }
     }

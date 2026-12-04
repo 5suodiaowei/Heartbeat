@@ -757,6 +757,9 @@ final class PlatformMusicAPI {
             persist()
             return .init(songs: nil, albums: nil, artists: nil, playlists: try items.map { try playlist($0) },
                          songCount: nil, albumCount: nil, artistCount: nil, playlistCount: nil)
+        case .djRadios:
+            // 播客搜索只接网易云；QQ / 酷狗没有这个接口，走不到这里。
+            break
         }
         persist()
         return .init(songs: songs, albums: albums, artists: artists, playlists: nil, songCount: nil, albumCount: nil, artistCount: nil, playlistCount: nil)
@@ -1733,6 +1736,10 @@ extension PlatformMusicAPI {
             try MusicProviderContext.shared.check(ticket)
             return .init(songs: nil, albums: nil, artists: nil, playlists: try page.playlists.map { try playlist($0) },
                          songCount: nil, albumCount: nil, artistCount: nil, playlistCount: page.total)
+        case .djRadios:
+            // 播客搜索只接网易云；波点没有这个接口，走不到这里。
+            return .init(songs: nil, albums: nil, artists: nil, playlists: nil,
+                         songCount: nil, albumCount: nil, artistCount: nil, playlistCount: nil)
         }
     }
 

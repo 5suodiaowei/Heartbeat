@@ -213,6 +213,8 @@ final class SettingsManager: ObservableObject {
         static let mainWindowAmbientBackgroundIntensity = "settings.mainWindowAmbientBackgroundIntensity"
         /// Whether the Lock Screen shows the current cover full-screen (iOS 26+).
         static let lockScreenFullScreenArtwork = "settings.lockScreenFullScreenArtwork"
+        /// Whether the Lock Screen shows the current lyric line as the Now Playing title.
+        static let lockScreenLyrics = "settings.lockScreenLyrics"
         static let enableAudioCache = "settings.enableAudioCache"
         static let audioCacheSizeMB = "settings.audioCacheSizeMB"
         static let audioCacheAutomatic = "settings.audioCacheAutomatic"
@@ -513,6 +515,18 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    /// Whether the Lock Screen shows the current lyric line as the Now
+    /// Playing title ("song · artist" as the subtitle) while a song plays.
+    /// On by default; with no lyric line, the song name shows as before.
+    @Published var lockScreenLyricsEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(
+                lockScreenLyricsEnabled,
+                forKey: Keys.lockScreenLyrics
+            )
+        }
+    }
+
     private init() {
         let defaults = UserDefaults.standard
         audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init(rawValue:)) ?? .exhigh
@@ -583,5 +597,7 @@ final class SettingsManager: ObservableObject {
         )
         lockScreenFullScreenArtworkEnabled =
             defaults.object(forKey: Keys.lockScreenFullScreenArtwork) as? Bool ?? false
+        lockScreenLyricsEnabled =
+            defaults.object(forKey: Keys.lockScreenLyrics) as? Bool ?? true
     }
 }

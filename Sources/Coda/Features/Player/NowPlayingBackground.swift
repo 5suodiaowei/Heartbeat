@@ -307,11 +307,11 @@ struct NowPlayingBackground: View {
             return
         }
         guard !Task.isCancelled else { return }
-        guard let cgImage = image.cgImageRef else {
-            blurredArtwork = image
-            blurredAnchor = .center
-            return
-        }
+        // 先把图放出来，跟封面同时出现；人脸取景检测在后台跑，
+        // 好了再更新裁剪锚点（模糊背景下这点位移看不出来）。
+        blurredArtwork = image
+        blurredAnchor = .center
+        guard let cgImage = image.cgImageRef else { return }
         let anchor = await Task.detached {
             if let cached = ArtworkFramingDedup.detection(matching: cgImage) {
                 return cached
@@ -320,8 +320,7 @@ struct NowPlayingBackground: View {
             ArtworkFramingDedup.store(detection, for: cgImage)
             return detection
         }.value
-        guard !Task.isCancelled else { return }
-        blurredArtwork = image
+        guard !Task.isCancelled, self.artworkURL == artworkURL else { return }
         blurredAnchor = anchor
     }
 

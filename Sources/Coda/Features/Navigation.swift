@@ -255,7 +255,9 @@ struct DestinationsModifier: ViewModifier {
         case .cloud:
             CloudView()
         case .search(let query):
-            SearchView(query: query)
+            // 跟 tab 里的搜索页一样挂 .id：换平台/账号时重建，作用域回到“综合”，
+            // 不然换平台后作用域可能卡在新平台不支持的值上。
+            SearchView(query: query).id(account.sessionRevision)
         case .qqBrowse(let kind):
             QQMusicBrowseView(kind: kind)
         case .exploreCategory(let category):

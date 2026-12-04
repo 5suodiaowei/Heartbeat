@@ -63,7 +63,6 @@ struct KugouLiveAccountProbeTests {
         await Self.report("推荐歌单") { "\(try await api.recommendPlaylists().count) 个" }
         await Self.report("每日推荐") { "\(try await api.everydayRecommend().count) 首" }
         await Self.report("私人漫游") { "\(try await api.personalFM().count) 首" }
-        await Self.report("热搜") { "\(try await api.hotWords().count) 个" }
 
         for card in KugouMusicAPI.SongCard.allCases {
             await Self.report("推荐卡片 \(card)") {

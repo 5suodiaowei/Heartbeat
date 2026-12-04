@@ -17,6 +17,10 @@ final class NowPlayingManager {
     private var info: [String: Any] = [:]
     private var representedTrackID: Int?
     private var representedTrack: Track?
+    /// The lyric line currently published as the lock-screen title, if
+    /// any: a mid-song metadata refresh keeps showing it instead of
+    /// dropping back to the song name until the next line arrives.
+    private var publishedLyric: String?
     /// Raw cover bytes of the current track, kept for the iOS 26 Lock Screen
     /// fullscreen artwork (the encoder needs the original data, not a
     /// decoded image).
@@ -167,6 +171,7 @@ final class NowPlayingManager {
             || info[MPMediaItemPropertyArtwork] == nil
         let previousArtwork = artworkChanged ? nil : info[MPMediaItemPropertyArtwork]
         let previousInfo = info
+        let isSameTrack = representedTrackID == track.id
         representedTrackID = track.id
         representedTrack = track
         if artworkChanged {
@@ -212,6 +217,21 @@ final class NowPlayingManager {
                 previousInfo[MPNowPlayingInfoProperty3x4AnimatedArtwork]
         }
         #endif
+        if isSameTrack, let lyric = publishedLyric {
+            // A mid-song metadata refresh (e.g. a quality-switch restore)
+            // must not drop the lyric title back to the song name until
+            // the next line arrives.
+            let metadata = NowPlayingLyricsFormatter.metadata(
+                songTitle: track.name,
+                songArtist: track.artistNames,
+                currentLyric: lyric,
+                isEnabled: SettingsManager.shared.lockScreenLyricsEnabled
+            )
+            info[MPMediaItemPropertyTitle] = metadata.title
+            info[MPMediaItemPropertyArtist] = metadata.subtitle
+        } else if !isSameTrack {
+            publishedLyric = nil
+        }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = .playing
         refreshLikeState()
@@ -219,6 +239,27 @@ final class NowPlayingManager {
         if artworkChanged {
             loadArtwork(for: track)
         }
+    }
+
+    /// Publishes the current lyric line as the lock-screen title
+    /// ("song · artist" as the subtitle). Only writes to the center when
+    /// the text actually changed, and only for the track the center is
+    /// currently representing — a late line from the previous song is
+    /// dropped instead of mislabelling the new one.
+    func updateCurrentLyric(_ lyric: String?, for trackID: Int) {
+        guard representedTrackID == trackID, let track = representedTrack else { return }
+        publishedLyric = lyric
+        let metadata = NowPlayingLyricsFormatter.metadata(
+            songTitle: track.name,
+            songArtist: track.artistNames,
+            currentLyric: lyric,
+            isEnabled: SettingsManager.shared.lockScreenLyricsEnabled
+        )
+        guard info[MPMediaItemPropertyTitle] as? String != metadata.title
+            || info[MPMediaItemPropertyArtist] as? String != metadata.subtitle else { return }
+        info[MPMediaItemPropertyTitle] = metadata.title
+        info[MPMediaItemPropertyArtist] = metadata.subtitle
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
     /// The plain cover fetch the lock screen has always used: 1024px through
@@ -562,6 +603,7 @@ final class NowPlayingManager {
         #endif
         representedTrackID = nil
         representedTrack = nil
+        publishedLyric = nil
         artworkData = nil
         info = [:]
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil

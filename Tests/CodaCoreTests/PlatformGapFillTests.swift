@@ -123,10 +123,6 @@ private func song(hash: String, mix: String? = nil, albumAudio: String? = nil) -
 }
 
 @Suite struct SearchKeywordTests {
-    @Test func uniqueDropsBlankDuplicatesAndKeyword() {
-        #expect(SearchKeywords.unique([" 晴天 ", "晴天", "", "周杰伦", "稻香", "七里香"], excluding: "周杰伦", limit: 2) == ["晴天", "稻香"])
-    }
-
     @Test func newlyWiredFeaturesAreInTheCatalog() {
         #expect(MusicProvider.kugou.supports(.favoriteChanges))
         #expect(MusicProvider.kugou.supports(.collectionArtists))
@@ -134,7 +130,6 @@ private func song(hash: String, mix: String? = nil, albumAudio: String? = nil) -
         // album_audio/related lists other versions of one song, not similar songs.
         #expect(!MusicProvider.kugou.supports(.personalizedSuggestions))
         #expect(MusicProvider.kugou.supportsPlaylistRename)
-        #expect(MusicProvider.qishui.supports(.searchSuggestions))
         #expect(MusicProvider.qishui.supports(.playlistDeletion))
         #expect(MusicProvider.qishui.supports(.playlistTrackAddition))
         #expect(MusicProvider.qishui.supportsPlaylistRename)

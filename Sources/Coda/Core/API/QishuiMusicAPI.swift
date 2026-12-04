@@ -808,6 +808,9 @@ final class QishuiMusicAPI: ObservableObject {
         case .playlists: entityType = "playlist"
         case .albums: entityType = "album"
         case .artists: entityType = "artist"
+        case .djRadios:
+            // 播客搜索只接网易云；汽水没有这个接口，直接给空结果。
+            return .init()
         }
         let revision = MusicProviderContext.shared.ticket
         let key = "\(revision):\(keyword):\(entityType)"
@@ -840,6 +843,7 @@ final class QishuiMusicAPI: ObservableObject {
         case .playlists: return .init(playlists: objects.compactMap(Self.playlist), total: total)
         case .albums: return .init(albums: objects.compactMap(Self.albumMetadata), total: total)
         case .artists: return .init(artists: objects.compactMap(Self.artistMetadata), total: total)
+        case .djRadios: return .init()
         }
     }
 

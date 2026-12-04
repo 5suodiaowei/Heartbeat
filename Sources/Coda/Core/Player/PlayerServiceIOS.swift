@@ -221,6 +221,7 @@ final class PlayerService: ObservableObject {
         }
     }
     private var lyricsSettingsObservation: AnyCancellable?
+    private var lockScreenLyricsObservation: AnyCancellable?
     private var mixWithOtherAppsObservation: AnyCancellable?
     @Published private(set) var lyricsLoadFailed = false
     @Published private(set) var lyricsSource: LyricsSource = .automatic
@@ -398,6 +399,23 @@ final class PlayerService: ObservableObject {
                 // the setting is stored, so use its incoming value explicitly.
                 self.updateLyricsCursor(at: self.livePlaybackTime, wordByWord: enabled)
                 self.lyricsCursor.seekRevision &+= 1
+            }
+
+        // Lock-screen lyrics: when the highlighted line changes, publish
+        // it as the Now Playing title ("song · artist" as subtitle).
+        // removeDuplicates means this fires only on a line change, never
+        // on the 100ms clock tick; the track-ID guard drops lines that
+        // arrive after the song already changed.
+        lockScreenLyricsObservation = lyricsCursor.$activeIndex
+            .removeDuplicates()
+            .sink { [weak self] index in
+                guard let self, let trackID = self.currentTrack?.id else { return }
+                let lyric: String? = index.flatMap { idx in
+                    guard let lines = self.lyrics?.synchronizedLines,
+                          lines.indices.contains(idx) else { return nil }
+                    return lines[idx].text
+                }
+                NowPlayingManager.shared.updateCurrentLyric(lyric, for: trackID)
             }
 
         // The mix switch applies live. @Published delivers before the
@@ -749,11 +767,18 @@ final class PlayerService: ObservableObject {
 
     /// Recomputes the current lyric line, publishing only on a change.
     /// Uses the same media-time basis as karaoke word highlighting.
-    private func updateLyricsCursor(at seconds: TimeInterval, wordByWord: Bool? = nil) {
+    /// `playingOverride` lets a seek re-anchor the cursor with the clock
+    /// running: the default derivation freezes the clock while a seek is
+    /// pending (pendingSeek != nil), which stalls the karaoke wipe at 0
+    /// words lit on the tapped line until finishSeek. A tap-seek passes
+    /// the live playing state so the wipe starts from the tapped line
+    /// at once, instead of waiting for the engine seek to land.
+    private func updateLyricsCursor(at seconds: TimeInterval, wordByWord: Bool? = nil, playingOverride: Bool? = nil) {
         let wordTimed = (wordByWord ?? SettingsManager.shared.verbatimLyrics)
             && lyrics?.lines.contains(where: { $0.words?.isEmpty == false }) == true
         // Line lyrics lead by 0.2s. Authored word timing uses its original timestamps.
-        lyricsCursor.synchronize(lyrics: lyrics, at: seconds, playing: isPlaying && !isBuffering && pendingSeek == nil,
+        let playing = playingOverride ?? (isPlaying && !isBuffering && pendingSeek == nil)
+        lyricsCursor.synchronize(lyrics: lyrics, at: seconds, playing: playing,
             rate: Double(engine.rate), duration: duration, advanceTime: wordTimed ? 0 : 0.2, timeOffset: lyricsTimeOffset)
     }
 
@@ -784,8 +809,13 @@ final class PlayerService: ObservableObject {
               let seconds = engine.currentPlaybackTime, seconds.isFinite else { return }
         let drift = abs(lyricsCursor.playbackTime - lyricsTimeOffset - seconds)
         progress = seconds
-        updateLyricsCursor(at: seconds)
+        // Only re-anchor on genuine drift (or the forced first check).
+        // Re-anchoring on a sub-slew difference can flip the active line
+        // across a boundary and fire a second scroll that interrupts the
+        // tap's in-flight spring; the 100 ms clock already tracks small
+        // drift, so there is nothing to fix when the clock is in sync.
         if force || drift > 0.12 {
+            updateLyricsCursor(at: seconds)
             zzTrace("lyricsResync t=\(seconds) drift=\(drift) force=\(force)")
             lyricsCursor.seekRevision &+= 1
             NowPlayingManager.shared.updateElapsed(seconds, rate: Double(engine.rate))
@@ -819,7 +849,13 @@ final class PlayerService: ObservableObject {
         pendingSeek = (target, itemID)
         seekCompletion = completion
         engine.seek(to: target)
-        updateLyricsCursor(at: target)
+        // Re-anchor with the clock RUNNING from the target, not frozen.
+        // The default derivation would freeze it (pendingSeek != nil) and
+        // stall the karaoke wipe at 0 words lit on the tapped line until
+        // finishSeek; passing the live playing state lets the wipe start
+        // from the tapped line at once. Scrub drags keep the old freeze
+        // (isScrubbing), so scrub behaviour is unchanged.
+        updateLyricsCursor(at: target, playingOverride: isPlaying && !isBuffering && !isScrubbing)
         lyricsCursor.seekRevision &+= 1
         NowPlayingManager.shared.updateElapsed(target, rate: 0)
         persistState()
@@ -2195,6 +2231,22 @@ final class PlayerService: ObservableObject {
               let current = currentTrack,
               QueuePrefetcher.permits(network: networkState, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         else { cancelQishuiPrefetch(); queuePrefetcher.update(nil); return }
+        // 下首歌的封面也提前下好，切歌时直接从缓存读，不用现下。
+        // 封面是小图，不受“总是最高”影响，音频预取关了它也照样跑。
+        let coverURLs = nextCandidates().prefix(2).compactMap { $0.track.album.picUrl.flatMap { $0.resizedImageURL(768) } }
+        if !coverURLs.isEmpty {
+            Task { await ImageCache.shared.prefetch(urls: coverURLs) }
+            // 人脸取景也提前算好，切歌时背景直接拿现成的锚点，不用再等检测。
+            Task.detached(priority: .utility) {
+                for url in coverURLs {
+                    if ArtworkFraming.detection(forKey: url.absoluteString) != nil { continue }
+                    guard let image = await ImageCache.shared.image(for: url),
+                          let cgImage = image.cgImageRef else { continue }
+                    let detection = ArtworkFraming.detect(in: cgImage, cacheKey: url.absoluteString)
+                    ArtworkFramingDedup.store(detection, for: cgImage)
+                }
+            }
+        }
         if current.platformSong?.source == .qishui {
             queuePrefetcher.update(nil)
             guard let next = nextCandidates().first?.track.platformSong?.qishui?.trackID else {

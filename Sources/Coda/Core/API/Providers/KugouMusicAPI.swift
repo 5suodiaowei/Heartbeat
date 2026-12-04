@@ -1327,33 +1327,6 @@ final class KugouMusicAPI {
         return songs
     }
 
-    /// 酷狗热搜榜（msearch hot_tab 的第一个榜单）。
-    func hotWords(limit: Int = 10) async throws -> [String] {
-        // msearch 从请求头读取 clienttime，只放在查询参数里会被拒绝。
-        let clientTime = "\(Int(Date().timeIntervalSince1970))"
-        var params = upstreamBaseParams()
-        params["token"] = nil
-        params["userid"] = nil
-        params["clienttime"] = clientTime
-        params["navid"] = "1"
-        params["plat"] = "2"
-        params["signature"] = upstreamAndroidSignature(params: params, data: "")
-        var headers = upstreamHeaders(extra: ["clienttime": clientTime])
-        headers["Cookie"] = nil
-        let response = try await request("/api/v3/search/hot_tab", baseURL: "https://msearch.kugou.com", method: "GET",
-                                         params: params, body: nil, headers: headers)
-        guard let data = response.json["data"] as? [String: Any],
-              let lists = data["list"] as? [[String: Any]],
-              let keywords = lists.first?["keywords"] as? [[String: Any]] else {
-            throw ProviderRequestError.decoding("酷狗热搜数据格式异常")
-        }
-        var seen = Set<String>()
-        return Array(keywords.compactMap { item -> String? in
-            let word = Self.clean(Self.string(item["keyword"]))
-            return word.isEmpty || !seen.insert(word).inserted ? nil : word
-        }.prefix(max(limit, 1)))
-    }
-
     /// Account collections are references to an author's public list. Their
     /// account-local ID has no files in the private cloud-list endpoint.
     func playlistSongs(playlist: ProviderPlaylist) async throws -> [ProviderSong] {
@@ -3317,16 +3290,6 @@ extension KugouMusicAPI {
     }
 
     // MARK: Search
-
-    func searchSuggestions(keyword: String, limit: Int = 8) async throws -> [String] {
-        let keyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty else { return [] }
-        let response = try await upstreamRequest("/v2/getSearchTip",
-            params: ["keyword": keyword, "AlbumTipCount": "0", "CorrectTipCount": "10", "MVTipCount": "0",
-                     "MusicTipCount": "10", "radiotip": "1"],
-            headers: ["x-router": "searchtip.kugou.com"], anonymous: true)
-        return Array(Self.searchTips(in: response.json, excluding: keyword).prefix(limit))
-    }
 
     static func searchTips(in json: [String: Any], excluding keyword: String) -> [String] {
         var seen = Set<String>(), result: [String] = []

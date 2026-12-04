@@ -136,7 +136,12 @@ enum LyricsMatching {
         }.count
         let wordBonus = 24 * Double(timed) / Double(lines.count)
         let translated = lines.filter { $0.translation?.isEmpty == false }.count
-        return wordBonus + 2 * Double(translated) / Double(lines.count)
+        // Translation outweighs the metadata gap between providers (a
+        // high-metadata untranslated candidate can reach ~104, an ID-matched
+        // translated one only ~102), so a translated candidate wins for the
+        // same recording. The metadata gate in score() still drops wrong
+        // recordings before this bonus can rescue them.
+        return wordBonus + 20 * Double(translated) / Double(lines.count)
     }
 
     static func isInstrumental(_ candidate: LyricsCandidate) -> Bool {

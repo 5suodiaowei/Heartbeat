@@ -43,7 +43,6 @@ import Testing
         let lists = try await api.searchPlaylists(keyword: "周杰伦", limit: 5, offset: 0).playlists
         #expect(lists.count == 5 && lists.allSatisfy { $0.bodian?.source == 4 })
         #expect(!(try await api.searchSuggestions(keyword: "周杰")).isEmpty)
-        #expect(!(try await api.hotSearchWords()).isEmpty)
         let charts = try await api.charts()
         #expect(charts.count >= 10 && charts.allSatisfy { $0.playlist.bodian?.isChart == true })
         #expect(try await api.chartSongs(try #require(charts.first?.playlist.bodian?.playlistID)).count >= 50)

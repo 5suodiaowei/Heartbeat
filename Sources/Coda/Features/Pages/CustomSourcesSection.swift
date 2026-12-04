@@ -132,7 +132,7 @@ struct CustomSourcesSection: View {
             DisclosureGroup(isExpanded: $isImportExpanded) {
                 importActions
             } label: {
-                Text("导入")
+                Label("导入", systemImage: "tray.and.arrow.down")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }

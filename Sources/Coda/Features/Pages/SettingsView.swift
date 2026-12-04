@@ -74,8 +74,10 @@ struct SettingsView: View {
                 #endif
 
                 Section("音源") {
-                    Toggle("官方源", isOn: $settings.enableOfficialSource)
-                    Text("开启后优先走官方源\n部分歌曲需官方会员")
+                    Toggle(isOn: $settings.enableOfficialSource) {
+                        Label("官方源", systemImage: "checkmark.seal.fill")
+                    }
+                    Text("部分歌曲需官方会员")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -95,11 +97,13 @@ struct SettingsView: View {
                 #endif
 
                 Section("主题模式") {
-                    Picker("主题模式", selection: $settings.appearance) {
+                    Picker(selection: $settings.appearance) {
                         ForEach(AppAppearance.allCases) { mode in
                             Label(mode.title, systemImage: mode.systemImage)
                                 .tag(mode)
                         }
+                    } label: {
+                        Label("主题模式", systemImage: "paintpalette.fill")
                     }
                     Text("跟随系统会根据设备外观自动切换浅色和深色主题。")
                         .font(Theme.Typography.caption)
