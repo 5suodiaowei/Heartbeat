@@ -237,9 +237,16 @@ struct IOSMiniPlayerBar: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// The track this bar shows: the Cover Flow selection while the
+    /// user is browsing the flow in the player page, otherwise the
+    /// playing track. Same `selected ?? current` rule as the player
+    /// page's title and background, so cover and title always move
+    /// together and never disagree.
+    private var displayTrack: Track? { player.coverFlowSelectedTrack ?? player.currentTrack }
+
     private var trackSummary: some View {
         HStack(spacing: presentation.isInline ? 8 : 10) {
-            CachedAsyncImage(url: player.currentTrack?.album.picUrl?.resizedImageURL(128))
+            CachedAsyncImage(url: displayTrack?.album.picUrl?.resizedImageURL(128))
                 .frame(
                     width: artworkSize,
                     height: artworkSize
@@ -257,14 +264,14 @@ struct IOSMiniPlayerBar: View {
                 }
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(player.currentTrack?.name ?? String(localized: "未在播放"))
+                Text(displayTrack?.name ?? String(localized: "未在播放"))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
 
                 // The compact inline accessory has room for the title only.
                 if !presentation.isInline {
-                    Text(player.currentTrack?.artistNames ?? "Heartbeat")
+                    Text(displayTrack?.artistNames ?? "Heartbeat")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -285,8 +292,8 @@ struct IOSMiniPlayerBar: View {
     private let controlIconSize: CGFloat = 20
 
     private var nowPlayingAccessibilityLabel: String {
-        let title = player.currentTrack?.name ?? String(localized: "正在播放")
-        guard let artist = player.currentTrack?.artistNames, !artist.isEmpty else {
+        let title = displayTrack?.name ?? String(localized: "正在播放")
+        guard let artist = displayTrack?.artistNames, !artist.isEmpty else {
             return title
         }
         return "\(title)，\(artist)"

@@ -114,160 +114,6 @@ extension PlayerService {
     }
 }
 
-// MARK: - Track swipe
-
-/// Horizontal intent belongs to track navigation, never to the lyrics toggle.
-enum IMusicTrackSwipePolicy {
-    static func direction(translation: CGSize, predicted: CGSize) -> Int? {
-        guard translation.width.isFinite, translation.height.isFinite,
-              predicted.width.isFinite, predicted.height.isFinite, abs(translation.width) >= 24,
-              abs(translation.width) > abs(translation.height) * 1.5 else { return nil }
-        let x = translation.width
-        guard abs(x) >= 64 || (abs(predicted.width) >= 180 && x * predicted.width > 0) else { return nil }
-        return x < 0 ? 1 : -1
-    }
-}
-
-/// Horizontal layout for a two-lane title carousel. Keeping the track names in
-/// separate viewport-width cells makes their gutter invariant under dragging.
-struct IMusicTrackTitleSwipeLayout {
-    let width: CGFloat
-    let gap: CGFloat
-    let direction: Int
-    let translation: CGFloat
-
-    var stripOffset: CGFloat {
-        direction > 0 ? translation : -(width + gap) + translation
-    }
-}
-
-struct IMusicTrackSwipeSession {
-    let revision: UInt
-    var isInvalidated = false
-    private(set) var isHorizontal: Bool?
-
-    mutating func update(translation: CGSize) {
-        if isHorizontal == nil {
-            isHorizontal = abs(translation.width) > abs(translation.height) * 1.5
-        }
-    }
-
-    func direction(translation: CGSize, predicted: CGSize, currentRevision: UInt) -> Int? {
-        guard !isInvalidated, revision == currentRevision, isHorizontal == true else { return nil }
-        return IMusicTrackSwipePolicy.direction(translation: translation, predicted: predicted)
-    }
-}
-
-/// One upper-surface carousel. Vertical drags remain available to the native
-/// collapse recognizer; a cancelled drag springs back without changing tracks.
-struct IMusicTrackSwipe: ViewModifier {
-    let revision: UInt
-    let enabled: Bool
-    let canGoBack: Bool
-    let canGoForward: Bool
-    /// Keep artwork stationary while the track-title row previews the queue.
-    var movesContent = true
-    let onCommit: (Int) -> Void
-    var onDragChange: (CGFloat) -> Void = { _ in }
-    var onDragEnd: () -> Void = {}
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @GestureState private var isDragging = false
-    @State private var session: IMusicTrackSwipeSession?
-    @State private var drag: CGFloat = 0
-    @State private var settling: CGFloat = 0
-    @State private var commitTask: Task<Void, Never>?
-
-    func body(content: Content) -> some View {
-        GeometryReader { geometry in
-            content
-                .frame(width: geometry.size.width, height: geometry.size.height)
-                .offset(x: reduceMotion || !movesContent ? 0 : settling + drag)
-                .opacity(reduceMotion || !movesContent
-                         ? 1
-                         : 1 - min(abs(settling + drag) / max(1, geometry.size.width), 1) * 0.3)
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 18, coordinateSpace: .global)
-                        .updating($isDragging) { _, state, _ in state = true }
-                        .onChanged { value in
-                            guard enabled, commitTask == nil else { return }
-                            if session == nil { session = IMusicTrackSwipeSession(revision: revision) }
-                            session?.update(translation: value.translation)
-                            guard session?.isHorizontal == true, session?.isInvalidated == false else { return }
-                            onDragChange(value.translation.width)
-                            let available = value.translation.width < 0 ? canGoForward : canGoBack
-                            withTransaction(Transaction(animation: nil)) {
-                                drag = value.translation.width * (available ? 0.75 : 0.12)
-                            }
-                        }
-                        .onEnded { value in
-                            let direction = session?.direction(translation: value.translation,
-                                                               predicted: value.predictedEndTranslation,
-                                                               currentRevision: revision)
-                            session = nil
-                            guard enabled, commitTask == nil, let direction,
-                                  (direction > 0 ? canGoForward : canGoBack) else {
-                                onDragEnd()
-                                withAnimation(reduceMotion ? nil : IMusicMotion.page) { drag = 0 }
-                                return
-                            }
-                            withTransaction(Transaction(animation: nil)) { settling = drag; drag = 0 }
-                            withAnimation(reduceMotion ? nil : .easeIn(duration: 0.16)) {
-                                settling = reduceMotion ? 0 : (direction > 0 ? -1 : 1) * geometry.size.width
-                            }
-                            commitTask = Task { @MainActor in
-                                do { try await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 160)) }
-                                catch { return }
-                                guard !Task.isCancelled else { return }
-                                commitTask = nil
-                                withTransaction(Transaction(animation: nil)) {
-                                    settling = reduceMotion ? 0 : (direction > 0 ? 1 : -1) * geometry.size.width * 0.3
-                                }
-                                onCommit(direction)
-                                onDragEnd()
-                                withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.9)) { settling = 0 }
-                            }
-                        }
-                )
-        }
-        .clipped()
-        .onChange(of: revision) { _ in
-            session?.isInvalidated = true
-            onDragEnd()
-            commitTask?.cancel()
-            commitTask = nil
-            withAnimation(reduceMotion ? nil : IMusicMotion.page) { drag = 0; settling = 0 }
-        }
-        .onChange(of: enabled) { enabled in
-            guard !enabled else { return }
-            session?.isInvalidated = true
-            onDragEnd()
-            commitTask?.cancel()
-            commitTask = nil
-            withAnimation(reduceMotion ? nil : IMusicMotion.page) { drag = 0; settling = 0 }
-        }
-        .onChange(of: isDragging) { active in
-            if !active {
-                // onEnded gets first refusal. A cancelled recognizer has no
-                // onEnded; clear its session on the following main-loop turn.
-                DispatchQueue.main.async {
-                    guard !isDragging else { return }
-                    session = nil
-                    onDragEnd()
-                    withAnimation(reduceMotion ? nil : IMusicMotion.page) { drag = 0 }
-                }
-            }
-        }
-        .onDisappear {
-            commitTask?.cancel()
-            commitTask = nil
-            session = nil
-            drag = 0
-            settling = 0
-            onDragEnd()
-        }
-    }
-}
-
 /// Only the active portrait page supplies an anchor. No cached screen-space
 /// rectangles can survive a rotation, safe-area change or controls reveal.
 private struct IMusicPlayerArtworkAnchorKey: PreferenceKey {
@@ -319,6 +165,12 @@ struct IMusicPlayerPage: View {
     let onOpenDestination: (Destination) -> Void
     var onAddToPlaylist: (() -> Void)? = nil
     var onShowComments: (() -> Void)? = nil
+    /// The app-resolved appearance (user setting, else the system scheme),
+    /// passed down from the parent — NOT the environment colorScheme,
+    /// which this page forces to dark. Only the Cover Flow floor follows
+    /// it (Coda's floor is white in light mode); the rest of the page
+    /// stays white-on-dark by design.
+    let backgroundColorScheme: ColorScheme
 
     @State private var artworkImage: PlatformImage?
     @State private var artworkSourceKey: String?
@@ -333,6 +185,127 @@ struct IMusicPlayerPage: View {
     /// used to re-search on every play, so a miss is remembered for
     /// the life of this page instead of hitting the network again.
     @State private var artworkNotFoundTrackIDs: Set<Int> = []
+    /// Cover Flow selection (index into the playback queue). The selection
+    /// follows the playing track, but the user can flip to any other cover
+    /// without starting playback.
+    @State private var coverFlowSelectedIndex: Int = 0
+    /// Whether the Cover Flow is showing the flat big cover. This is
+    /// separate from playback: dismissing the big cover (tap or swipe)
+    /// only shrinks back to the flow, it never pauses; pausing always
+    /// drops back to the flow.
+    @State private var coverFlowIsBig = false
+
+    private var coverFlowTracks: [Track] { player.activeQueue }
+    /// The Cover Flow's centred track, published by the carousel
+    /// itself, resolved against its own `tracks` snapshot. Never
+    /// re-derived from `coverFlowSelectedIndex` against a fresh
+    /// `player.activeQueue`: after any reorder, shuffle toggle or
+    /// queue edit, the same number points at a different song in the
+    /// two arrays — the song played right, but the centre cover (and
+    /// title, backdrop, mini bar) showed another. The title, backdrop
+    /// and mini bar all read this.
+    @State private var coverFlowSelectedTrack: Track?
+
+    /// The portrait player page plays a selected Cover Flow track, or
+    /// resumes the current one when it is already selected. Playing a
+    /// track expands to the flat big cover; tapping the centre cover of
+    /// the song already playing just expands it, it never pauses.
+    /// The centre-cover tap passes the exact track the carousel
+    /// verified as centred: the host plays that track object, never
+    /// re-deriving it from an index. An index is only valid against
+    /// the carousel's own `tracks` snapshot, and the host reads a fresh
+    /// `player.activeQueue` at tap time — after any reorder, shuffle
+    /// toggle or queue edit between the carousel's last render and the
+    /// tap, the same number points at a different song, so tapping
+    /// cover A played song B. The transport play button (no argument)
+    /// plays the current selection, which the carousel keeps in sync
+    /// with the visual centre.
+    private func coverFlowPlaySelected(track: Track) {
+        // The selection is the tapped track itself: the title,
+        // background and mini bar follow the cover that was tapped.
+        // Do NOT write `coverFlowSelectedIndex` here — that number is
+        // only valid against the carousel's own `tracks` snapshot, and
+        // the carousel's `.onChange(of: selectedIndex)` would spring
+        // the row to it, showing another song's cover while the audio
+        // plays the right one. The carousel centres itself on the
+        // playing track by id when `currentTrackID` changes
+        // (syncSelectionToCurrentTrack), and publishes the centred
+        // track back through `onSelectedTrackChange`.
+        coverFlowSelectedTrack = track
+        if track.id == player.currentTrack?.id {
+            if player.isPlaying {
+                coverFlowIsBig = true
+            } else {
+                player.togglePlayPause()
+                coverFlowIsBig = true
+            }
+        } else {
+            player.jumpTo(track)
+            coverFlowIsBig = true
+        }
+    }
+
+    private func coverFlowPlaySelected() {
+        guard let track = coverFlowSelectedTrack else {
+            player.togglePlayPause()
+            coverFlowIsBig = player.isPlaying
+            return
+        }
+        if track.id == player.currentTrack?.id {
+            if player.isPlaying {
+                coverFlowIsBig = true
+            } else {
+                player.togglePlayPause()
+                coverFlowIsBig = true
+            }
+        } else {
+            player.jumpTo(track)
+            coverFlowIsBig = true
+        }
+    }
+
+    /// The cover the flow lands on when it (re)mounts: the browsed
+    /// cover, but only while the playing song is still the one that
+    /// was playing when that cover was picked; otherwise the playing
+    /// song. Read from the shared player object (which outlives this
+    /// page) so it survives a full player exit/reopen.
+    private var coverFlowRestoreTrackID: Int? {
+        if let selected = player.coverFlowSelectedTrack,
+           player.coverFlowSelectionAnchorTrackID == player.currentTrack?.id {
+            return selected.id
+        }
+        return player.currentTrack?.id
+    }
+
+    /// Publish the Cover Flow selection to the shared player object so
+    /// the mini player bar above the tab bar shows the selected cover
+    /// (and title) instead of the playing track's. Guarded on id so a
+    /// re-appear doesn't spam PlayerService observers with the same
+    /// track. Never cleared here: after this page exits, the bar keeps
+    /// the last selected track.
+    private func publishCoverFlowSelection() {
+        let track = coverFlowSelectedTrack
+        guard player.coverFlowSelectedTrack?.id != track?.id else { return }
+        player.coverFlowSelectedTrack = track
+        // Anchor the selection to the song playing right now: the
+        // restore below is only valid while the playing song is still
+        // this one. Written only when the selection itself changes,
+        // so a re-appear never refreshes the anchor past a song change.
+        player.coverFlowSelectionAnchorTrackID = player.currentTrack?.id
+    }
+
+    /// Tap the play button or the centre Cover Flow cover while paused:
+    /// play the selected track. Otherwise the button keeps its normal
+    /// play/pause behaviour. Pausing drops back to the Cover Flow.
+    private func songPagePlayPause() {
+        if isArtworkPage && !player.isPlaying {
+            coverFlowPlaySelected()
+        } else {
+            player.togglePlayPause()
+            coverFlowIsBig = false
+        }
+    }
+
     /// MeloX-style cover pop: 1.0 → 1.055 → 1.0 when a song starts playing.
     /// Multiplies the paused/playing base scale (0.74 / 1.0); reset to 1
     /// only when a pop is actually about to run (inside
@@ -366,8 +339,6 @@ struct IMusicPlayerPage: View {
     @State private var resumeTask: Task<Void, Never>?
     @State private var showLyricsOnMobile = false
     @State private var pageRevision: UInt = 0
-    @State private var trackSwipeOffsetX: CGFloat = 0
-    @State private var trackSwipeDirection: Int?
     @State private var portraitArtworkRect: CGRect = .zero
     @State private var lyricsControlsVisible = true
     @State private var lyricsControlsTask: Task<Void, Never>?
@@ -405,10 +376,12 @@ struct IMusicPlayerPage: View {
 
     init(onOpenDestination: @escaping (Destination) -> Void,
          onAddToPlaylist: (() -> Void)? = nil,
-         onShowComments: (() -> Void)? = nil) {
+         onShowComments: (() -> Void)? = nil,
+         backgroundColorScheme: ColorScheme = .dark) {
         self.onOpenDestination = onOpenDestination
         self.onAddToPlaylist = onAddToPlaylist
         self.onShowComments = onShowComments
+        self.backgroundColorScheme = backgroundColorScheme
         let player = PlayerService.shared
         var seededImage: PlatformImage?
         if let picURL = player.currentTrack?.album.picUrl,
@@ -419,6 +392,23 @@ struct IMusicPlayerPage: View {
         _artworkImage = State(initialValue: seededImage)
         _artworkSourceKey = State(initialValue: seededImage == nil ? nil : player.currentTrack?.album.picUrl)
         _artworkTrackID = State(initialValue: seededImage == nil ? nil : player.currentTrack?.id)
+        // Restore the browsed cover across a player exit/reopen, but
+        // only while the playing song is still the one that was playing
+        // when the selection was made (see
+        // coverFlowSelectionAnchorTrackID): if the song changed
+        // meanwhile, land on the new playing song instead of the stale
+        // browsed cover.
+        let restoreTrack: Track?
+        if let selected = player.coverFlowSelectedTrack,
+           player.coverFlowSelectionAnchorTrackID == player.currentTrack?.id {
+            restoreTrack = selected
+        } else {
+            restoreTrack = player.currentTrack
+        }
+        let queue = player.activeQueue
+        _coverFlowSelectedIndex = State(initialValue:
+            restoreTrack.flatMap { track in queue.firstIndex(where: { $0.id == track.id }) } ?? 0)
+        _coverFlowSelectedTrack = State(initialValue: restoreTrack)
     }
 
     var body: some View {
@@ -487,6 +477,14 @@ struct IMusicPlayerPage: View {
                   !isPlayerMenuOpen, !showAddToPlaylist else { return }
             scheduleLyricsControlsAutoHide()
         }
+        // The Cover Flow selection lives in this page, but the mini
+        // player bar above the tab bar needs it too: publish it on
+        // appear (the selection is seeded on the playing track) and on
+        // every flip, so the bar follows the selection even after this
+        // page exits. The carousel publishes the centred track itself
+        // (onSelectedTrackChange), so it is covered here as well.
+        .onAppear { publishCoverFlowSelection() }
+        .onChange(of: coverFlowSelectedTrack?.id) { _ in publishCoverFlowSelection() }
     }
 
     // MARK: - Backdrop
@@ -494,8 +492,28 @@ struct IMusicPlayerPage: View {
     private var backdrop: some View {
         artworkBackdrop
             .background(.black)
+            .overlay(coverFlowFloor)
             .modifier(IMusicPlayerCardClip())
             .ignoresSafeArea()
+    }
+
+    /// Coda's solid floor behind the Cover Flow while it is in flow mode
+    /// (small covers, flipping to select): black in dark mode, white in
+    /// light. Only on the song page and only while the row is up — the
+    /// big cover and the lyrics/queue pages keep the blurred artwork
+    /// backdrop. Fades in and out on the same spring as the cover morph.
+    private var coverFlowFloor: some View {
+        Color(white: CoverFlowReflection.floor(backgroundColorScheme))
+            .allowsHitTesting(false)
+            .opacity(showsCoverFlowFloor ? 1 : 0)
+            .animation(reduceMotion ? nil : .spring(response: 0.55, dampingFraction: 0.8), value: showsCoverFlowFloor)
+    }
+
+    /// True while the Cover Flow is showing its row of small covers on
+    /// the song page: the carousel's big-cover state is `coverFlowIsBig
+    /// && player.isPlaying`, so paused always means the row is up.
+    private var showsCoverFlowFloor: Bool {
+        isArtworkPage && !(coverFlowIsBig && player.isPlaying)
     }
 
     private var artworkBackdrop: some View {
@@ -513,7 +531,11 @@ struct IMusicPlayerPage: View {
         // cheap transform. The flow resumes exactly where it stopped
         // when the menu closes.
         NowPlayingBackground(
-            artworkURL: player.currentTrack?.album.picUrl.flatMap(URL.init(string:)),
+            // The background follows the Cover Flow's centred cover,
+            // not the playing song: sliding to another cover changes
+            // the backdrop to that cover. Falls back to the playing
+            // song when nothing is selected (empty queue).
+            artworkURL: (coverFlowSelectedTrack?.album.picUrl ?? player.currentTrack?.album.picUrl).flatMap(URL.init(string:)),
             isPlaying: player.isPlaying,
             frozen: isPlayerMenuOpen
         )
@@ -737,7 +759,7 @@ struct IMusicPlayerPage: View {
         let isShortScreen = size.height < 680
         let controlsHeight: CGFloat = isShortScreen ? 242 : 292
         let deckVisible = queuePageVisible || !showLyricsOnMobile || lyricsControlsVisible
-        let songPageChrome: CGFloat = isShortScreen ? 112 : 120
+        let songPageChrome: CGFloat = isShortScreen ? 146 : 154 // 112/120 + 34 for the lyric line above the progress bar
         let artworkSize = max(0, min(
             size.width - 64,
             size.height - controlsHeight - songPageChrome,
@@ -767,6 +789,14 @@ struct IMusicPlayerPage: View {
                                 .modifier(IMusicNowPlayingDismissExclusion())
 
                             Spacer(minLength: isShortScreen ? 8 : 16)
+
+                            // The currently-singing lyric line with the
+                            // next line beneath it, centred above the
+                            // progress bar. Long lines shrink and wrap to
+                            // a second line instead of truncating; the
+                            // space is always reserved so the artwork
+                            // never jumps when the line appears.
+                            songPageLyricLine
                         }
                         .padding(.horizontal, 32)
                         .padding(.top, isShortScreen ? 18 : 22)
@@ -794,17 +824,56 @@ struct IMusicPlayerPage: View {
                 GeometryReader { proxy in
                     let resolvedRect = anchor.map { proxy[$0] }
                     let rect = resolvedRect ?? portraitArtworkRect
-                    artworkView(
-                        size: rect.width,
-                        identifier: (showLyricsOnMobile || queuePageVisible) ? "lyricsHeaderArtwork" : "nowPlayingArtworkImage",
-                        anchorsCollapse: true
-                    )
-                    .scaleEffect(rect.width > 120 && !player.isPlaying && settings.shrinksPausedArtwork ? 0.74 : 1)
-                    // Only the main cover bounces: the 56pt lyrics/queue
-                    // header uses this same overlay view at a small size,
-                    // and a pop there would look like a glitch.
-                    .scaleEffect(rect.width > 120 ? artworkBounceScale : 1)
-                    .animation(reduceMotion ? nil : (player.isPlaying ? IMusicMotion.artworkPlay : IMusicMotion.artworkPause), value: player.isPlaying)
+                    Group {
+                        ZStack {
+                            // Header artwork (lyrics/queue pages). Always
+                            // mounted — never removed — so the cover's
+                            // flight from the big song-page position to
+                            // the 56pt header keeps animating through the
+                            // anchor rect; it is only hidden on the song
+                            // page, where the Cover Flow shows instead.
+                            artworkView(
+                                size: rect.width,
+                                identifier: (showLyricsOnMobile || queuePageVisible) ? "lyricsHeaderArtwork" : "nowPlayingArtworkImage",
+                                anchorsCollapse: true
+                            )
+                            .scaleEffect(rect.width > 120 && !player.isPlaying && settings.shrinksPausedArtwork ? 0.74 : 1)
+                            // Only the main cover bounces: the 56pt lyrics/queue
+                            // header uses this same overlay view at a small size,
+                            // and a pop there would look like a glitch.
+                            .scaleEffect(rect.width > 120 ? artworkBounceScale : 1)
+                            .animation(reduceMotion ? nil : (player.isPlaying ? IMusicMotion.artworkPlay : IMusicMotion.artworkPause), value: player.isPlaying)
+                            .opacity(isArtworkPage ? 0 : 1)
+                            if isArtworkPage {
+                                // Song page: the 3D Cover Flow carousel
+                                // takes the artwork anchor's place. It is
+                                // full-width (side covers reach the screen
+                                // edges) and bigSize tall; the placeholder
+                                // underneath keeps the anchor and the
+                                // layout unchanged.
+                                CoverFlowCarousel(
+                                    tracks: coverFlowTracks,
+                                    selectedIndex: $coverFlowSelectedIndex,
+                                    currentTrackID: player.currentTrack?.id,
+                                    currentTrack: player.currentTrack,
+                                    restoreTrackID: coverFlowRestoreTrackID,
+                                    currentArtworkImage: artworkImage,
+                                    currentArtworkTrackID: artworkTrackID,
+                                    bigSize: rect.width,
+                                    isBig: coverFlowIsBig && player.isPlaying,
+                                    onCenterTap: { coverFlowPlaySelected(track: $0) },
+                                    onSelectedTrackChange: { track in
+                                        if coverFlowSelectedTrack?.id != track.id {
+                                            coverFlowSelectedTrack = track
+                                        }
+                                    },
+                                    onDismissBigCover: { coverFlowIsBig = false }
+                                )
+                                .transition(.opacity)
+                            }
+                        }
+                        .animation(reduceMotion ? nil : IMusicMotion.page, value: isArtworkPage)
+                    }
                     .position(x: rect.midX, y: rect.midY)
                     .animation(portraitArtworkRect == .zero ? nil : pageAnimation, value: rect)
                     .onAppear {
@@ -846,7 +915,6 @@ struct IMusicPlayerPage: View {
                     }
                 }
             }
-            .modifier(trackSwipe)
 
             ZStack {
                 // Coda: the deck stays mounted and glides down + shrinks
@@ -901,38 +969,6 @@ struct IMusicPlayerPage: View {
         }
     }
 
-    private var trackSwipe: IMusicTrackSwipe {
-        IMusicTrackSwipe(
-            revision: pageRevision,
-            enabled: !showLyricsOnMobile && !queuePageVisible,
-            canGoBack: !player.isFMMode && (player.currentIndex > 0 || (player.repeatMode == .all && !player.activeQueue.isEmpty)),
-            canGoForward: !player.upcomingTracks.isEmpty || player.repeatMode == .all || player.isFMMode,
-            movesContent: false,
-            onCommit: { direction in
-                if direction > 0 { player.next() }
-                else { player.previous() }
-            },
-            onDragChange: { offset in
-                trackSwipeOffsetX = offset
-                trackSwipeDirection = offset < 0 ? 1 : -1
-            },
-            onDragEnd: {
-                trackSwipeOffsetX = 0
-                trackSwipeDirection = nil
-            }
-        )
-    }
-
-    private var swipePreviewTrack: Track? {
-        guard let direction = trackSwipeDirection else { return nil }
-        if direction > 0 { return player.upcomingTracks.first }
-        let index = player.currentIndex
-        if index > 0, player.activeQueue.indices.contains(index - 1) {
-            return player.activeQueue[index - 1]
-        }
-        return player.repeatMode == .all ? player.activeQueue.last : nil
-    }
-
     private var queuePageVisible: Bool { showQueueOnMobile }
 
     /// True while the lyrics-page deck is hidden by auto-hide (Coda's
@@ -941,6 +977,20 @@ struct IMusicPlayerPage: View {
     private var lyricsDeckHidden: Bool {
         showLyricsOnMobile && !queuePageVisible && !lyricsControlsVisible
     }
+
+    /// True while the light (white) floor is showing on the song page.
+    /// The song-page foreground (title, artist, lyric line, deck) is
+    /// white-on-dark by design, so on a white floor it must go dark
+    /// or it vanishes.
+    private var isLightFloor: Bool {
+        showsCoverFlowFloor && backgroundColorScheme == .light
+    }
+
+    /// Ink for the song-page foreground: near-black on the white floor,
+    /// white everywhere else (dark floor, big cover, lyrics/queue pages).
+    /// Dark mode is untouched — the condition is false there, so every
+    /// site below renders exactly as before.
+    private var floorInk: Color { isLightFloor ? .black : .white }
 
     private var appleMusicQueuePage: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -1018,6 +1068,7 @@ struct IMusicPlayerPage: View {
                     IMusicScrubber(
                         showsRemainingTime: true,
                         isMenuOpen: $isPlayerMenuOpen,
+                        ink: floorInk,
                         onSeek: {
                             guard showLyricsOnMobile else { return }
                             isUserScrolling = false
@@ -1039,7 +1090,7 @@ struct IMusicPlayerPage: View {
                     Spacer(minLength: spacious ? 24 : 0)
 
                     if settings.volumeControlMode != .hidden {
-                        IMusicVolumeControl()
+                        IMusicVolumeControl(ink: floorInk)
                             .frame(height: 28)
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier(
@@ -1309,7 +1360,7 @@ struct IMusicPlayerPage: View {
             .accessibilityAddTraits(showLyricsOnMobile && !queuePageVisible ? .isSelected : [])
             .accessibilityIdentifier("showSynchronizedLyrics")
 
-            IMusicRoutePickerButton(diameter: 44, glyphSize: 20, background: .clear)
+            IMusicRoutePickerButton(diameter: 44, glyphSize: 20, tint: floorInk.opacity(0.8), background: .clear)
                 .frame(maxWidth: .infinity)
 
             Button {
@@ -1332,11 +1383,11 @@ struct IMusicPlayerPage: View {
     private func accessoryGlyph(_ systemName: String, isActive: Bool) -> some View {
         Image(systemName: systemName)
             .font(.system(size: 20, weight: .medium))
-            .foregroundStyle(.white.opacity(isActive ? 1 : 0.78))
+            .foregroundStyle(floorInk.opacity(isActive ? 1 : 0.78))
             .frame(width: 44, height: 44)
             .background {
                 if isActive {
-                    Circle().fill(.white.opacity(0.28))
+                    Circle().fill(floorInk.opacity(0.28))
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 44)
@@ -1383,7 +1434,7 @@ struct IMusicPlayerPage: View {
             }
             .accessibilityLabel("下一首")
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(floorInk)
         .buttonStyle(.imusicPlayerTransport)
         .frame(maxWidth: 360)
         .frame(maxWidth: .infinity)
@@ -1398,11 +1449,11 @@ struct IMusicPlayerPage: View {
             // link when paused, and the 0.74 <-> 1 scale animates on a
             // starved frame budget (choppy / dropped frames vs Coda).
             motionFrameRate.request()
-            player.togglePlayPause()
+            songPagePlayPause()
         } label: {
             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                 .font(.system(size: 44, weight: .regular))
-                .foregroundStyle(.white)
+                .foregroundStyle(floorInk)
                 .modifier(PlayerSymbolTransition(symbol: player.isPlaying ? "pause.fill" : "play.fill"))
                 .animation(reduceMotion ? nil : IMusicPressMotion.release, value: player.isPlaying)
                 .frame(width: 72, height: 72)
@@ -1415,52 +1466,31 @@ struct IMusicPlayerPage: View {
 
     // MARK: - Track meta
 
-    private var trackMetaView: some View { trackMeta(compact: false) }
+    private var trackMetaView: some View { trackMeta(compact: false, displayTrack: coverFlowSelectedTrack) }
 
     /// Title row shared by the song page, the lyric header and the queue page.
     /// The "…" menu is Coda's own `NowPlayingTrackMoreMenu` (kept as-is);
     /// artist/album navigation lives inside that menu.
-    private func trackMeta(compact: Bool) -> some View {
+    /// `displayTrack` overrides the track whose title and artist are shown
+    /// (the song page passes the Cover Flow selection so the row follows
+    /// the centred cover); nil falls back to the playing track.
+    private func trackMeta(compact: Bool, displayTrack: Track? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: compact ? 1 : 2) {
                     GeometryReader { geometry in
                         let width = geometry.size.width
-                        let currentTitle = player.currentTrack?.name ?? ""
-                        let gap: CGFloat = 36
-                        Group {
-                            if !reduceMotion, let preview = swipePreviewTrack,
-                               let direction = trackSwipeDirection {
-                                let layout = IMusicTrackTitleSwipeLayout(
-                                    width: width,
-                                    gap: gap,
-                                    direction: direction,
-                                    translation: trackSwipeOffsetX
-                                )
-                                HStack(spacing: gap) {
-                                    if direction > 0 {
-                                        trackTitleCell(currentTitle, compact: compact, width: width)
-                                        trackTitleCell(preview.name, compact: compact, width: width, hidden: true)
-                                    } else {
-                                        trackTitleCell(preview.name, compact: compact, width: width, hidden: true)
-                                        trackTitleCell(currentTitle, compact: compact, width: width)
-                                    }
-                                }
-                                .frame(width: width * 2 + gap, alignment: .leading)
-                                .offset(x: layout.stripOffset)
-                            } else {
-                                trackTitleCell(currentTitle, compact: compact, width: width)
-                            }
-                        }
-                        .frame(width: width, height: geometry.size.height, alignment: .leading)
-                        .clipped()
+                        let currentTitle = (displayTrack ?? player.currentTrack)?.name ?? ""
+                        trackTitleCell(currentTitle, compact: compact, width: width)
+                            .frame(width: width, height: geometry.size.height, alignment: .leading)
+                            .clipped()
                     }
                     .frame(height: compact ? 22 : 28)
-                    if let track = player.currentTrack {
+                    if let track = displayTrack ?? player.currentTrack {
                         NowPlayingTrackDestinationLinks(
                             track: track,
                             font: compact ? Font.subheadline : Font.title3,
-                            color: .white.opacity(0.62),
+                            color: floorInk.opacity(0.62),
                             onOpenDestination: onOpenDestination
                         )
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1468,7 +1498,7 @@ struct IMusicPlayerPage: View {
                     } else {
                         Text("")
                             .font(compact ? Font.subheadline : Font.title3)
-                            .foregroundStyle(.white.opacity(0.62))
+                            .foregroundStyle(floorInk.opacity(0.62))
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -1491,7 +1521,7 @@ struct IMusicPlayerPage: View {
                     } label: {
                         Image(systemName: liked ? "star.fill" : "star")
                             .font(.system(size: compact ? 15 : 20, weight: .semibold))
-                            .foregroundStyle(.white.opacity(liked ? 1 : 0.9))
+                            .foregroundStyle(floorInk.opacity(liked ? 1 : 0.9))
                             .modifier(PlayerSymbolTransition(symbol: liked ? "star.fill" : "star"))
                             .modifier(PlayerSymbolBounce(trigger: liked ? 1 : 0))
                             .frame(width: compact ? 30 : 34, height: compact ? 30 : 34)
@@ -1502,6 +1532,8 @@ struct IMusicPlayerPage: View {
                     .accessibilityLabel(liked ? "取消收藏" : "收藏")
 
                     NowPlayingTrackMoreMenu(track: track,
+                                            tint: floorInk,
+                                            usesTintForGlyph: true,
                                             onAddToPlaylist: onAddToPlaylist,
                                             onShowAddToPlaylistSheet: { showAddToPlaylist = true },
                                             onShowComments: onShowComments,
@@ -1524,7 +1556,7 @@ struct IMusicPlayerPage: View {
     ) -> some View {
         Text(title)
             .font(compact ? Font.headline : Font.title3.weight(.semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(floorInk)
             .lineLimit(1)
             .truncationMode(.tail)
             .frame(width: width, alignment: .leading)
@@ -1795,6 +1827,45 @@ struct IMusicPlayerPage: View {
             }
         }
     }
+
+    /// The currently-singing lyric line with the next line beneath it,
+    /// centred above the progress bar on the song page. The space is
+    /// always reserved (34pt) so the artwork never moves when a line
+    /// appears; an empty line keeps the same height.
+    private var songPageLyricLine: some View {
+        let lines = player.lyrics?.synchronizedLines
+        let index = lyricsCursor.activeIndex
+        let currentText: String = {
+            guard let index, let lines, lines.indices.contains(index) else { return " " }
+            return lines[index].text
+        }()
+        // Only the currently-singing line is shown — no reflection,
+        // no next line, no entrance animation.
+        return SongPageLyricLineView(currentText: currentText, ink: floorInk)
+    }
+}
+
+/// The currently-singing lyric line, centred above the progress bar on
+/// the song page. Just the one line — no reflection, no next line, no
+/// entrance animation: the text swaps plainly when the line changes so
+/// it never jumps. The space is always reserved (34pt) so the artwork
+/// and the progress bar never move.
+private struct SongPageLyricLineView: View {
+    let currentText: String
+    var ink: Color = .white
+
+    var body: some View {
+        Text(currentText)
+            .font(.system(size: 13.5, weight: .medium))
+            .foregroundStyle(ink.opacity(0.92))
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .minimumScaleFactor(0.6)
+            .frame(maxWidth: .infinity)
+            .frame(height: 34)
+            .clipped()
+            .accessibilityHidden(true)
+    }
 }
 
 // MARK: - Scrubber (NowPlayingScrubber, white-on-dark variant)
@@ -1804,6 +1875,10 @@ struct IMusicScrubber: View {
     @ObservedObject private var settings = SettingsManager.shared
     let showsRemainingTime: Bool
     let onSeek: (() -> Void)?
+    /// Foreground ink for the track, fill, badge and times. The page
+    /// passes its floor ink (dark on the white floor, white elsewhere);
+    /// defaults to white so other call sites are unchanged.
+    let ink: Color
 
     @State private var isHovering = false
     @State private var isDragging = false
@@ -1822,10 +1897,12 @@ struct IMusicScrubber: View {
     init(
         showsRemainingTime: Bool = false,
         isMenuOpen: Binding<Bool> = .constant(false),
+        ink: Color = .white,
         onSeek: (() -> Void)? = nil
     ) {
         self.showsRemainingTime = showsRemainingTime
         self._isMenuOpen = isMenuOpen
+        self.ink = ink
         self.onSeek = onSeek
     }
 
@@ -1917,10 +1994,10 @@ struct IMusicScrubber: View {
                 let trackHeight: CGFloat = isDragging ? 11 : 7
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(.white.opacity(0.22))
+                        .fill(ink.opacity(0.22))
                         .frame(height: trackHeight)
                     Capsule()
-                        .fill(.white.opacity(isDragging ? 1 : 0.72))
+                        .fill(ink.opacity(isDragging ? 1 : 0.72))
                         .frame(width: max(trackHeight, width * progress), height: trackHeight)
                 }
                 .animation(.spring(response: 0.26, dampingFraction: 0.82), value: isDragging)
@@ -2025,10 +2102,10 @@ struct IMusicScrubber: View {
                         Text(qualityBadgeText)
                     }
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.78))
+                        .foregroundStyle(ink.opacity(0.78))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .background(ink.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                         .frame(minHeight: 32)
                         .padding(.horizontal, 8)
                         .contentShape(Rectangle())
@@ -2041,7 +2118,7 @@ struct IMusicScrubber: View {
                      : Formatters.duration(player.duration))
             }
             .font(.caption.weight(.medium).monospacedDigit())
-            .foregroundStyle(.white.opacity(0.56))
+            .foregroundStyle(ink.opacity(0.56))
         }
     }
 
@@ -2077,6 +2154,13 @@ private struct IMusicVolumeControl: View {
     @GestureState private var isTouching = false
     @State private var dragStartLevel: Float?
     @State private var dragLevel: Float = 0
+    /// Foreground ink for the track, fill and speaker glyphs. The page
+    /// passes its floor ink (dark on the white floor, white elsewhere).
+    let ink: Color
+
+    init(ink: Color = .white) {
+        self.ink = ink
+    }
 
     private var isDragging: Bool { isTouching && dragStartLevel != nil }
     private var displayLevel: Float { isDragging ? dragLevel : level }
@@ -2119,10 +2203,10 @@ private struct IMusicVolumeControl: View {
                 let trackHeight: CGFloat = isDragging ? 11 : 7
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(.white.opacity(0.22))
+                        .fill(ink.opacity(0.22))
                         .frame(height: trackHeight)
                     Capsule()
-                        .fill(.white.opacity(isDragging ? 1 : 0.72))
+                        .fill(ink.opacity(isDragging ? 1 : 0.72))
                         .frame(width: max(trackHeight, width * min(max(level, 0), 1)), height: trackHeight)
                         // 只禁 level 变化的动画（拖动时填充跟手不滞后），
                         // 不禁整条控制栏的隐藏/出现动画：之前用 .transaction
@@ -2163,7 +2247,7 @@ private struct IMusicVolumeControl: View {
             Image(systemName: "speaker.wave.3.fill")
                 .font(.caption)
         }
-        .foregroundStyle(.white.opacity(0.7))
+        .foregroundStyle(ink.opacity(0.7))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(settings.volumeControlMode == .independent ? "独立音量" : "系统音量")
     }

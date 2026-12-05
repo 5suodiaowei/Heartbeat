@@ -2,6 +2,9 @@ import SwiftUI
 
 /// Show the last resolved stream quality until the next stream resolves.
 struct NowPlayingQualityControl: View {
+    /// Ink for the pill. White by default; the scrubber passes its own
+    /// tint, which is black on the iPhone landscape light floor.
+    var tint: Color = .white
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var settings = SettingsManager.shared
@@ -88,7 +91,7 @@ struct NowPlayingQualityControl: View {
         } label: {
             HStack(spacing: 5) {
                 if player.isSwitchingAudioQuality {
-                    ProgressView().controlSize(.mini).tint(.white)
+                    ProgressView().controlSize(.mini).tint(tint)
                 } else {
                     Image(systemName: "waveform")
                         .font(.system(size: 9, weight: .semibold))
@@ -97,11 +100,11 @@ struct NowPlayingQualityControl: View {
                     .lineLimit(1)
             }
             .font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(.white.opacity(0.70))
+            .foregroundStyle(tint.opacity(0.70))
             .padding(.horizontal, 7)
             .frame(height: 21)
             .overlay {
-                Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 0.75)
+                Capsule().strokeBorder(tint.opacity(0.28), lineWidth: 0.75)
             }
             .fixedSize(horizontal: true, vertical: false)
             .frame(maxWidth: .infinity, minHeight: 24)

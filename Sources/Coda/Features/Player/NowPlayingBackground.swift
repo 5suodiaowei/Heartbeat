@@ -40,6 +40,22 @@ struct NowPlayingBackground: View {
     @State private var blurredArtwork: PlatformImage?
     @State private var blurredAnchor = ArtworkFraming.Detection.center
 
+    /// The artwork URL the background actually renders. It follows
+    /// `artworkURL` with a short settle delay: while the Cover Flow is
+    /// being flipped, the centred cover changes several times a second,
+    /// and every change re-renders two full-screen images through a
+    /// blur (plus a Vision framing pass per new cover) — that work
+    /// competes with the carousel spring for GPU/CPU time and is what
+    /// drops frames mid-flip. The backdrop is heavily blurred and sits
+    /// behind the covers, so a 0.2s lag while flipping is invisible;
+    /// once the row settles the backdrop lands on the same cover it
+    /// would have shown anyway. Seeded from `artworkURL` in init so
+    /// the first paint is immediate, with no delay.
+    @State private var settledArtworkURL: URL?
+    /// Pending settle-delay task, cancelled whenever a newer cover
+    /// arrives before it fires.
+    @State private var backdropSettleTask: Task<Void, Never>?
+
     init(
         artworkURL: URL?,
         isPlaying: Bool,
@@ -48,6 +64,7 @@ struct NowPlayingBackground: View {
         self.artworkURL = artworkURL
         self.isPlaying = isPlaying
         self.frozen = frozen
+        _settledArtworkURL = State(initialValue: artworkURL)
     }
 
     var body: some View {
@@ -73,10 +90,25 @@ struct NowPlayingBackground: View {
             value: settings.playerBackgroundStyle
         )
         .task(id: fluidArtworkTaskID) {
-            await loadFluidArtwork()
+            await loadFluidArtwork(for: settledArtworkURL)
         }
         .task(id: blurredArtworkTaskID) {
-            await loadBlurredArtwork()
+            await loadBlurredArtwork(for: settledArtworkURL)
+        }
+        // Settle the backdrop behind the Cover Flow selection (see
+        // `settledArtworkURL`): the task ids above only move once the
+        // selection has been still for 0.2s, so a fling through ten
+        // covers re-blurs the background once at the end instead of
+        // once per cover. A slow drag still follows cover by cover —
+        // the delay only ever fires between changes.
+        .onChange(of: artworkURL) { newURL in
+            backdropSettleTask?.cancel()
+            guard newURL != settledArtworkURL else { return }
+            backdropSettleTask = Task {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                guard !Task.isCancelled else { return }
+                settledArtworkURL = newURL
+            }
         }
     }
 
@@ -88,7 +120,7 @@ struct NowPlayingBackground: View {
         case .flowingLight:
             NowPlayingFluidBackground(
                 artwork: fluidArtwork,
-                artworkKey: artworkURL?.absoluteString,
+                artworkKey: settledArtworkURL?.absoluteString,
                 paletteTransition: paletteTransition,
                 playing: isPlaying && !frozen,
                 saturation: flowingLightSaturation
@@ -242,24 +274,24 @@ struct NowPlayingBackground: View {
 
     private var fluidArtworkTaskID: FluidArtworkTaskID {
         FluidArtworkTaskID(
-            artworkURL: artworkURL,
+            artworkURL: settledArtworkURL,
             usesFlowingLight:
                 settings.playerBackgroundStyle
                     == .flowingLight
         )
     }
 
-    private func loadFluidArtwork() async {
+    private func loadFluidArtwork(for url: URL?) async {
         guard settings.playerBackgroundStyle
             == .flowingLight else {
             return
         }
-        guard let artworkURL else {
+        guard let url else {
             fluidArtwork = nil
             paletteTransition.transition(to: .fallback, at: CACurrentMediaTime(), allowsAnimation: !accessibilityReduceMotion)
             return
         }
-        guard let image = await ImageCache.shared.image(for: artworkURL),
+        guard let image = await ImageCache.shared.image(for: url),
               !Task.isCancelled
         else {
             fluidArtwork = nil
@@ -270,7 +302,7 @@ struct NowPlayingBackground: View {
         paletteTransition.transition(
             to: ArtworkPalette.extract(
                 from: image,
-                cacheKey: artworkURL.absoluteString
+                cacheKey: url.absoluteString
             ),
             at: CACurrentMediaTime(),
             allowsAnimation: !accessibilityReduceMotion
@@ -289,17 +321,17 @@ struct NowPlayingBackground: View {
     /// CGImage — which is Sendable — crosses into the detached task.
     /// The previous cover stays visible until the new one is ready,
     /// so a song change never flashes to black while the cover loads.
-    private func loadBlurredArtwork() async {
+    private func loadBlurredArtwork(for url: URL?) async {
         guard settings.playerBackgroundStyle
             == .blurredArtwork else {
             return
         }
-        guard let artworkURL else {
+        guard let url else {
             blurredArtwork = nil
             blurredAnchor = .center
             return
         }
-        guard let image = await ImageCache.shared.image(for: artworkURL) else {
+        guard let image = await ImageCache.shared.image(for: url) else {
             if !Task.isCancelled {
                 blurredArtwork = nil
                 blurredAnchor = .center
@@ -316,17 +348,20 @@ struct NowPlayingBackground: View {
             if let cached = ArtworkFramingDedup.detection(matching: cgImage) {
                 return cached
             }
-            let detection = ArtworkFraming.detect(in: cgImage, cacheKey: artworkURL.absoluteString)
+            let detection = ArtworkFraming.detect(in: cgImage, cacheKey: url.absoluteString)
             ArtworkFramingDedup.store(detection, for: cgImage)
             return detection
         }.value
-        guard !Task.isCancelled, self.artworkURL == artworkURL else { return }
+        // The old check here compared the URL to itself (always true),
+        // so a slow Vision pass could apply its anchor to a newer
+        // cover. Check against the settled URL this load was for.
+        guard !Task.isCancelled, settledArtworkURL == url else { return }
         blurredAnchor = anchor
     }
 
     private var blurredArtworkTaskID: BlurredArtworkTaskID {
         BlurredArtworkTaskID(
-            artworkURL: artworkURL,
+            artworkURL: settledArtworkURL,
             usesBlurredArtwork:
                 settings.playerBackgroundStyle
                     == .blurredArtwork

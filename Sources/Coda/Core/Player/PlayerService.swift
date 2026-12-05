@@ -115,6 +115,20 @@ final class PlayerService: ObservableObject {
             } ?? 0
         }
     }
+    /// The track currently selected in the player page's Cover Flow.
+    /// The player pages publish their selection here so the mini player
+    /// bar above the tab bar can show the selected cover (and title)
+    /// instead of the playing track's while the user browses the flow
+    /// without playing it. Nil means "no selection — show the playing
+    /// track". Deliberately never cleared on page exit: after the user
+    /// leaves the player, the bar keeps the last selected track.
+    @Published var coverFlowSelectedTrack: Track?
+    /// The playing track's id at the moment `coverFlowSelectedTrack`
+    /// was last recorded. The saved selection is only restored across
+    /// a player exit/reopen while the playing song is still this one;
+    /// if the song changed meanwhile, the flow lands on the new
+    /// playing song instead of the stale browsed cover.
+    @Published var coverFlowSelectionAnchorTrackID: Int?
     /// Positive values display lyrics earlier; integer tenths avoid rounding drift.
     @Published private(set) var lyricsTimingSteps = 0 {
         didSet {

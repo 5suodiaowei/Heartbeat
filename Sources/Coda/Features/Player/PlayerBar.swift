@@ -436,6 +436,9 @@ struct PlayerTransportControls: View {
     @EnvironmentObject private var player: PlayerService
     let width: CGFloat
     var height: CGFloat = 64
+    /// Glyph ink. White by default; iPhone landscape on the light floor
+    /// passes black.
+    var tint: Color = PlayerControlAppearance.tint
     /// The split player lets glyphs grow with its cover.
     var maxGlyphScale: CGFloat = 1
     /// Hide the shuffle/repeat edge buttons, leaving clear slots so
@@ -444,6 +447,10 @@ struct PlayerTransportControls: View {
     /// flag only exists for a caller that needs the centred
     /// three-button row.
     var showsEdgeButtons: Bool = true
+    /// Custom play/pause action; when nil the button toggles playback.
+    /// The iPhone landscape player passes the Cover Flow action here so
+    /// the button plays the selected cover while paused.
+    var onPlayPause: (() -> Void)? = nil
 
     private var glyphScale: CGFloat { min(maxGlyphScale, width / 280) }
 
@@ -477,7 +484,8 @@ struct PlayerTransportControls: View {
                 PlayerTransportButton(
                     icon: player.isFMMode ? "trash" : orderIcon,
                     label: player.isFMMode ? "不喜欢" : "随机播放",
-                    size: 17 * glyphScale, width: width / 5, height: height,
+                    size: 17 * glyphScale, width: width / 5,
+                    tint: tint, height: height,
                     active: !player.isFMMode && orderActive
                 ) {
                     if player.isFMMode { player.fmTrash() } else { cycleOrder() }
@@ -486,16 +494,17 @@ struct PlayerTransportControls: View {
                 Color.clear.frame(width: width / 5, height: height)
             }
             PlayerTransportButton(icon: "backward.fill", label: "上一首", size: 28 * glyphScale,
-                                  width: width / 5, height: height, disabled: player.isFMMode, action: player.previous)
+                                  width: width / 5, tint: tint, height: height, disabled: player.isFMMode, action: player.previous)
             PlayerPlayPauseButton(isPlaying: player.isPlaying, isLoading: player.showsPlaybackLoading,
-                                  size: 40 * glyphScale, width: width / 5, height: height,
-                                  action: player.togglePlayPause)
+                                  size: 40 * glyphScale, width: width / 5,
+                                  tint: tint, height: height,
+                                  action: onPlayPause ?? player.togglePlayPause)
                 .accessibilityIdentifier("iPadPlayPauseButton")
             PlayerTransportButton(icon: "forward.fill", label: "下一首", size: 28 * glyphScale,
-                                  width: width / 5, height: height, action: player.next)
+                                  width: width / 5, tint: tint, height: height, action: player.next)
             if showsEdgeButtons {
                 PlayerTransportButton(icon: player.repeatMode == .one ? "repeat.1" : "repeat",
-                                      label: "循环模式", size: 17 * glyphScale, width: width / 5, height: height,
+                                      label: "循环模式", size: 17 * glyphScale, width: width / 5, tint: tint, height: height,
                                       active: player.repeatMode != .off, disabled: player.isFMMode,
                                       action: player.cycleRepeatMode)
             } else {

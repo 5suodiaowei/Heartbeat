@@ -47,6 +47,9 @@ extension EnvironmentValues {
 /// view still owns browsing, hit testing and accessibility.
 struct AppleMusicLyricsColumn: View {
     let lyrics: ParsedLyrics
+    /// Ink for the lyric rows. White by default; iPhone landscape on the
+    /// light Cover Flow floor passes black.
+    var ink: Color = .white
 
     /// Only tap-to-seek needs the player. Observing it would re-run this body
     /// (and diff every row) on unrelated updates such as volume or buffering.
@@ -165,7 +168,8 @@ struct AppleMusicLyricsColumn: View {
                                 isBrowsing: isUserScrolling,
                                 isSeekTarget: seekFeedback?.index == index,
                                 fontSize: fontSize,
-                                viewportHeight: viewport.size.height
+                                viewportHeight: viewport.size.height,
+                                ink: ink
                             ) {
                                 seekFeedback = LyricSeekFeedback(
                                     index: index, revision: cursor.seekRevision &+ 1
@@ -872,6 +876,7 @@ private struct AppleMusicLyricRow: View, Equatable {
     let isSeekTarget: Bool
     let fontSize: CGFloat
     let viewportHeight: CGFloat
+    var ink: Color = .white
     let seek: () -> Void
 
     @EnvironmentObject private var settings: SettingsManager
@@ -884,6 +889,10 @@ private struct AppleMusicLyricRow: View, Equatable {
             && lhs.visualDistance == rhs.visualDistance && lhs.isBrowsing == rhs.isBrowsing
             && lhs.isSeekTarget == rhs.isSeekTarget && lhs.fontSize == rhs.fontSize
             && lhs.viewportHeight == rhs.viewportHeight
+            // Color has no ==; compare the resolved platform colors so a
+            // light/dark floor change re-renders the row instead of
+            // leaving it at the old ink.
+            && PlatformColor(lhs.ink) == PlatformColor(rhs.ink)
     }
 
     // Both blur and opacity have reached their limits by six rows away.
@@ -917,7 +926,7 @@ private struct AppleMusicLyricRow: View, Equatable {
     }
 
     private var annotationColor: Color {
-        .white.opacity(isActive ? 0.76 : 0.25)
+        ink.opacity(isActive ? 0.76 : 0.25)
     }
 
     @ViewBuilder
@@ -938,7 +947,7 @@ private struct AppleMusicLyricRow: View, Equatable {
                 // of changing the font size: wrapping stays stable on line changes.
                 LyricMainText(
                     line: line, isActive: isActive, size: fontSize, weight: .bold,
-                    verbatim: settings.verbatimLyrics, inactiveOpacity: 1
+                    verbatim: settings.verbatimLyrics, inactiveOpacity: 1, ink: ink
                 )
                 if settings.showLyricsTranslation, let translation = line.translation {
                     Text(translation)
@@ -948,7 +957,7 @@ private struct AppleMusicLyricRow: View, Equatable {
                         .foregroundStyle(annotationColor)
                 }
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(ink)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -960,7 +969,7 @@ private struct AppleMusicLyricRow: View, Equatable {
             // A transparent shadow still costs an offscreen pass per visible row.
             // Karaoke glyphs carry their own glow; blurring the whole row again
             // on every wipe frame drops frames.
-            .shadow(color: .white.opacity(glows ? 0.14 : 0), radius: glows ? 12 : 0)
+            .shadow(color: ink.opacity(glows ? 0.14 : 0), radius: glows ? 12 : 0)
             .animation(reduceMotion ? nil : .interpolatingSpring(mass: 1, stiffness: 100, damping: 18),
                        value: opacity)
             .blur(radius: blur)
