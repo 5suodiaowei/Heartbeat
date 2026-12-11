@@ -47,6 +47,10 @@ struct MainWindow: View {
     #endif
     @State private var compactWindowLayout = false
     @State private var compactLibraryVisible = false
+    /// A landscape 3D page is on screen (see
+    /// `LandscapeCoverFlowActiveKey`): the shell's bottom chrome hides so
+    /// the 3D page's own bottom row is the only mini-player.
+    @State private var coverFlowActive = false
     @State private var selection: SidebarItem = .home
     @State private var sidebarSearchFocusRequested = false
     @State private var localPath: [Destination] = []
@@ -189,6 +193,8 @@ struct MainWindow: View {
         #endif
         .environment(\.openLogin, { showLogin = true })
         .environment(\.openDestination, openDestination)
+        .environment(\.switchTab, switchTab)
+        .onPreferenceChange(LandscapeCoverFlowActiveKey.self) { coverFlowActive = $0 }
         #if os(macOS)
         .modifier(PlaybackLifecycle())
         #endif
@@ -313,16 +319,23 @@ struct MainWindow: View {
         return metrics.fullChromeClearance - metrics.extraPadding
     }
 
+    /// The shell's bottom chrome while a landscape 3D page is up: zero —
+    /// the 3D page draws its own bottom row, so the mini-player + tab
+    /// bar must go, with the clearance they reserved.
+    private var activeCompactChromeHeight: CGFloat {
+        coverFlowActive ? 0 : compactBottomChromeHeight
+    }
+
     private var compactInterface: some View {
         GeometryReader { viewport in
             Group {
                 #if os(iOS)
                 if iPadChrome == .legacy {
-                    CompactChromeHost(chromeHeight: compactBottomChromeHeight,
+                    CompactChromeHost(chromeHeight: activeCompactChromeHeight,
                                       onPageBackgroundChange: { compactPageBackground = $0 }) {
                         compactNavigation(width: viewport.size.width)
                     } chrome: {
-                        compactBottomChrome
+                        if !coverFlowActive { compactBottomChrome }
                     }
                     // Preferences do not cross a hosting-controller boundary.
                     .preference(key: AppPageBackgroundKey.self, value: compactPageBackground)
@@ -345,7 +358,7 @@ struct MainWindow: View {
         detailStack
             .environment(\.musicLibraryContentWidth, width)
             .safeAreaInset(edge: .bottom, spacing: Theme.Layout.FloatingChrome.extraPadding) {
-                Color.clear.frame(height: compactBottomChromeHeight)
+                Color.clear.frame(height: activeCompactChromeHeight)
             }
             .clipped()
     }
@@ -353,7 +366,7 @@ struct MainWindow: View {
     private func compactSwiftUIInterface(width: CGFloat) -> some View {
         ZStack(alignment: .bottom) {
             compactNavigation(width: width)
-            compactBottomChrome.zIndex(1)
+            if !coverFlowActive { compactBottomChrome.zIndex(1) }
         }
     }
 

@@ -769,6 +769,12 @@ public struct IOSMainWindow: View {
 
     @State private var selectedTab: IOSTab = .home
 
+    /// A landscape 3D page is on screen (see
+    /// `LandscapeCoverFlowActiveKey`): the shell's bottom chrome — the
+    /// TabView bottom-accessory mini-player, the legacy bottom bar —
+    /// hides so the 3D page's own bottom row is the only mini-player.
+    @State private var coverFlowActive = false
+
     @State private var showLogin = false
     @State private var homePath: [Destination] = []
     @State private var searchPath: [Destination] = []
@@ -967,6 +973,7 @@ public struct IOSMainWindow: View {
             }
         } else {
             tabInterface
+                .onPreferenceChange(LandscapeCoverFlowActiveKey.self) { coverFlowActive = $0 }
                 .overlay {
                     if settings.showMainWindowAmbientBackground {
                         MainWindowAmbientBackground(
@@ -1022,7 +1029,8 @@ public struct IOSMainWindow: View {
             .tabBarMinimizeBehavior(.onScrollDown)
             .modifier(MiniPlayerAccessoryModifier(
                 transitionNamespace: nowPlayingTransition,
-                colorScheme: resolvedColorScheme
+                colorScheme: resolvedColorScheme,
+                isHidden: coverFlowActive
             ))
     }
 
@@ -1054,6 +1062,12 @@ public struct IOSMainWindow: View {
 
             legacyBottomBar
                 .padding(.bottom, 6)
+                // A landscape 3D page owns the bottom of the screen:
+                // hide the shell's mini-player + tab bar with it (the
+                // 3D page's own bottom row is the only mini-player).
+                // An overlay, so hiding it takes no layout from the page.
+                .opacity(coverFlowActive ? 0 : 1)
+                .allowsHitTesting(!coverFlowActive)
         }
     }
 
@@ -1162,13 +1176,20 @@ private struct NowPlayingLoginPresenter: ViewModifier {
 private struct MiniPlayerAccessoryModifier: ViewModifier {
     let transitionNamespace: Namespace.ID
     let colorScheme: ColorScheme
+    /// A landscape 3D page is on screen: the 3D page draws its own
+    /// bottom row with its own mini-player, so the accessory must go.
+    var isHidden = false
 
     /// Always attached so the TabView keeps its identity: adding the
     /// accessory later would rebuild every tab on first playback.
+    /// Only the accessory's CONTENT empties while a 3D page is up, so
+    /// the modifier stays attached and the accessory area collapses.
     func body(content: Content) -> some View {
         content.tabViewBottomAccessory {
-            IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace)
-                .environment(\.colorScheme, colorScheme)
+            if !isHidden {
+                IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace)
+                    .environment(\.colorScheme, colorScheme)
+            }
         }
     }
 }
