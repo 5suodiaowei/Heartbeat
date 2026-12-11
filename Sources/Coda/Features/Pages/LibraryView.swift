@@ -38,9 +38,6 @@ struct LibraryView: View {
     /// necessarily playing). Shown under the flow; nil falls back to
     /// the first playlist.
     @State private var landscapeBrowsedPlaylist: PlaylistSummary?
-    /// A play-button tap already loading this playlist's tracks; guards
-    /// double taps on the centre cover's play button.
-    @State private var loadingPlaylistID: Int?
     @StateObject private var profileDetail = PanelResource<NeteaseAPI.UserDetailResponse?>(nil)
 
     var phoneLayout = PhonePageLayout()
@@ -377,7 +374,6 @@ struct LibraryView: View {
                 playlists: playlists,
                 initialPlaylistID: browsed?.id,
                 onCenterTap: { playlist in openDestination(.playlist(playlist.id)) },
-                onPlayTap: { playlist in playPlaylist(playlist) },
                 onSelectedPlaylistChange: { playlist in landscapeBrowsedPlaylist = playlist }
             )
             .frame(width: flowSize.width, height: flowSize.height)
@@ -408,84 +404,12 @@ struct LibraryView: View {
                     .lineLimit(1)
             }
             .position(x: size.width / 2, y: coverBottom + 12 + 24)
-            // Single bottom row (Coda's layout, Heartbeat's icons).
-            landscapeBottomRow
+            // Single bottom row (shared). The "我的" tab is the selected
+            // one here: red icon, and tapping it stays on this page.
+            LandscapeCoverFlowBottomRow(selected: .account)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        }
-        // No back button to hide (root tab page); hide the navigation
-        // bar and the tab bar + mini-player, so the page owns the
-        // whole screen. Rotating back to portrait restores both.
-        .toolbar(.hidden, for: .navigationBar)
-        .toolbar(.hidden, for: .tabBar)
-    }
-
-    /// Coda's single bottom row, Heartbeat's own icons: three tab
-    /// buttons on the left, the mini-player pill in the centre, four
-    /// section buttons on the right. Same row as the playlist-detail
-    /// 3D page (house / magnifyingglass / person.crop.circle;
-    /// cloud / clock.fill for recent / arrow.down.circle.fill for
-    /// downloads / star for collections) — not Coda's compass /
-    /// music-note set.
-    private var landscapeBottomRow: some View {
-        HStack(spacing: 10) {
-            landscapeBottomIcon("house") { openDestination(.sidebar(.home)) }
-            landscapeBottomIcon("magnifyingglass") { openDestination(.sidebar(.search)) }
-            landscapeBottomIcon("person.crop.circle") { openDestination(.sidebar(.account)) }
-            landscapeMiniPlayer
-            landscapeBottomIcon("cloud") { openDestination(.cloud) }
-            landscapeBottomIcon("clock.fill") { openDestination(.recents) }
-            landscapeBottomIcon("arrow.down.circle.fill") { openDestination(.downloaded) }
-            landscapeBottomIcon("star") { openDestination(.collections) }
-        }
-    }
-
-    /// A circular bottom-row button, Coda's shape (dark translucent
-    /// disc, white symbol). The mini-player pill carries the playback
-    /// controls; these are navigation shortcuts.
-    private func landscapeBottomIcon(_ systemName: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(.white.opacity(0.12), in: Circle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// The playing song as a pill: cover + title/artist, prev / play /
-    /// next. Reuses the app's mini-player bar so the play state,
-    /// loading and now-playing transition all behave exactly like the
-    /// normal mini-player.
-    private var landscapeMiniPlayer: some View {
-        IOSMiniPlayerBar(presentation: .legacyOverlay)
-            .frame(maxWidth: .infinity)
-    }
-
-    /// Play a playlist from its corner play button: load its tracks,
-    /// then play from the first one. Guarded: a second tap while the
-    /// load is in flight is ignored; an empty playlist toasts instead
-    /// of playing; a load failure toasts the error. (player.play itself
-    /// also no-ops on empty tracks and toasts on a platform mismatch.)
-    private func playPlaylist(_ playlist: PlaylistSummary) {
-        guard loadingPlaylistID != playlist.id else { return }
-        loadingPlaylistID = playlist.id
-        Task {
-            defer { loadingPlaylistID = nil }
-            do {
-                let response = try await NeteaseAPI.playlistDetail(id: playlist.id)
-                let tracks = response.playlist.tracks
-                guard !tracks.isEmpty else {
-                    ToastCenter.shared.show(String(localized: "歌单暂无歌曲"))
-                    return
-                }
-                player.play(tracks: tracks, source: .playlist(playlist.id),
-                            context: .playlist(id: playlist.id, name: playlist.name))
-            } catch {
-                ToastCenter.shared.show(error.localizedDescription)
-            }
         }
     }
     #endif

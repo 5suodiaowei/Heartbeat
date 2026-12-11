@@ -758,13 +758,9 @@ private struct LandscapeCoverFlowCover: View {
 /// - No playing-track sync: browsing playlists never starts playback, so
 ///   there is no `currentTrackID` to follow and no song-changed-while-
 ///   dragging case. Selection is browse-only, resolved by playlist id.
-/// - Two tap actions instead of one: tapping the centre card OPENS the
-///   playlist, tapping its corner play button PLAYS it. The play button
-///   is therefore NOT an overlay on the tappable cover (a Button inside
-///   a view with `.onTapGesture` can fire both handlers, which would
-///   open the playlist and play it at once): it is a sibling in the
-///   stage, pinned to the centre slot's top-right corner, above the
-///   covers, so a tap on it never reaches the cover underneath.
+/// - One tap action only: tapping the centre card OPENS the playlist.
+///   There is no play button on the cards (the song flow keeps its
+///   corner play button; the playlist cards do not).
 /// - Every card carries a small platform badge at its top-left (a
 ///   music note in a dark disc — Coda's frames show a circular note
 ///   badge there; Heartbeat has no per-platform logo asset, so the
@@ -782,9 +778,6 @@ struct LandscapePlaylistCoverFlowHost: View {
     /// Tap on the centre card (open that playlist). Carries the
     /// playlist itself: the carousel verified it is the centred one.
     var onCenterTap: (PlaylistSummary) -> Void = { _ in }
-    /// Tap on the centre card's corner play button (play that
-    /// playlist). Carries the playlist under the button at tap time.
-    var onPlayTap: (PlaylistSummary) -> Void = { _ in }
     /// The carousel's centred playlist, published whenever the
     /// selection resolves — by drag, settle, tap or list change.
     /// Resolved against the carousel's own `playlists` snapshot.
@@ -807,13 +800,11 @@ struct LandscapePlaylistCoverFlowHost: View {
         playlists: [PlaylistSummary],
         initialPlaylistID: Int? = nil,
         onCenterTap: @escaping (PlaylistSummary) -> Void = { _ in },
-        onPlayTap: @escaping (PlaylistSummary) -> Void = { _ in },
         onSelectedPlaylistChange: @escaping (PlaylistSummary) -> Void = { _ in }
     ) {
         self.playlists = playlists
         self.initialPlaylistID = initialPlaylistID
         self.onCenterTap = onCenterTap
-        self.onPlayTap = onPlayTap
         self.onSelectedPlaylistChange = onSelectedPlaylistChange
         let clamped: Int
         if let id = initialPlaylistID, let index = playlists.firstIndex(where: { $0.id == id }) {
@@ -835,7 +826,7 @@ struct LandscapePlaylistCoverFlowHost: View {
                 } else {
                     LandscapePlaylistCoverFlowStage(position: position, playlists: playlists,
                                                    geometry: geometry, motion: motion, floor: 0,
-                                                   onTap: tap, onPlayTap: onPlayTap)
+                                                   onTap: tap)
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
@@ -1010,9 +1001,8 @@ struct LandscapePlaylistCoverFlowHost: View {
 
 /// What the row shows this frame. Coda's `CoverFlowStage`: each visible
 /// cover is turned by the geometry, dimmed by distance and stacked by
-/// it. The centre play button is a sibling pinned to the centre slot
-/// (see `LandscapePlaylistCoverFlowHost`): a Button inside a tappable
-/// cover can fire both handlers, so it lives outside the covers.
+/// it. No play button on the cards: tapping the centre card opens the
+/// playlist, and that is the only thing a tap on it does.
 private struct LandscapePlaylistCoverFlowStage: View, Animatable {
     var position: CGFloat
     let playlists: [PlaylistSummary]
@@ -1022,9 +1012,6 @@ private struct LandscapePlaylistCoverFlowStage: View, Animatable {
     /// Tap on a cover, carrying the rendered cover's own playlist
     /// alongside its index.
     let onTap: (Int, PlaylistSummary) -> Void
-    /// Tap on the centre slot's play button, carrying the playlist
-    /// centred at tap time.
-    let onPlayTap: (PlaylistSummary) -> Void
 
     var animatableData: CGFloat {
         get { position }
@@ -1065,32 +1052,8 @@ private struct LandscapePlaylistCoverFlowStage: View, Animatable {
                             y: geometry.center.y - geometry.side / 2)
                     .zIndex(-Double(abs(distance)))
             }
-            // Play button for the centred playlist, pinned to the
-            // centre slot's top-right corner. Above the covers, so its
-            // tap never reaches the cover underneath (and never opens
-            // the playlist as well as playing it).
-            if !playlists.isEmpty {
-                Button { onPlayTap(centredPlaylist) } label: {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .background(.black.opacity(0.45), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .padding(10)
-                .accessibilityLabel("播放歌单")
-                .position(x: geometry.center.x + geometry.side / 2 - 32,
-                          y: geometry.center.y - geometry.side / 2 + 32)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    /// The playlist nearest the centre slot — the one the play button
-    /// plays. Resolved at tap time, never cached: the row moves.
-    private var centredPlaylist: PlaylistSummary {
-        playlists[min(playlists.count - 1, max(0, Int(position.rounded())))]
     }
 
     private var entries: [(index: Int, playlist: PlaylistSummary)] {
