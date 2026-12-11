@@ -228,10 +228,17 @@ struct ArtistDetailView: View {
             CoverCardBody(
                 coverURL: album.picUrl?.resizedImageURL(1024),
                 title: album.name,
-                subtitle: album.publishYear
+                subtitle: album.publishYear,
+                reservesTitleSpace: true
             )
         }
         .buttonStyle(.interactiveCard)
+        // Pin every card's top guide to its frame top: the shelf's
+        // HStack is top-aligned, but the first card sat ~8pt low and
+        // its year was clipped past the shelf edge. Forcing the guide
+        // keeps the first card level with the rest, in both the
+        // Albums and the EPs & Singles shelves.
+        .alignmentGuide(.top) { _ in 0 }
     }
 
     private func toggleFollow() {
