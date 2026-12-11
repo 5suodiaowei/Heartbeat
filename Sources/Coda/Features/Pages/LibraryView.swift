@@ -331,7 +331,8 @@ struct LibraryView: View {
     /// bottom row, so the tab bar + shell mini-player don't collide with
     /// it. The "我的" tab is the selected one here (red icon). The nav
     /// bar stays; portrait, iPad, and Mac are unchanged, and rotating
-    /// back reports false again so the shell returns.
+    /// back releases the count so the shell returns. The preference
+    /// below stays for iPad / Mac; the shell on iPhone reads the state.
     private func phonePageLandscape(size: CGSize) -> some View {
         let isLandscapePhone = phoneLayout.isEnabled && size.width >= 600 && size.height <= size.width
         return phonePage
@@ -343,6 +344,7 @@ struct LibraryView: View {
                 }
             }
             .preference(key: LandscapeCoverFlowActiveKey.self, value: isLandscapePhone)
+            .landscapeCoverFlowActive(isLandscapePhone)
             .toolbar(isLandscapePhone ? .hidden : .automatic, for: .tabBar)
     }
     #endif

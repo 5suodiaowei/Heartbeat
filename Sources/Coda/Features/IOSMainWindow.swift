@@ -769,11 +769,18 @@ public struct IOSMainWindow: View {
 
     @State private var selectedTab: IOSTab = .home
 
-    /// A landscape 3D page is on screen (see
-    /// `LandscapeCoverFlowActiveKey`): the shell's bottom chrome — the
+    /// A landscape 3D page is on screen: the shell's bottom chrome — the
     /// TabView bottom-accessory mini-player, the legacy bottom bar —
     /// hides so the 3D page's own bottom row is the only mini-player.
-    @State private var coverFlowActive = false
+    /// Read from the shared `LandscapeCoverFlowState` (held here, handed
+    /// down through the environment), NOT from the
+    /// `LandscapeCoverFlowActiveKey` preference: a pushed 3D page's
+    /// preference never reaches this shell, and a hidden tab's
+    /// `GeometryReader` preference goes stale on rotation (see that
+    /// key's note). The preference is still set by the pages, for
+    /// iPad / Mac (`MainWindow`).
+    @StateObject private var coverFlowState = LandscapeCoverFlowState()
+    private var coverFlowActive: Bool { coverFlowState.isActive }
 
     @State private var showLogin = false
     @State private var homePath: [Destination] = []
@@ -973,7 +980,7 @@ public struct IOSMainWindow: View {
             }
         } else {
             tabInterface
-                .onPreferenceChange(LandscapeCoverFlowActiveKey.self) { coverFlowActive = $0 }
+                .environment(\.landscapeCoverFlowState, coverFlowState)
                 .overlay {
                     if settings.showMainWindowAmbientBackground {
                         MainWindowAmbientBackground(
@@ -1182,13 +1189,27 @@ private struct MiniPlayerAccessoryModifier: ViewModifier {
 
     /// Always attached so the TabView keeps its identity: adding the
     /// accessory later would rebuild every tab on first playback.
-    /// Only the accessory's CONTENT empties while a 3D page is up, so
-    /// the modifier stays attached and the accessory area collapses.
+    /// Hiding is done with the iOS 26.2 `tabViewBottomAccessory(isEnabled:)`
+    /// flag, not by emptying the content: since iOS 26.1 the system draws
+    /// the accessory's glass pill even around an empty view, so the old
+    /// `if !isHidden` form left an empty dark bar above the tab bar (and
+    /// below the landscape bottom row) on every 3D page. `isEnabled`
+    /// removes the pill itself, and flipping it keeps the selected tab.
+    /// iOS 26.0–26.1 keep the old form: on 26.0 empty content still hides
+    /// the pill; on 26.1 the empty pill can remain (the SDK that first
+    /// ships the flag is Xcode 26.2's, so the gate is 26.2).
     func body(content: Content) -> some View {
-        content.tabViewBottomAccessory {
-            if !isHidden {
+        if #available(iOS 26.2, *) {
+            content.tabViewBottomAccessory(isEnabled: !isHidden) {
                 IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace)
                     .environment(\.colorScheme, colorScheme)
+            }
+        } else {
+            content.tabViewBottomAccessory {
+                if !isHidden {
+                    IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace)
+                        .environment(\.colorScheme, colorScheme)
+                }
             }
         }
     }

@@ -1131,9 +1131,106 @@ private struct LandscapePlaylistCoverFlowCover: View {
 /// is the only mini-player on screen. Set by every 3D page root; the
 /// value is OR-ed up the tree, so a pushed 3D page over another 3D page
 /// still counts as active.
+///
+/// NOTE — this key is only reliable for iPad / Mac (`MainWindow`). On
+/// iPhone the shell reads `LandscapeCoverFlowState` instead (below):
+/// two things the screenshots proved about this preference there —
+/// a preference set inside a pushed `NavigationStack` destination never
+/// reaches the shell (preferences do not cross the hosting-controller
+/// boundary a push creates — the codebase says so itself at
+/// `MainWindow`'s `CompactChromeHost`), so the 3D playlist detail page
+/// kept the shell mini-player on top of its own row; and a preference
+/// read from a hidden tab's `GeometryReader` goes stale, because a tab
+/// that is not selected is not laid out again on rotation, so after
+/// rotating to portrait the hidden landscape tab kept reporting true
+/// and the shell kept the mini-player hidden (empty pill, portrait My
+/// page). The 3D-page chrome below still sets this key, for MainWindow.
 struct LandscapeCoverFlowActiveKey: PreferenceKey {
     static var defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+/// Counted, app-wide "a landscape 3D page is on screen" flag, read by
+/// the iPhone shell (`IOSMainWindow`) to hide its bottom chrome. A 3D
+/// page — or a tab root showing the shared landscape bottom row — holds
+/// one count here while it is actually on screen (see
+/// `LandscapeCoverFlowActiveModifier`), so the shell sees the live state
+/// no matter which hosting controller the page sits in, and a hidden tab
+/// stops counting the moment it is switched away from. Called only from
+/// SwiftUI lifecycle callbacks, always on the main thread.
+final class LandscapeCoverFlowState: ObservableObject {
+    @Published private(set) var isActive = false
+    private var activeCount = 0
+
+    func activate() {
+        activeCount += 1
+        sync()
+    }
+
+    func deactivate() {
+        activeCount = max(0, activeCount - 1)
+        sync()
+    }
+
+    private func sync() {
+        let next = activeCount > 0
+        if next != isActive { isActive = next }
+    }
+}
+
+private struct LandscapeCoverFlowStateKey: EnvironmentKey {
+    /// Nobody reads this instance: pages outside the iPhone shell (iPad
+    /// compact windows, Mac) activate against it harmlessly.
+    static let defaultValue = LandscapeCoverFlowState()
+}
+
+extension EnvironmentValues {
+    var landscapeCoverFlowState: LandscapeCoverFlowState {
+        get { self[LandscapeCoverFlowStateKey.self] }
+        set { self[LandscapeCoverFlowStateKey.self] = newValue }
+    }
+}
+
+/// Holds one `LandscapeCoverFlowState` count while this view is on screen
+/// and `isActive` is true. `onAppear` / `onDisappear` pair the count with
+/// the view's real presence (a pushed 3D page counts; a tab switched away
+/// from stops counting), and `onChange` follows the gate while the view
+/// stays on screen through a rotation — so rotating back to portrait
+/// releases the count at once. `isAppeared` guards the change path: a
+/// hidden tab's size can go stale (see `LandscapeCoverFlowActiveKey`),
+/// and a gate flip on a view that is not on screen must not count.
+private struct LandscapeCoverFlowActiveModifier: ViewModifier {
+    let isActive: Bool
+    @Environment(\.landscapeCoverFlowState) private var state
+    @State private var isAppeared = false
+    @State private var applied = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                isAppeared = true
+                if isActive, !applied { applied = true; state.activate() }
+            }
+            .onDisappear {
+                isAppeared = false
+                if applied { applied = false; state.deactivate() }
+            }
+            .onChange(of: isActive) { _ in
+                guard isAppeared else { return }
+                if isActive, !applied { applied = true; state.activate() }
+                else if !isActive, applied { applied = false; state.deactivate() }
+            }
+    }
+}
+
+extension View {
+    /// Report this view to the iPhone shell as a landscape 3D page (or a
+    /// tab root showing the shared landscape bottom row) while `isActive`
+    /// holds. The shell hides its own bottom chrome for exactly as long
+    /// as at least one such view is on screen.
+    func landscapeCoverFlowActive(_ isActive: Bool) -> some View {
+        modifier(LandscapeCoverFlowActiveModifier(isActive: isActive))
+    }
 }
 
 /// Hides the enclosing navigation bar while a landscape 3D page is on
@@ -1230,6 +1327,10 @@ extension View {
     func landscapeCoverFlowPageChrome() -> some View {
         self
             .preference(key: LandscapeCoverFlowActiveKey.self, value: true)
+            // The iPhone shell reads this count, not the preference above:
+            // a pushed destination's preference never reaches it (see
+            // `LandscapeCoverFlowActiveKey`).
+            .landscapeCoverFlowActive(true)
             .background(LandscapeNavigationBarHider())
             .navigationBarBackButtonHidden(true)
             .toolbar(.hidden, for: .navigationBar)
@@ -1485,9 +1586,9 @@ struct LandscapeSongCoverFlowPage: View {
             HStack {
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 20, weight: .semibold))
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 36, height: 36)
                         .background(.white.opacity(0.12), in: Circle())
                 }
                 Spacer()
@@ -1497,11 +1598,11 @@ struct LandscapeSongCoverFlowPage: View {
                     .lineLimit(1)
                 Spacer()
                 // Balance the back button so the title stays centred.
-                Color.clear.frame(width: 44, height: 44)
+                Color.clear.frame(width: 36, height: 36)
             }
-            .padding(.leading, 28)
+            .padding(.leading, 36)
             .padding(.trailing, 16)
-            .padding(.top, 8)
+            .padding(.top, 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             // Caption: the browsed song, just below the centre cover.
             VStack(spacing: 4) {

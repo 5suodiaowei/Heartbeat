@@ -421,9 +421,13 @@ struct SearchView: View {
             // tabViewBottomAccessory mini-player, the legacy bottom bar
             // below it) and the tab bar with it, so the shared bottom row
             // above is the only bottom chrome — same as the 3D pages, but
-            // the navigation bar stays. Rotating back to portrait reports
-            // false again and the shell returns.
+            // the navigation bar stays. The shell reads the counted state,
+            // not the preference below (a hidden tab's GeometryReader goes
+            // stale on rotation — see `LandscapeCoverFlowActiveKey`); the
+            // preference stays for iPad / Mac. Rotating back to portrait
+            // releases the count and the shell returns.
             .preference(key: LandscapeCoverFlowActiveKey.self, value: isLandscapePhone)
+            .landscapeCoverFlowActive(isLandscapePhone)
             .toolbar(isLandscapePhone ? .hidden : .automatic, for: .tabBar)
             #endif
     }
