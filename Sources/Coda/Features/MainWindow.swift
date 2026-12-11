@@ -82,6 +82,15 @@ struct MainWindow: View {
         selection = item
     }
 
+    /// Tab switch for the landscape 3D bottom row (compact windows):
+    /// setting the tab replaces the page with that tab's root.
+    /// `compactTab`'s setter clears the path on every set, so
+    /// re-tapping the current tab pops it to its root — the same as the
+    /// compact tab bar's `onReselect` (`{ _ in path = [] }`).
+    private func switchTab(_ tab: IOSTab) {
+        compactTab.wrappedValue = tab
+    }
+
     private func navigate(to destination: Destination) {
         if compactWindowLayout {
             path.appendIfNotCurrent(destination)

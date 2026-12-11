@@ -800,6 +800,7 @@ public struct IOSMainWindow: View {
             .preferredColorScheme(settings.appearance.preferredColorScheme)
             .environment(\.openLogin, { showLogin = true })
             .environment(\.openDestination, openDestination)
+            .environment(\.switchTab, switchTab)
             .modifier(PlaybackLifecycle())
             .task {
                 await DownloadManager.shared.start()
@@ -1075,6 +1076,19 @@ public struct IOSMainWindow: View {
         case .search: searchPath = []
         case .library: libraryPath = []
         }
+    }
+
+    /// Tab switch for the landscape 3D bottom row: tapping a tab
+    /// REPLACES the page with that tab's root (Coda), instead of pushing
+    /// onto the current tab's path like `openDestination` does. The
+    /// target tab's path is cleared first, so the switch lands on its
+    /// root, never on a page pushed there earlier. Re-tapping the
+    /// current tab pops that tab to its root — the GlassTabBar's
+    /// `onReselect` behaviour (the iOS 26 TabView has no re-select
+    /// handler of its own, so the row follows the app's own tab bar).
+    private func switchTab(_ tab: IOSTab) {
+        popToRoot(tab)
+        if tab != selectedTab { selectedTab = tab }
     }
 
     private func openDestination(_ destination: Destination) {
