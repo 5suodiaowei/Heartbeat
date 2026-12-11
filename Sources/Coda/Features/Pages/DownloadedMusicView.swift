@@ -68,7 +68,7 @@ struct DownloadedMusicView: View {
     /// The existing portrait downloaded-songs list, unchanged.
     private func portraitBody(displayed: [Track]) -> some View {
         let visible = !downloads.isReady && downloads.errorMessage == nil ? [] : displayed
-        TrackListScrollView(trackIDs: visible.map(\.id), spacing: Theme.Spacing.component) {
+        return TrackListScrollView(trackIDs: visible.map(\.id), spacing: Theme.Spacing.component) {
             VStack(alignment: .leading, spacing: Theme.Spacing.component) {
                 if !downloads.isReady && downloads.errorMessage == nil {
                     MusicLibraryHeaderSkeleton(showsSaveButton: false)
