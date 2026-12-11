@@ -301,7 +301,29 @@ struct SearchView: View {
     }
 
     var body: some View {
-        searchContent
+        GeometryReader { proxy in
+            searchRoot(size: proxy.size)
+        }
+    }
+
+    /// The page root, sized so the iPhone-landscape gate can be read
+    /// from the real layout size (same gate as the 3D pages).
+    private func searchRoot(size: CGSize) -> some View {
+        let isLandscapePhone = phoneLayout.isEnabled && size.width >= 600 && size.height <= size.width
+        return searchContent
+            // iPhone landscape only: the shared bottom row sits in its
+            // own reserved strip at the bottom (the safe-area inset
+            // keeps the results from sliding under it), replacing the
+            // portrait shell.
+            .safeAreaInset(edge: .bottom) {
+                if isLandscapePhone {
+                    #if os(iOS)
+                    LandscapeCoverFlowBottomRow(selected: .search)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 10)
+                    #endif
+                }
+            }
             // 搜索框保持系统 .searchable 不变（样式跟现在一样）。
             // 带 isPresented 的那版要 iOS 17，低版本走不带它的（见 SearchFieldPresentation）。
             .modifier(SearchFieldPresentation(text: $searchText, isPresented: $searchPresented, prompt: "搜索歌曲、歌手、专辑、歌单"))
@@ -394,6 +416,16 @@ struct SearchView: View {
                     ErrorStateView(message: error) { Task { await model.load(tab: model.tab) } }
                 }
             }
+            #if os(iOS)
+            // iPhone landscape: hide the shell's bottom chrome (the iOS 26
+            // tabViewBottomAccessory mini-player, the legacy bottom bar
+            // below it) and the tab bar with it, so the shared bottom row
+            // above is the only bottom chrome — same as the 3D pages, but
+            // the navigation bar stays. Rotating back to portrait reports
+            // false again and the shell returns.
+            .preference(key: LandscapeCoverFlowActiveKey.self, value: isLandscapePhone)
+            .toolbar(isLandscapePhone ? .hidden : .automatic, for: .tabBar)
+            #endif
     }
 
     /// 当前平台能用的作用域：综合一直有，别的看平台支不支持。

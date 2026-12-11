@@ -244,8 +244,29 @@ private struct StandardHomeView: View {
     @ObservedObject private var recents = SidebarResources.recents
     @State private var showSettings = false
     var body: some View {
-        ScenePreservingScrollView {
+        GeometryReader { proxy in
+            homeContent(size: proxy.size)
+        }
+    }
+
+    /// The page root, sized so the iPhone-landscape gate can be read
+    /// from the real layout size (same gate as the 3D pages).
+    private func homeContent(size: CGSize) -> some View {
+        let isLandscapePhone = phoneLayout.isEnabled && size.width >= 600 && size.height <= size.width
+        return ScenePreservingScrollView {
             homeBody
+        }
+        // iPhone landscape only: the shared bottom row sits in its own
+        // reserved strip at the bottom (the safe-area inset keeps the
+        // list from sliding under it), replacing the portrait shell.
+        .safeAreaInset(edge: .bottom) {
+            if isLandscapePhone {
+                #if os(iOS)
+                LandscapeCoverFlowBottomRow(selected: .home)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+                #endif
+            }
         }
         .loadingCrossfade(model.loadingModules)
         .background(Theme.LikedMusic.background(colorScheme))
@@ -323,6 +344,16 @@ private struct StandardHomeView: View {
         .safeAreaInset(edge: .top) {
             PanelRefreshFailure(message: model.refreshError) { Task { await model.reload(loggedIn: account.isLoggedIn) } }
         }
+        #if os(iOS)
+        // iPhone landscape: hide the shell's bottom chrome (the iOS 26
+        // tabViewBottomAccessory mini-player, the legacy bottom bar
+        // below it) and the tab bar with it, so the shared bottom row
+        // above is the only bottom chrome — same as the 3D pages, but
+        // the navigation bar stays. Rotating back to portrait reports
+        // false again and the shell returns.
+        .preference(key: LandscapeCoverFlowActiveKey.self, value: isLandscapePhone)
+        .toolbar(isLandscapePhone ? .hidden : .automatic, for: .tabBar)
+        #endif
     }
 
     private var homeBody: some View {
