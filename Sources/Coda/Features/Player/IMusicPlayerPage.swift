@@ -333,6 +333,14 @@ struct IMusicPlayerPage: View {
     /// used to re-search on every play, so a miss is remembered for
     /// the life of this page instead of hitting the network again.
     @State private var artworkNotFoundTrackIDs: Set<Int> = []
+    /// In-flight automatic ripple cover transition (eujinco ripple):
+    /// from the cover on screen to the new song's cover, origin at the
+    /// cover centre. While one runs, a newer cover is remembered in
+    /// ripplePendingCover and transitions after it finishes — the running
+    /// transition is never restarted or cut short, like the original
+    /// model's registerTap guard.
+    @State private var rippleTransition: RippleCoverTransition?
+    @State private var ripplePendingCover: RipplePendingCover?
     /// MeloX-style cover pop: 1.0 → 1.055 → 1.0 when a song starts playing.
     /// Multiplies the paused/playing base scale (0.74 / 1.0); reset to 1
     /// only when a pop is actually about to run (inside
@@ -354,6 +362,13 @@ struct IMusicPlayerPage: View {
         let isPlaying: Bool
         let isArtworkPage: Bool
         let artworkSourceKey: String?
+    }
+    /// A cover that arrived while a ripple transition was running.
+    /// The newest one wins; it transitions after the running one ends.
+    private struct RipplePendingCover {
+        let image: PlatformImage
+        let sourceKey: String?
+        let trackID: Int
     }
     @State private var activeIndex: Int?
     @State private var lyricLineFrames = IMusicLyricLineFrameStore()
@@ -434,6 +449,40 @@ struct IMusicPlayerPage: View {
         .keepsScreenAwake(keepsScreenAwake, id: "imusicPlayer")
         .task(id: player.currentTrack.map { "\($0.id)|\($0.album.picUrl ?? "")" }) {
             await loadArtwork()
+        }
+        // Warm the ripple pipeline once, so the first song change after
+        // the page appears doesn't pay the Metal compile time mid-transition.
+        .task { _ = await RippleCoverTransitionRenderer.prepared() }
+        // Ripple cover transition lifecycle (eujinco ripple semantics):
+        // commit the new cover after the reveal, remove the overlay
+        // after the full ripple. Keyed on the transition id, so a new
+        // transition cancels this one — like the original's
+        // .task(id: model.transitionTrigger).
+        .task(id: rippleTransition?.id) {
+            guard let transition = rippleTransition else { return }
+            try? await Task.sleep(nanoseconds: UInt64(RippleCoverTransitionTuning.revealDuration * 1_000_000_000))
+            guard !Task.isCancelled, rippleTransition?.id == transition.id else { return }
+            // The new song may already have moved on while the reveal
+            // ran: only commit when this transition's target is still
+            // the current track.
+            if player.currentTrack?.id == transition.toTrackID {
+                setArtwork(transition.toImage)
+                artworkSourceKey = transition.sourceKey
+                artworkTrackID = transition.toTrackID
+            }
+            // The ripple itself runs the full 2s; the overlay is removed
+            // only then, so the wave never cuts off mid-frame.
+            let remaining = RippleCoverTransitionTuning.rippleDuration - RippleCoverTransitionTuning.revealDuration
+            if remaining > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+                guard !Task.isCancelled, rippleTransition?.id == transition.id else { return }
+            }
+            rippleTransition = nil
+            if let pending = ripplePendingCover {
+                ripplePendingCover = nil
+                guard player.currentTrack?.id == pending.trackID else { return }
+                await adoptRippleArtwork(pending.image, sourceKey: pending.sourceKey, trackID: pending.trackID)
+            }
         }
         // Two-arg onChange is iOS 17+; this file builds for iOS 16, so the
         // one-arg form (new value) is used here, like the rest of the file.
@@ -606,9 +655,7 @@ struct IMusicPlayerPage: View {
         if let image = cachedImage {
             let prepared = await image.byPreparingForDisplay() ?? image
             guard !Task.isCancelled, player.currentTrack?.id == trackID else { return }
-            setArtwork(prepared)
-            artworkSourceKey = urlString
-            artworkTrackID = trackID
+            await adoptRippleArtwork(prepared, sourceKey: urlString, trackID: trackID)
         } else {
             guard player.currentTrack?.id == trackID else { return }
             setArtwork(nil)
@@ -623,6 +670,37 @@ struct IMusicPlayerPage: View {
         } else {
             withAnimation(.easeInOut(duration: 0.35)) { artworkImage = image }
         }
+    }
+
+    /// Adopts a newly loaded cover. When a previous cover is on screen
+    /// and Metal is available, the new cover arrives through a ripple
+    /// transition instead of the plain crossfade: the transition starts
+    /// from the cover currently on screen and commits the new one after
+    /// the reveal. The transition follows the real image, never the
+    /// track id — this is only called once the new cover is actually in
+    /// hand, so the wave never runs ahead of the download (the old cover
+    /// stays put until then). Reduce Motion, a missing previous cover,
+    /// or unavailable Metal all fall back to the direct set.
+    private func adoptRippleArtwork(_ image: PlatformImage, sourceKey: String?, trackID: Int) async {
+        let rendererAvailable = await RippleCoverTransitionRenderer.prepared().isAvailable
+        guard !Task.isCancelled else { return }
+        guard !reduceMotion,
+              let current = artworkImage,
+              current !== image,
+              rendererAvailable else {
+            setArtwork(image)
+            artworkSourceKey = sourceKey
+            artworkTrackID = trackID
+            return
+        }
+        if rippleTransition != nil {
+            // A transition is running: the new trigger is ignored and
+            // the newest cover is remembered for after it finishes.
+            ripplePendingCover = RipplePendingCover(image: image, sourceKey: sourceKey, trackID: trackID)
+            return
+        }
+        rippleTransition = RippleCoverTransition(
+            fromImage: current, toImage: image, sourceKey: sourceKey, toTrackID: trackID)
     }
 
     /// MeloX's next-song cover pop, ported 1:1 in shape: when a song starts
@@ -1556,6 +1634,17 @@ struct IMusicPlayerPage: View {
                                 .font(.system(size: min(48, size * 0.42), weight: .light))
                                 .foregroundStyle(.white.opacity(0.3))
                         )
+                }
+            }
+            .overlay {
+                // Automatic song-change ripple, main cover only: the
+                // 56pt lyrics/queue header reuses this view at a small
+                // size, and a wave there would read as a glitch (same
+                // 120pt threshold as the bounce and the shadow).
+                if let rippleTransition, size > 120 {
+                    RippleCoverTransitionView(transition: rippleTransition)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
             .clipped()
