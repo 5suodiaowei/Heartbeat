@@ -46,10 +46,18 @@ struct AlbumDetailView: View {
     }
 
     var body: some View {
-        Group {
-            if let savedCollectionID, !downloads.network.connected || errorMessage != nil {
-                DownloadedMusicView(collectionID: savedCollectionID)
-            } else { onlineContent }
+        GeometryReader { geometry in
+            Group {
+                if let savedCollectionID, !downloads.network.connected || errorMessage != nil {
+                    DownloadedMusicView(collectionID: savedCollectionID)
+                } else if isLandscapeSongFlow(size: geometry.size) {
+                    // Landscape 3D song flow, same host as the playlist
+                    // page: the album's songs as a cover flow, centre
+                    // cover tap plays the album from that song (source
+                    // .album, context .album — the portrait play-all's call).
+                    landscapeFlow
+                } else { onlineContent }
+            }
         }
         .panelRefresh(key: "album:\(albumID):\(account.libraryRevision):\(MusicProviderContext.shared.authenticationKey ?? "guest")") { force in
             if downloads.network.connected || savedCollectionID == nil { await load(force: force) }
@@ -69,6 +77,38 @@ struct AlbumDetailView: View {
             }
         }
     }
+
+    /// iPhone landscape only: the album's songs turn into a 3D cover
+    /// flow (same gate as the playlist page). Portrait stays the flat
+    /// album detail exactly as it is now. The offline saved-collection
+    /// branch above keeps its own page (DownloadedMusicView, which has
+    /// its own landscape 3D). On macOS the gate is always false (the
+    /// 3D host is iOS-only), so the flow branch never shows there.
+    #if os(iOS)
+    private func isLandscapeSongFlow(size: CGSize) -> Bool {
+        phoneLayout.isEnabled && size.width >= 600 && size.height <= size.width
+            && album != nil && !tracks.isEmpty
+    }
+
+    /// The landscape 3D song flow for this album (iOS only).
+    private var landscapeFlow: some View {
+        LandscapeSongCoverFlowPage(
+            title: album?.name ?? String(localized: "专辑"),
+            tracks: displayedTracks,
+            onPlayTrack: { track in
+                player.play(tracks: displayedTracks, source: .album(albumID), startAt: track,
+                            context: album.map { .album(id: albumID, name: $0.name) })
+            },
+            selectedRowItem: nil
+        )
+    }
+    #else
+    private func isLandscapeSongFlow(size: CGSize) -> Bool { false }
+
+    /// macOS has no 3D host; the gate above is always false, so this
+    /// branch is never shown.
+    private var landscapeFlow: some View { EmptyView() }
+    #endif
 
     private var otherAlbumLoading: HorizontalPageLoading {
         otherAlbumPages.loading { limit, offset in
