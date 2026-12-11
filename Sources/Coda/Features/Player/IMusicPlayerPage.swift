@@ -1671,7 +1671,7 @@ struct IMusicPlayerPage: View {
                 ScrollViewReader { proxy in
                     ScrollView(showsIndicators: false) {
                         LazyVStack(alignment: .leading, spacing: 24) {
-                            Color.clear.frame(height: geometry.size.height * 0.06)
+                            Color.clear.frame(height: geometry.size.height * 0.5)
                             ForEach(lyrics.lines) { line in
                                 bigLyricLine(line, isActive: line.id == activeIndex)
                                     .id(line.id)
@@ -1850,8 +1850,8 @@ struct IMusicPlayerPage: View {
         .animation(.easeOut(duration: 0.25), value: isUserScrolling)
     }
 
-    /// The sung line rests about a fifth of the way down the lyric viewport.
-    private static let lyricReadingAnchor = UnitPoint(x: 0.5, y: 0.18)
+    /// The sung line stays in the middle of the lyric viewport.
+    private static let lyricReadingAnchor = UnitPoint(x: 0.5, y: 0.5)
 
     private static let activeLyricScale: CGFloat = 1.06
 
