@@ -73,15 +73,6 @@ struct SettingsView: View {
                 TemporarySettingsSection(showOnboarding: { showsOnboardingPreview = true })
                 #endif
 
-                Section("音源") {
-                    Toggle(isOn: $settings.enableOfficialSource) {
-                        Label("官方源", systemImage: "checkmark.seal.fill")
-                    }
-                    Text("部分歌曲需官方会员")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                }
-
                 CustomSourcesSection(presentation: customSourcesPresentation)
 
                 #if os(macOS)
