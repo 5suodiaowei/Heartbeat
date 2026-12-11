@@ -87,6 +87,10 @@ struct PlaylistDetailView: View {
     @State private var showBatchAddToPlaylist = false
     @State private var confirmBatchDelete = false
     @State private var isBatchDeleting = false
+    /// The cover the landscape 3D flow is centred on (browsed, not
+    /// necessarily playing). Shown under the flow; nil falls back to
+    /// the playing song.
+    @State private var landscapeFlowBrowsedTrack: Track?
     @EnvironmentObject private var settings: SettingsManager
     @Environment(\.openLogin) private var openLogin
 
@@ -146,12 +150,8 @@ struct PlaylistDetailView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            onlineContent
-                .panelRefresh(key: "playlist:\(playlistID):\(account.libraryRevision):\(downloads.network.isKnown):\(downloads.network.connected)") {
-                    await loadPlaylist(force: $0)
-                }
-
+        GeometryReader { geometry in
+            playlistBody(size: geometry.size)
         }
         .confirmationDialog("删除歌单？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("删除歌单", role: .destructive) { deletePlaylist() }
@@ -213,6 +213,105 @@ struct PlaylistDetailView: View {
         }
         #endif
     }
+
+    /// The existing portrait playlist detail, unchanged.
+    private var portraitBody: some View {
+        ScrollViewReader { proxy in
+            onlineContent
+                .panelRefresh(key: "playlist:\(playlistID):\(account.libraryRevision):\(downloads.network.isKnown):\(downloads.network.connected)") {
+                    await loadPlaylist(force: $0)
+                }
+
+        }
+    }
+
+    @ViewBuilder
+    private func playlistBody(size: CGSize) -> some View {
+        #if os(iOS)
+        if isLandscapeCoverFlow(size: size) {
+            landscapeCoverFlowPage()
+        } else {
+            portraitBody
+        }
+        #else
+        portraitBody
+        #endif
+    }
+
+    /// iPhone landscape only: the playlist page turns into a 3D
+    /// cover-flow page (Coda's PhoneCoverFlow). The player page is
+    /// untouched — rotating there keeps the old landscape player.
+    /// Needs a loaded playlist with songs; otherwise the portrait
+    /// page (loading / empty / error state) stays.
+    #if os(iOS)
+    private func isLandscapeCoverFlow(size: CGSize) -> Bool {
+        phoneLayout.isEnabled && size.width >= 600 && size.height <= size.width
+            && displayedDetail != nil && !playable.isEmpty
+    }
+
+    /// Landscape 3D page for this playlist: the playlist's covers in
+    /// a horizontal 3D flow (Coda's geometry), centre cover = the
+    /// browsed song, playlist title up top, browsed song title below
+    /// the flow. Tap the centre cover to play this playlist from
+    /// that song. Driven by this playlist's own tracks, not the
+    /// global player queue.
+    private func landscapeCoverFlowPage() -> some View {
+        let detail = displayedDetail
+        let tracks = playable
+        return ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 0) {
+                HStack {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(.white.opacity(0.12), in: Circle())
+                    }
+                    Spacer()
+                    Text(detail?.name ?? "")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Spacer()
+                    // Balance the back button so the title stays centred.
+                    Color.clear.frame(width: 44, height: 44)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+
+                LandscapeCoverFlowHost(
+                    tracks: tracks,
+                    currentTrackID: player.currentTrack?.id,
+                    currentArtworkImage: nil,
+                    currentArtworkTrackID: nil,
+                    // The page is always black, so the floor shading is
+                    // dark too, whatever the system appearance is.
+                    floorScheme: .dark,
+                    onCenterTap: { track in
+                        player.play(tracks: tracks, source: .playlist(playlistID), startAt: track,
+                                    context: .playlist(id: playlistID, name: detail?.name ?? ""))
+                    },
+                    onSelectedTrackChange: { track in landscapeFlowBrowsedTrack = track }
+                )
+
+                VStack(spacing: 4) {
+                    Text(landscapeFlowBrowsedTrack?.name ?? player.currentTrack?.name ?? "")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(landscapeFlowBrowsedTrack?.artistNames ?? player.currentTrack?.artistNames ?? "")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(1)
+                }
+                .padding(.bottom, 12)
+            }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+    }
+    #endif
 
     private func renamePlaylist() {
         guard !isRenaming, !isDeleting, isOwnPlaylist, !isLikedPlaylist else { return }

@@ -72,12 +72,6 @@ struct NowPlayingView: View {
     /// The artwork state before the current update; onChange refreshes it
     /// after the render, so a switch away from the artwork still reads true.
     @State private var portraitArtworkWasShown = false
-    /// The track the landscape Cover Flow last centred on (playlist mode
-    /// only). The landscape track-info row describes this track while the
-    /// flow is up, so the title follows the cover on screen; nil means
-    /// the row describes the song actually playing. Local to this page —
-    /// never shared with the player object.
-    @State private var landscapeFlowBrowsedTrack: Track?
     @Environment(\.accessibilityVoiceOverEnabled) private var playerVoiceOverEnabled
     #endif
     @State private var showLyricsOnMobile = false
@@ -980,45 +974,6 @@ struct NowPlayingView: View {
     }
 
     #if os(iOS)
-    /// The queue the landscape Cover Flow shows, or nil when the flow is
-    /// off: only in playlist mode (the queue came from a playlist), only
-    /// when there is more than one track to flip through, and only while
-    /// the song playing is one of the queue's tracks. Anything else keeps
-    /// the normal flat artwork.
-    private var landscapeCoverFlowTracks: [Track]? {
-        guard case .playlist = player.source else { return nil }
-        let queue = player.activeQueue
-        guard queue.count > 1,
-              let currentID = player.currentTrack?.id,
-              queue.contains(where: { $0.id == currentID }) else { return nil }
-        return queue
-    }
-
-    /// The left column's artwork in iPhone landscape: the 3D Cover Flow
-    /// while in playlist mode, else the normal flat artwork. The flow's
-    /// frame is the full column width (the side covers need room to peek
-    /// out) and the artwork's height; its centre cover stays centred on
-    /// the column. The browsed cover is published back through
-    /// `onSelectedTrackChange`, so the track-info row below describes
-    /// the cover on screen; tapping the centre cover plays it.
-    @ViewBuilder
-    private func landscapeArtwork(size: CGFloat, width: CGFloat) -> some View {
-        if let queue = landscapeCoverFlowTracks {
-            LandscapeCoverFlowHost(
-                tracks: queue,
-                currentTrackID: player.currentTrack?.id,
-                currentArtworkImage: artworkImage,
-                currentArtworkTrackID: player.currentTrack?.id,
-                floorScheme: backgroundColorScheme,
-                onCenterTap: { track in player.playTrack(track) },
-                onSelectedTrackChange: { track in landscapeFlowBrowsedTrack = track }
-            )
-            .frame(width: width, height: size)
-        } else {
-            artworkView(size: size)
-        }
-    }
-
     /// iPhone landscape: the left column only carries the artwork and song
     /// actions; the right column mirrors portrait, with the playback controls
     /// floating over the lyrics and fading out after 3s of inactivity.
@@ -1050,14 +1005,13 @@ struct NowPlayingView: View {
         let coverSize = max(0, min(layout.playerWidth, contentHeight - rowHeight))
         let content = HStack(spacing: 0) {
             VStack(spacing: 0) {
-                landscapeArtwork(size: coverSize, width: leftWidth)
+                artworkView(size: coverSize)
                     .accessibilityIdentifier("landscapePlayerArtwork")
                 Spacer(minLength: metadataSpacing)
                 NowPlayingTrackInfoRow(onOpenDestination: openTrackDestination,
                                        largeMetadata: true, movesMoreToDeviceRow: true,
                                        showsMoreBesideFavorite: true,
-                                       onAddToPlaylist: togglePlaylistPanel, onShowComments: showCommentsForCurrentTrack,
-                                       displayTrack: landscapeCoverFlowTracks == nil ? nil : landscapeFlowBrowsedTrack)
+                                       onAddToPlaylist: togglePlaylistPanel, onShowComments: showCommentsForCurrentTrack)
                     .frame(width: coverSize, height: iPadMetadataHeight)
                     .offset(y: -rowBottomInset)
             }
@@ -1769,14 +1723,6 @@ private struct NowPlayingTrackInfoRow: View {
     var metadataScale: CGFloat? = nil
     var onAddToPlaylist: (() -> Void)? = nil
     var onShowComments: (() -> Void)? = nil
-    /// The track the row describes, when the caller wants it to follow
-    /// something other than the song actually playing: the landscape
-    /// Cover Flow's browsed cover in playlist mode. Nil everywhere else.
-    var displayTrack: Track? = nil
-
-    /// The track the row describes: the caller's override, else the song
-    /// actually playing.
-    private var resolvedTrack: Track? { displayTrack ?? player.currentTrack }
 
     private var titleFont: Font {
         if let metadataScale { return .system(size: 17 * metadataScale, weight: .semibold) }
@@ -1794,7 +1740,7 @@ private struct NowPlayingTrackInfoRow: View {
                 metadata(alignment: .center, textAlignment: .center)
                     .padding(.horizontal, 48)
             } else if actionsOnly {
-                if let track = resolvedTrack {
+                if let track = player.currentTrack {
                     HStack {
                         favoriteButton(for: track)
                         Spacer()
@@ -1808,7 +1754,7 @@ private struct NowPlayingTrackInfoRow: View {
                         .clipped()
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                    if let track = resolvedTrack {
+                    if let track = player.currentTrack {
                         if movesMoreToDeviceRow {
                             addToPlaylistButton
                         }
@@ -1821,7 +1767,7 @@ private struct NowPlayingTrackInfoRow: View {
             }
         }
         .sheet(isPresented: $showAddToPlaylist) {
-            if let track = resolvedTrack {
+            if let track = player.currentTrack {
                 AddToPlaylistSheet(track: track)
             }
         }
@@ -1833,7 +1779,7 @@ private struct NowPlayingTrackInfoRow: View {
     ) -> some View {
         VStack(alignment: alignment, spacing: usesPortraitHeaderSizing ? 2 : Theme.Spacing.tight) {
             HStack(spacing: 6) {
-                Text(resolvedTrack?.name ?? "")
+                Text(player.currentTrack?.name ?? "")
                     .font(titleFont)
                     .foregroundStyle(.white)
                     .lineLimit(1)
@@ -1841,7 +1787,7 @@ private struct NowPlayingTrackInfoRow: View {
                 ListenTogetherNowPlayingBadge()
                 #endif
             }
-            if let track = resolvedTrack {
+            if let track = player.currentTrack {
                 NowPlayingTrackDestinationLinks(
                     track: track,
                     font: subtitleFont,
