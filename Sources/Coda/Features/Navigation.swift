@@ -18,6 +18,15 @@ private struct OpenDestinationKey: EnvironmentKey {
     static let defaultValue: (Destination) -> Void = { _ in }
 }
 
+/// Switch to a tab's root, like tapping the tab bar: the tab replaces the
+/// current page instead of pushing onto the current tab's navigation path
+/// (what `openDestination` does). Owned by the window that owns the tabs
+/// (IOSMainWindow on iPhone, MainWindow in compact windows); the default
+/// is a no-op so pages that read it outside a tab window stay safe.
+private struct SwitchTabKey: EnvironmentKey {
+    static let defaultValue: (IOSTab) -> Void = { _ in }
+}
+
 extension EnvironmentValues {
     var popDestination: (() -> Void)? {
         get { self[PopDestinationKey.self] }
@@ -32,6 +41,11 @@ extension EnvironmentValues {
     var openDestination: (Destination) -> Void {
         get { self[OpenDestinationKey.self] }
         set { self[OpenDestinationKey.self] = newValue }
+    }
+
+    var switchTab: (IOSTab) -> Void {
+        get { self[SwitchTabKey.self] }
+        set { self[SwitchTabKey.self] = newValue }
     }
 }
 

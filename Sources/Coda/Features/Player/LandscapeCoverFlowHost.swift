@@ -1159,4 +1159,332 @@ private struct LandscapePlaylistCoverFlowCover: View {
     }
 }
 
+// MARK: - Shared landscape 3D page chrome
+
+/// A landscape 3D page is on screen. Read by the window (IOSMainWindow /
+/// MainWindow) to hide the shell's own bottom chrome — the TabView
+/// bottom-accessory mini-player on iOS 26+, the legacy bottom bar before
+/// it, the compact chrome on iPad/Mac — so the 3D page's own bottom row
+/// is the only mini-player on screen. Set by every 3D page root; the
+/// value is OR-ed up the tree, so a pushed 3D page over another 3D page
+/// still counts as active.
+struct LandscapeCoverFlowActiveKey: PreferenceKey {
+    static var defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+/// Hides the enclosing navigation bar while a landscape 3D page is on
+/// screen, and restores it when the page leaves. SwiftUI's
+/// `.toolbar(.hidden, for: .navigationBar)` cannot do this here:
+/// `AppNavigationBarBackground` — applied to every destination by
+/// `DestinationsModifier` and to the stack root by `appDestinations` —
+/// forces `.toolbar(.visible, for: .navigationBar)` from OUTSIDE the
+/// page, and the outer modifier wins. The screenshots prove it: the bar
+/// still reserves ~77pt at the top and, on the My page, still shows the
+/// "我的" title and the toolbar pill (一起听 / 听歌识曲 / 设置) over the
+/// 3D page. Setting the UIKit property directly has no modifier to
+/// fight with, and it also reclaims the bar's safe area — which is what
+/// starved the covers (the page was laid out in the inset area, so the
+/// centre cover came out ~37% of the screen height instead of Coda's
+/// ~56%, with the title landing on top of the covers).
+///
+/// Counted, so a 3D page pushed over another 3D page cannot restore the
+/// bar out from under the new page: each mounted page holds one count,
+/// and the bar only comes back when the count reaches zero.
+private struct LandscapeNavigationBarHider: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.retainHidden()
+    }
+
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
+        controller.releaseHidden()
+    }
+
+    final class Controller: UIViewController {
+        /// Pages currently holding the bar hidden. Static: the count is
+        /// shared by every mounted 3D page in the window.
+        private static var activePages = 0
+        private var hasRetained = false
+        private weak var navigation: UINavigationController?
+
+        override func loadView() {
+            view = UIView()
+            view.backgroundColor = .clear
+            view.isUserInteractionEnabled = false
+            view.isAccessibilityElement = false
+            view.accessibilityElementsHidden = true
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            retainHidden()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            retainHidden()
+        }
+
+        /// Hold one count and hide the bar. Safe to call repeatedly and
+        /// before the controller has joined the navigation hierarchy
+        /// (the hide is retried on appear); the navigation controller
+        /// is cached weakly so the release can still reach it after
+        /// the controller has been detached.
+        fileprivate func retainHidden() {
+            if let navigationController { navigation = navigationController }
+            guard !hasRetained else {
+                // Already counted: just make sure the bar is still
+                // hidden (a push transition can show it again).
+                navigation?.setNavigationBarHidden(true, animated: false)
+                return
+            }
+            hasRetained = true
+            Self.activePages += 1
+            navigation?.setNavigationBarHidden(true, animated: false)
+        }
+
+        /// Drop this page's count. The bar only comes back when no 3D
+        /// page is holding it hidden any more.
+        fileprivate func releaseHidden() {
+            guard hasRetained else { return }
+            hasRetained = false
+            Self.activePages = max(0, Self.activePages - 1)
+            if Self.activePages == 0 {
+                navigation?.setNavigationBarHidden(false, animated: false)
+            }
+        }
+    }
+}
+
+extension View {
+    /// Chrome every landscape 3D page root applies: report the page as
+    /// active (the shell hides its bottom chrome), hide the navigation
+    /// bar for real (see `LandscapeNavigationBarHider`), and hide the
+    /// system bars. The navigation bar's own back button is hidden too —
+    /// each 3D page draws its own circular back button.
+    func landscapeCoverFlowPageChrome() -> some View {
+        self
+            .preference(key: LandscapeCoverFlowActiveKey.self, value: true)
+            .background(LandscapeNavigationBarHider())
+            .navigationBarBackButtonHidden(true)
+            .toolbar(.hidden, for: .navigationBar)
+            .toolbar(.hidden, for: .tabBar)
+    }
+}
+
+// MARK: - LandscapeCoverFlowBottomRow (shared bottom row)
+
+/// Coda's single bottom row, shared by every landscape 3D page — the
+/// playlist-detail song flow, the My-page playlist flow, and the Cloud /
+/// Recents / Downloads / Album song flows. Three tab icons on the left,
+/// the mini-player pill in the centre, four section icons on the right.
+/// The tab icons are Heartbeat's own (house / magnifyingglass /
+/// person.crop.circle); the section icons are Heartbeat's sidebar icons
+/// (cloud / clock.fill for recent / arrow.down.circle.fill for downloads
+/// / star for collections) — not Coda's compass / music-note set.
+///
+/// Behaviour (Coda's, per the videos):
+/// - The three tab icons SWITCH tabs: the tapped tab replaces the
+///   current page with that tab's root — no push, no back step. They go
+///   through `\.switchTab`, not `openDestination` (which APPENDS to the
+///   current tab's path and is why the pages used to stack up). Tapping
+///   the tab you are already on pops that tab to its root (the real tab
+///   bar's `popToRoot` on re-select); on a tab root that is a visible
+///   no-op.
+/// - The four section icons open their pages as before (a push onto the
+///   current tab), except the one for the page already on screen, whose
+///   tap does nothing.
+/// - The icon for the page on screen is RED (`Theme.accent`, the app's
+///   own red) on a dark pill; the other icons stay white. Which icon
+///   that is comes from `selected`: the My page passes `.account`, the
+///   Cloud / Recents / Downloads pages pass their own section, and the
+///   playlist / album detail pages pass nil — a playlist or album can be
+///   opened from home, search, the library or a profile, so no tab or
+///   section owns them and guessing would paint the wrong icon red.
+struct LandscapeCoverFlowBottomRow: View {
+    /// The row item for the page showing this row, if one represents it.
+    enum Item: Hashable {
+        case home, search, account
+        case cloud, recents, downloaded, collections
+    }
+
+    let selected: Item?
+
+    @Environment(\.openDestination) private var openDestination
+    @Environment(\.switchTab) private var switchTab
+
+    var body: some View {
+        HStack(spacing: 10) {
+            tabIcon("house", item: .home) { switchTab(.home) }
+            tabIcon("magnifyingglass", item: .search) { switchTab(.search) }
+            tabIcon("person.crop.circle", item: .account) { switchTab(.library) }
+            IOSMiniPlayerBar(presentation: .legacyOverlay)
+                .frame(maxWidth: .infinity)
+            sectionIcon("cloud", item: .cloud) { openDestination(.cloud) }
+            sectionIcon("clock.fill", item: .recents) { openDestination(.recents) }
+            sectionIcon("arrow.down.circle.fill", item: .downloaded) { openDestination(.downloaded) }
+            sectionIcon("star", item: .collections) { openDestination(.collections) }
+        }
+    }
+
+    /// A tab icon: always switches (the switch itself pops the current
+    /// tab to its root when it is tapped again).
+    private func tabIcon(_ systemName: String, item: Item, action: @escaping () -> Void) -> some View {
+        rowIcon(systemName, item: item, action: action)
+    }
+
+    /// A section icon: opening the page already on screen does nothing
+    /// instead of pushing the same page on top of itself.
+    private func sectionIcon(_ systemName: String, item: Item, action: @escaping () -> Void) -> some View {
+        rowIcon(systemName, item: item) {
+            guard selected != item else { return }
+            action()
+        }
+    }
+
+    /// A circular bottom-row button, Coda's shape. The selected icon —
+    /// the page on screen — is the app's accent red on a filled dark
+    /// pill; the rest are white on the row's usual dark translucent disc.
+    private func rowIcon(_ systemName: String, item: Item, action: @escaping () -> Void) -> some View {
+        let isSelected = selected == item
+        return Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(isSelected ? Theme.accent : .white)
+                .frame(width: 44, height: 44)
+                .background(
+                    isSelected
+                        ? .black.opacity(0.55)
+                        : .white.opacity(0.12),
+                    in: Circle()
+                )
+                .overlay {
+                    if isSelected {
+                        Circle().stroke(.white.opacity(0.15), lineWidth: 1)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+// MARK: - LandscapeSongCoverFlowPage (shared song flow page)
+
+/// A landscape 3D song-flow page, shared by the playlist detail, Cloud
+/// Drive, Recent Plays, Downloads and Album pages: the list's songs in
+/// the same Coda cover flow (`LandscapeCoverFlowHost`), the playlist
+/// title up top, the browsed song below the flow, and the shared bottom
+/// row. Tapping the centre cover (or its corner play button) plays the
+/// list from that song; the caller supplies the playback call, so the
+/// source/context stays each list's own (playlist / cloud / recents /
+/// none for downloads / album).
+///
+/// Layout (Coda's, measured from the reference): the flow is sized from
+/// the FULL screen — the page reads its size from an inner GeometryReader
+/// that ignores the safe area, never from the NavigationStack's inset
+/// content size. That is the whole cover-size fix: sized from the inset
+/// area the centre cover came out ~37% of the screen height; sized from
+/// the full screen it is ~56%, the title sits fully clear above the
+/// covers, and the caption sits below them clear of the bottom row.
+/// The navigation bar and the shell's bottom chrome are hidden by the
+/// page chrome (see `landscapeCoverFlowPageChrome`), so the page owns
+/// the whole screen and the only mini-player is the bottom row's pill.
+struct LandscapeSongCoverFlowPage: View {
+    /// The page title (playlist / album name, or the list's own name).
+    let title: String
+    /// The list's songs, in list order.
+    let tracks: [Track]
+    /// Play the list from this song (centre-cover tap and the corner
+    /// play button both call it).
+    var onPlayTrack: (Track) -> Void = { _ in }
+    /// The bottom-row item for this page, if one represents it (nil for
+    /// playlist / album detail: no tab or section owns them).
+    var selectedRowItem: LandscapeCoverFlowBottomRow.Item? = nil
+
+    @Environment(\.dismiss) private var dismiss
+    /// The cover the flow is centred on (browsed, not necessarily
+    /// playing). Shown under the flow; nil falls back to the playing song.
+    @State private var browsedTrack: Track?
+    private let player = PlayerService.shared
+
+    var body: some View {
+        GeometryReader { proxy in
+            content(size: proxy.size)
+        }
+        .ignoresSafeArea()
+        .landscapeCoverFlowPageChrome()
+    }
+
+    private func content(size: CGSize) -> some View {
+        // Coda's geometry on the flow area (top 85% of the screen):
+        // side ~56% of screen height, centre cover large like Coda's.
+        // `size` is the FULL screen here (the outer GeometryReader
+        // ignores the safe area), not the NavigationStack's inset size.
+        let flowSize = CGSize(width: size.width, height: size.height * 0.85)
+        let geometry = LandscapeCoverFlowGeometry(size: flowSize)
+        let coverBottom = geometry.center.y + geometry.side / 2
+        return ZStack {
+            Color.black.ignoresSafeArea()
+            // The 3D flow, top 85% of the screen.
+            LandscapeCoverFlowHost(
+                tracks: tracks,
+                currentTrackID: player.currentTrack?.id,
+                currentArtworkImage: nil,
+                currentArtworkTrackID: nil,
+                // The page is always black, so the floor shading is
+                // dark too, whatever the system appearance is.
+                floorScheme: .dark,
+                onCenterTap: onPlayTrack,
+                onSelectedTrackChange: { track in browsedTrack = track }
+            )
+            .frame(width: flowSize.width, height: flowSize.height)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // Top bar: one circular back button + centred title, at the
+            // very top (padding 8). With the full-screen size the title
+            // text ends well above the covers, and the back button clears
+            // the side covers too.
+            HStack {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(.white.opacity(0.12), in: Circle())
+                }
+                Spacer()
+                Text(title)
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer()
+                // Balance the back button so the title stays centred.
+                Color.clear.frame(width: 44, height: 44)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // Caption: the browsed song, just below the centre cover.
+            VStack(spacing: 4) {
+                Text(browsedTrack?.name ?? player.currentTrack?.name ?? "")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(browsedTrack?.artistNames ?? player.currentTrack?.artistNames ?? "")
+                    .font(.system(size: 15))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(1)
+            }
+            .position(x: size.width / 2, y: coverBottom + 12 + 24)
+            // Single bottom row (shared).
+            LandscapeCoverFlowBottomRow(selected: selectedRowItem)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        }
+    }
+}
+
 #endif
