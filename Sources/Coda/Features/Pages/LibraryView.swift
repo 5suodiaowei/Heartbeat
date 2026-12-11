@@ -317,12 +317,35 @@ struct LibraryView: View {
         if isLandscapePlaylistFlow(size: size) {
             landscapePlaylistFlowPage(size: size)
         } else {
-            phonePage
+            phonePageLandscape(size: size)
         }
         #else
         phonePage
         #endif
     }
+
+    #if os(iOS)
+    /// The portrait library in iPhone landscape when the 3D gate is not
+    /// met (not logged in, or no playlists): same fix as the Home/Search
+    /// tab roots — the portrait shell is replaced by the single shared
+    /// bottom row, so the tab bar + shell mini-player don't collide with
+    /// it. The "我的" tab is the selected one here (red icon). The nav
+    /// bar stays; portrait, iPad, and Mac are unchanged, and rotating
+    /// back reports false again so the shell returns.
+    private func phonePageLandscape(size: CGSize) -> some View {
+        let isLandscapePhone = phoneLayout.isEnabled && size.width >= 600 && size.height <= size.width
+        return phonePage
+            .safeAreaInset(edge: .bottom) {
+                if isLandscapePhone {
+                    LandscapeCoverFlowBottomRow(selected: .account)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 10)
+                }
+            }
+            .preference(key: LandscapeCoverFlowActiveKey.self, value: isLandscapePhone)
+            .toolbar(isLandscapePhone ? .hidden : .automatic, for: .tabBar)
+    }
+    #endif
 
     #if os(iOS)
     /// iPhone landscape only: the library page turns into a 3D
