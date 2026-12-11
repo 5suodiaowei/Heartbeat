@@ -69,8 +69,8 @@ struct AppleMusicLyricsColumn: View {
     #endif
     @State private var seekFeedback: LyricSeekFeedback?
 
-    /// iMusic: the sung line rests about a fifth of the way down the lyric viewport.
-    private let anchor = UnitPoint(x: 0.5, y: 0.18)
+    /// iMusic: the sung line rests about a third of the way down the lyric viewport.
+    private let anchor = UnitPoint(x: 0.5, y: 0.36)
 
     #if os(iOS)
     /// The anchor the active line scrolls to. Normally 0.18 — except when
