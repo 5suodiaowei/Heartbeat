@@ -1056,8 +1056,8 @@ struct NowPlayingView: View {
                 NowPlayingTrackInfoRow(onOpenDestination: openTrackDestination,
                                        largeMetadata: true, movesMoreToDeviceRow: true,
                                        showsMoreBesideFavorite: true,
-                                       displayTrack: landscapeCoverFlowTracks == nil ? nil : landscapeFlowBrowsedTrack,
-                                       onAddToPlaylist: togglePlaylistPanel, onShowComments: showCommentsForCurrentTrack)
+                                       onAddToPlaylist: togglePlaylistPanel, onShowComments: showCommentsForCurrentTrack,
+                                       displayTrack: landscapeCoverFlowTracks == nil ? nil : landscapeFlowBrowsedTrack)
                     .frame(width: coverSize, height: iPadMetadataHeight)
                     .offset(y: -rowBottomInset)
             }
