@@ -10,6 +10,8 @@ struct LibraryView: View {
     @Binding var showLogin: Bool
     @Environment(\.openDestination) private var openDestination
     @EnvironmentObject private var account: AccountStore
+    // The landscape 3D page only sends playback commands (its play button).
+    private let player = PlayerService.shared
     @State private var showSettings = false
     @State private var showNewPlaylist = false
     @State private var newPlaylistName = ""
@@ -32,6 +34,13 @@ struct LibraryView: View {
     /// instead; Kugou / Bodian have no verified follow/fan API, so this
     /// stays nil and the header shows the playlist count only.
     @State private var socialStats: ProfileSocialStats?
+    /// The playlist the landscape 3D flow is centred on (browsed, not
+    /// necessarily playing). Shown under the flow; nil falls back to
+    /// the first playlist.
+    @State private var landscapeBrowsedPlaylist: PlaylistSummary?
+    /// A play-button tap already loading this playlist's tracks; guards
+    /// double taps on the centre cover's play button.
+    @State private var loadingPlaylistID: Int?
     @StateObject private var profileDetail = PanelResource<NeteaseAPI.UserDetailResponse?>(nil)
 
     var phoneLayout = PhonePageLayout()
@@ -42,10 +51,18 @@ struct LibraryView: View {
         return [liked] + account.createdPlaylists.filter { $0.id != liked.id }
     }
 
+    /// All library playlists in page order: created first (liked songs
+    /// first), then subscribed. The landscape 3D flow browses these.
+    private var allLibraryPlaylists: [PlaylistSummary] {
+        phoneCreatedPlaylists + account.subscribedPlaylists
+    }
+
     var body: some View {
         Group {
             if isPhone {
-                phonePage
+                GeometryReader { geometry in
+                    phoneBody(size: geometry.size)
+                }
                     .alert("编辑用户名", isPresented: $showNicknameAlert) {
                         TextField("昵称", text: $nicknameDraft)
                             .onChange(of: nicknameDraft) { value in
@@ -296,6 +313,171 @@ struct LibraryView: View {
             PlayerClearanceSpacer()
         }
     }
+
+    @ViewBuilder
+    private func phoneBody(size: CGSize) -> some View {
+        #if os(iOS)
+        if isLandscapePlaylistFlow(size: size) {
+            landscapePlaylistFlowPage(size: size)
+        } else {
+            phonePage
+        }
+        #else
+        phonePage
+        #endif
+    }
+
+    #if os(iOS)
+    /// iPhone landscape only: the library page turns into a 3D
+    /// cover-flow page for SELECTING playlists (Coda's PhoneCoverFlow
+    /// on the My page). Needs a login and at least one playlist;
+    /// otherwise the portrait page stays.
+    private func isLandscapePlaylistFlow(size: CGSize) -> Bool {
+        phoneLayout.isEnabled && size.width >= 600 && size.height <= size.width
+            && account.hasAuthCookie && !allLibraryPlaylists.isEmpty
+    }
+
+    /// Landscape 3D page for the library: the playlists in a horizontal
+    /// 3D flow (Coda's geometry), centre cover = the browsed playlist,
+    /// "音乐库" up top, browsed playlist name + platform · song count
+    /// below the flow. Tap the centre cover to open that playlist; tap
+    /// its corner play button to play it. Driven by the library's own
+    /// playlists, not the player queue.
+    ///
+    /// Layout mirrors the playlist-detail 3D page: the flow fills the
+    /// top ~85% of the screen so the centre cover is large (Coda's side
+    /// is ~56% of the screen height), the caption sits just below the
+    /// centre cover, and a single bottom row (Coda's layout, Heartbeat's
+    /// own icons) replaces the tab bar + mini-player. This is a root tab
+    /// page, so there is no back button at all — no circular back
+    /// button, no `.navigationBarBackButtonHidden`.
+    private func landscapePlaylistFlowPage(size: CGSize) -> some View {
+        let playlists = allLibraryPlaylists
+        // Coda's geometry on the flow area (top 85% of the screen):
+        // side ~56% of screen height, centre cover large like Coda's.
+        let flowSize = CGSize(width: size.width, height: size.height * 0.85)
+        let geometry = LandscapeCoverFlowGeometry(size: flowSize)
+        let coverBottom = geometry.center.y + geometry.side / 2
+        let browsed = landscapeBrowsedPlaylist ?? playlists.first
+        return ZStack {
+            Color.black.ignoresSafeArea()
+            // The 3D flow, top 85% of the screen.
+            LandscapePlaylistCoverFlowHost(
+                playlists: playlists,
+                initialPlaylistID: browsed?.id,
+                onCenterTap: { playlist in openDestination(.playlist(playlist.id)) },
+                onPlayTap: { playlist in playPlaylist(playlist) },
+                onSelectedPlaylistChange: { playlist in landscapeBrowsedPlaylist = playlist }
+            )
+            .frame(width: flowSize.width, height: flowSize.height)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // Top bar: centred title only — root tab page, no back button.
+            HStack {
+                Color.clear.frame(width: 44, height: 44)
+                Spacer()
+                Text("音乐库")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer()
+                Color.clear.frame(width: 44, height: 44)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // Caption: the browsed playlist, just below the centre cover.
+            VStack(spacing: 4) {
+                Text(browsed?.name ?? "")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text("\(account.provider.name) · \(browsed?.trackCount ?? 0)首歌")
+                    .font(.system(size: 15))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(1)
+            }
+            .position(x: size.width / 2, y: coverBottom + 12 + 24)
+            // Single bottom row (Coda's layout, Heartbeat's icons).
+            landscapeBottomRow
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        }
+        // No back button to hide (root tab page); hide the navigation
+        // bar and the tab bar + mini-player, so the page owns the
+        // whole screen. Rotating back to portrait restores both.
+        .toolbar(.hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+    }
+
+    /// Coda's single bottom row, Heartbeat's own icons: three tab
+    /// buttons on the left, the mini-player pill in the centre, four
+    /// section buttons on the right. Same row as the playlist-detail
+    /// 3D page (house / magnifyingglass / person.crop.circle;
+    /// cloud / clock.fill for recent / arrow.down.circle.fill for
+    /// downloads / star for collections) — not Coda's compass /
+    /// music-note set.
+    private var landscapeBottomRow: some View {
+        HStack(spacing: 10) {
+            landscapeBottomIcon("house") { openDestination(.sidebar(.home)) }
+            landscapeBottomIcon("magnifyingglass") { openDestination(.sidebar(.search)) }
+            landscapeBottomIcon("person.crop.circle") { openDestination(.sidebar(.account)) }
+            landscapeMiniPlayer
+            landscapeBottomIcon("cloud") { openDestination(.cloud) }
+            landscapeBottomIcon("clock.fill") { openDestination(.recents) }
+            landscapeBottomIcon("arrow.down.circle.fill") { openDestination(.downloaded) }
+            landscapeBottomIcon("star") { openDestination(.collections) }
+        }
+    }
+
+    /// A circular bottom-row button, Coda's shape (dark translucent
+    /// disc, white symbol). The mini-player pill carries the playback
+    /// controls; these are navigation shortcuts.
+    private func landscapeBottomIcon(_ systemName: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(.white.opacity(0.12), in: Circle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// The playing song as a pill: cover + title/artist, prev / play /
+    /// next. Reuses the app's mini-player bar so the play state,
+    /// loading and now-playing transition all behave exactly like the
+    /// normal mini-player.
+    private var landscapeMiniPlayer: some View {
+        IOSMiniPlayerBar(presentation: .legacyOverlay)
+            .frame(maxWidth: .infinity)
+    }
+
+    /// Play a playlist from its corner play button: load its tracks,
+    /// then play from the first one. Guarded: a second tap while the
+    /// load is in flight is ignored; an empty playlist toasts instead
+    /// of playing; a load failure toasts the error. (player.play itself
+    /// also no-ops on empty tracks and toasts on a platform mismatch.)
+    private func playPlaylist(_ playlist: PlaylistSummary) {
+        guard loadingPlaylistID != playlist.id else { return }
+        loadingPlaylistID = playlist.id
+        Task {
+            defer { loadingPlaylistID = nil }
+            do {
+                let response = try await NeteaseAPI.playlistDetail(id: playlist.id)
+                let tracks = response.playlist.tracks
+                guard !tracks.isEmpty else {
+                    ToastCenter.shared.show(String(localized: "歌单暂无歌曲"))
+                    return
+                }
+                player.play(tracks: tracks, source: .playlist(playlist.id),
+                            context: .playlist(id: playlist.id, name: playlist.name))
+            } catch {
+                ToastCenter.shared.show(error.localizedDescription)
+            }
+        }
+    }
+    #endif
 
     private var profileSubtitle: String {
         if account.provider.supports(.profileStatistics) {

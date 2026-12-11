@@ -93,6 +93,7 @@ struct PlaylistDetailView: View {
     @State private var landscapeFlowBrowsedTrack: Track?
     @EnvironmentObject private var settings: SettingsManager
     @Environment(\.openLogin) private var openLogin
+    @Environment(\.openDestination) private var openDestination
 
     init(playlistID: Int, isLikedList: Bool = false, recommendationContext: RecommendationContext? = nil, onDeleted: (() -> Void)? = nil) {
         self.playlistID = playlistID
@@ -229,7 +230,7 @@ struct PlaylistDetailView: View {
     private func playlistBody(size: CGSize) -> some View {
         #if os(iOS)
         if isLandscapeCoverFlow(size: size) {
-            landscapeCoverFlowPage()
+            landscapeCoverFlowPage(size: size)
         } else {
             portraitBody
         }
@@ -252,64 +253,134 @@ struct PlaylistDetailView: View {
     /// Landscape 3D page for this playlist: the playlist's covers in
     /// a horizontal 3D flow (Coda's geometry), centre cover = the
     /// browsed song, playlist title up top, browsed song title below
-    /// the flow. Tap the centre cover to play this playlist from
-    /// that song. Driven by this playlist's own tracks, not the
-    /// global player queue.
-    private func landscapeCoverFlowPage() -> some View {
+    /// the flow. Tap the centre cover (or its corner play button) to
+    /// play this playlist from that song. Driven by this playlist's
+    /// own tracks, not the global player queue.
+    ///
+    /// Layout follows Coda's PhoneCoverFlow: the flow fills the top
+    /// ~85% of the screen so the centre cover is large (Coda's side
+    /// is ~56% of the screen height), the caption sits just below the
+    /// centre cover, and a single bottom row (Coda's layout, Heartbeat's
+    /// own icons) replaces the tab bar + mini-player. The navigation
+    /// bar and tab bar are hidden so the page has exactly one back
+    /// button (the circular one, top-left).
+    private func landscapeCoverFlowPage(size: CGSize) -> some View {
         let detail = displayedDetail
         let tracks = playable
+        // Coda's geometry on the flow area (top 85% of the screen):
+        // side ~56% of screen height, centre cover large like Coda's.
+        let flowSize = CGSize(width: size.width, height: size.height * 0.85)
+        let geometry = LandscapeCoverFlowGeometry(size: flowSize)
+        let coverBottom = geometry.center.y + geometry.side / 2
         return ZStack {
             Color.black.ignoresSafeArea()
-            VStack(spacing: 0) {
-                HStack {
-                    Button { dismiss() } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .background(.white.opacity(0.12), in: Circle())
-                    }
-                    Spacer()
-                    Text(detail?.name ?? "")
-                        .font(.system(size: 20, weight: .bold))
+            // The 3D flow, top 85% of the screen.
+            LandscapeCoverFlowHost(
+                tracks: tracks,
+                currentTrackID: player.currentTrack?.id,
+                currentArtworkImage: nil,
+                currentArtworkTrackID: nil,
+                // The page is always black, so the floor shading is
+                // dark too, whatever the system appearance is.
+                floorScheme: .dark,
+                onCenterTap: { track in
+                    player.play(tracks: tracks, source: .playlist(playlistID), startAt: track,
+                                context: .playlist(id: playlistID, name: detail?.name ?? ""))
+                },
+                onSelectedTrackChange: { track in landscapeFlowBrowsedTrack = track }
+            )
+            .frame(width: flowSize.width, height: flowSize.height)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // Top bar: one circular back button (the navigation bar's
+            // own back button is hidden below) + centred title.
+            HStack {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Spacer()
-                    // Balance the back button so the title stays centred.
-                    Color.clear.frame(width: 44, height: 44)
+                        .frame(width: 44, height: 44)
+                        .background(.white.opacity(0.12), in: Circle())
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-
-                LandscapeCoverFlowHost(
-                    tracks: tracks,
-                    currentTrackID: player.currentTrack?.id,
-                    currentArtworkImage: nil,
-                    currentArtworkTrackID: nil,
-                    // The page is always black, so the floor shading is
-                    // dark too, whatever the system appearance is.
-                    floorScheme: .dark,
-                    onCenterTap: { track in
-                        player.play(tracks: tracks, source: .playlist(playlistID), startAt: track,
-                                    context: .playlist(id: playlistID, name: detail?.name ?? ""))
-                    },
-                    onSelectedTrackChange: { track in landscapeFlowBrowsedTrack = track }
-                )
-
-                VStack(spacing: 4) {
-                    Text(landscapeFlowBrowsedTrack?.name ?? player.currentTrack?.name ?? "")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Text(landscapeFlowBrowsedTrack?.artistNames ?? player.currentTrack?.artistNames ?? "")
-                        .font(.system(size: 15))
-                        .foregroundStyle(.white.opacity(0.7))
-                        .lineLimit(1)
-                }
-                .padding(.bottom, 12)
+                Spacer()
+                Text(detail?.name ?? "")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer()
+                // Balance the back button so the title stays centred.
+                Color.clear.frame(width: 44, height: 44)
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // Caption: the browsed song, just below the centre cover.
+            VStack(spacing: 4) {
+                Text(landscapeFlowBrowsedTrack?.name ?? player.currentTrack?.name ?? "")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(landscapeFlowBrowsedTrack?.artistNames ?? player.currentTrack?.artistNames ?? "")
+                    .font(.system(size: 15))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(1)
+            }
+            .position(x: size.width / 2, y: coverBottom + 12 + 24)
+            // Single bottom row (Coda's layout, Heartbeat's icons).
+            landscapeBottomRow
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
+        // One back button only: hide the navigation bar (and its back
+        // button, which Navigation.swift forces visible on iPhone) and
+        // the tab bar + mini-player, so the page owns the whole screen.
+        .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+    }
+
+    /// Coda's single bottom row, Heartbeat's own icons: three tab
+    /// buttons on the left, the mini-player pill in the centre, four
+    /// section buttons on the right. The tab icons are Heartbeat's
+    /// (house / magnifyingglass / person.crop.circle); the section
+    /// icons are Heartbeat's sidebar icons (cloud / clock.fill for
+    /// recent / arrow.down.circle.fill for downloads / star for
+    /// collections) — not Coda's compass / music-note set.
+    private var landscapeBottomRow: some View {
+        HStack(spacing: 10) {
+            landscapeBottomIcon("house") { openDestination(.sidebar(.home)) }
+            landscapeBottomIcon("magnifyingglass") { openDestination(.sidebar(.search)) }
+            landscapeBottomIcon("person.crop.circle") { openDestination(.sidebar(.account)) }
+            landscapeMiniPlayer
+            landscapeBottomIcon("cloud") { openDestination(.cloud) }
+            landscapeBottomIcon("clock.fill") { openDestination(.recents) }
+            landscapeBottomIcon("arrow.down.circle.fill") { openDestination(.downloaded) }
+            landscapeBottomIcon("star") { openDestination(.collections) }
+        }
+    }
+
+    /// A circular bottom-row button, Coda's shape (dark translucent
+    /// disc, white symbol). The mini-player pill carries the playback
+    /// controls; these are navigation shortcuts.
+    private func landscapeBottomIcon(_ systemName: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(.white.opacity(0.12), in: Circle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// The playing song as a pill: cover + title/artist, prev / play /
+    /// next. Tapping the cover/title opens the player page; the
+    /// transport buttons control playback. Reuses the app's mini-player
+    /// bar so the play state, loading and now-playing transition all
+    /// behave exactly like the normal mini-player.
+    private var landscapeMiniPlayer: some View {
+        IOSMiniPlayerBar(presentation: .legacyOverlay)
+            .frame(maxWidth: .infinity)
     }
     #endif
 

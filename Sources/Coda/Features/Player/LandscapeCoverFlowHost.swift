@@ -53,7 +53,9 @@ import SwiftUI
 /// After the classic Cover Flow: the centered cover faces the viewer, the rest
 /// turn towards it and overlap. Interpolating one slot in between keeps every
 /// position continuous while the row is dragged.
-private struct LandscapeCoverFlowGeometry: Equatable {
+/// Internal (not private) so the playlist page can size its caption and
+/// bottom row from the same geometry the flow uses.
+struct LandscapeCoverFlowGeometry: Equatable {
     private static let sideAngle: Double = 66
     private static let sideScale: CGFloat = 0.9
     private static let firstGap: CGFloat = 0.62
@@ -631,6 +633,22 @@ private struct LandscapeCoverFlowStage: View, Animatable {
                                        currentArtworkImage: currentArtworkImage,
                                        currentArtworkTrackID: currentArtworkTrackID)
                     .overlay(Color(white: floor).opacity(geometry.dimming(distance)).allowsHitTesting(false))
+                    // Coda's corner play button: only on the centred cover,
+                    // top-right of its face. Tapping it plays that song
+                    // (the same as tapping the centre cover itself).
+                    .overlay(alignment: .topTrailing) {
+                        if abs(distance) < 0.5 {
+                            Button { onTap(entry.index, entry.track) } label: {
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 20, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 44, height: 44)
+                                    .background(.black.opacity(0.45), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .padding(10)
+                        }
+                    }
                     // Touches go through the turn as well, so overlapping covers take their own. (Coda)
                     .contentShape(Rectangle())
                     .onTapGesture { onTap(entry.index, entry.track) }
@@ -715,6 +733,419 @@ private struct LandscapeCoverFlowCover: View {
                 .resizable()
                 .aspectRatio(contentMode: .fill)
         } else if let url = track.album.picUrl?.resizedImageURL(768) {
+            CachedAsyncImage(url: url, animated: false)
+        } else {
+            Rectangle()
+                .fill(Color(white: LandscapeCoverFlowReflection.placeholder(floor: floor)))
+                .overlay(
+                    Image(systemName: "music.note")
+                        .font(.system(size: side * 0.2, weight: .medium))
+                        .foregroundStyle(Color(white: Double(1 - floor)).opacity(0.25))
+                )
+        }
+    }
+}
+
+// MARK: - LandscapePlaylistCoverFlowHost (playlists, same Coda core)
+
+/// Landscape 3D Cover Flow host for the Library page: the same Coda
+/// carousel core as the track host (`LandscapeCoverFlowGeometry` for the
+/// slot layout / 66° turn / dimming / 0.42 reflection, `LandscapeCoverFlowMotion`
+/// for the haptic tick, the same drag follow / 0.22 s coast / critically
+/// damped settle), but the cards are whole playlists instead of tracks.
+///
+/// Differences from the track host, and why:
+/// - No playing-track sync: browsing playlists never starts playback, so
+///   there is no `currentTrackID` to follow and no song-changed-while-
+///   dragging case. Selection is browse-only, resolved by playlist id.
+/// - Two tap actions instead of one: tapping the centre card OPENS the
+///   playlist, tapping its corner play button PLAYS it. The play button
+///   is therefore NOT an overlay on the tappable cover (a Button inside
+///   a view with `.onTapGesture` can fire both handlers, which would
+///   open the playlist and play it at once): it is a sibling in the
+///   stage, pinned to the centre slot's top-right corner, above the
+///   covers, so a tap on it never reaches the cover underneath.
+/// - Every card carries a small platform badge at its top-left (a
+///   music note in a dark disc — Coda's frames show a circular note
+///   badge there; Heartbeat has no per-platform logo asset, so the
+///   note stands in for it).
+///
+/// Selection is by playlist id, never by index — same rule as the
+/// track host (the list can reorder while the row is on screen).
+struct LandscapePlaylistCoverFlowHost: View {
+    /// The library's playlists in page order: created first (liked
+    /// songs first), then subscribed. Only these playlists have slots.
+    let playlists: [PlaylistSummary]
+    /// Playlist to centre on first (the last browsed one, if it is
+    /// still in the list); nil centres on the first playlist.
+    let initialPlaylistID: Int?
+    /// Tap on the centre card (open that playlist). Carries the
+    /// playlist itself: the carousel verified it is the centred one.
+    var onCenterTap: (PlaylistSummary) -> Void = { _ in }
+    /// Tap on the centre card's corner play button (play that
+    /// playlist). Carries the playlist under the button at tap time.
+    var onPlayTap: (PlaylistSummary) -> Void = { _ in }
+    /// The carousel's centred playlist, published whenever the
+    /// selection resolves — by drag, settle, tap or list change.
+    /// Resolved against the carousel's own `playlists` snapshot.
+    var onSelectedPlaylistChange: (PlaylistSummary) -> Void = { _ in }
+
+    /// Continuous carousel position in cover units. During a drag this
+    /// follows the finger; on release it springs to the snapped cover.
+    @State private var position: CGFloat
+    @State private var motion = LandscapeCoverFlowMotion()
+    @GestureState private var isTouching = false
+    @State private var isDragging = false
+    @State private var dragOrigin: CGFloat?
+    /// The playlist the flow last centred on, by id. The only
+    /// selection memory: list changes re-resolve the browse by this
+    /// id, never by number.
+    @State private var lastSelectedPlaylistID: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(
+        playlists: [PlaylistSummary],
+        initialPlaylistID: Int? = nil,
+        onCenterTap: @escaping (PlaylistSummary) -> Void = { _ in },
+        onPlayTap: @escaping (PlaylistSummary) -> Void = { _ in },
+        onSelectedPlaylistChange: @escaping (PlaylistSummary) -> Void = { _ in }
+    ) {
+        self.playlists = playlists
+        self.initialPlaylistID = initialPlaylistID
+        self.onCenterTap = onCenterTap
+        self.onPlayTap = onPlayTap
+        self.onSelectedPlaylistChange = onSelectedPlaylistChange
+        let clamped: Int
+        if let id = initialPlaylistID, let index = playlists.firstIndex(where: { $0.id == id }) {
+            clamped = index
+        } else {
+            clamped = 0
+        }
+        self._position = State(initialValue: CGFloat(clamped))
+    }
+
+    private var lastIndex: CGFloat { CGFloat(max(0, playlists.count - 1)) }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let geometry = LandscapeCoverFlowGeometry(size: proxy.size)
+            ZStack(alignment: .topLeading) {
+                if playlists.isEmpty {
+                    Color.clear
+                } else {
+                    LandscapePlaylistCoverFlowStage(position: position, playlists: playlists,
+                                                   geometry: geometry, motion: motion, floor: 0,
+                                                   onTap: tap, onPlayTap: onPlayTap)
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .contentShape(Rectangle())
+            .gesture(dragGesture(geometry))
+            .onAppear { place() }
+            .onChange(of: isTouching) { touching in
+                // A cancelled touch never reports its end. Settle on the
+                // nearest cover (Coda), and clear the whole drag state
+                // here too: a cancelled recognizer has no onEnded, so
+                // anything left latched would leak into the next drag.
+                guard !touching, dragOrigin != nil else { return }
+                DispatchQueue.main.async {
+                    guard dragOrigin != nil else { return }
+                    dragOrigin = nil
+                    isDragging = false
+                    move(to: motion.presented.rounded())
+                }
+            }
+            .onChange(of: position) { newPosition in publish(at: newPosition) }
+            .onChange(of: playlists) { _ in syncSelectionToPlaylistsChange() }
+        }
+    }
+
+    // MARK: - Drag (Coda's follow/settle/move; horizontal only)
+
+    private func dragGesture(_ geometry: LandscapeCoverFlowGeometry) -> some Gesture {
+        DragGesture(minimumDistance: 8, coordinateSpace: .local)
+            .updating($isTouching) { _, touching, _ in touching = true }
+            .onChanged { value in
+                guard !playlists.isEmpty else { return }
+                if dragOrigin == nil {
+                    motion.prepareFeedback()
+                }
+                if !isDragging {
+                    isDragging = true
+                }
+                let origin = dragOrigin ?? motion.presented
+                dragOrigin = origin
+                follow(origin - value.translation.width / geometry.dragStep)
+            }
+            .onEnded { value in
+                isDragging = false
+                guard !playlists.isEmpty else { dragOrigin = nil; return }
+                dragOrigin = nil
+                // SwiftUI predicts a quarter second ahead of the release. (Coda)
+                settle(velocity: -(value.predictedEndTranslation.width - value.translation.width) / geometry.dragStep / 0.25)
+            }
+    }
+
+    /// Past either end the row follows reluctantly. (Coda)
+    private func follow(_ next: CGFloat) {
+        let bounded = min(lastIndex, max(0, next))
+        let target = bounded + (next - bounded) * 0.25
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { position = target }
+        motion.jump(to: target)
+        motion.tick(count: playlists.count)
+        publish(at: target)
+    }
+
+    /// Coasts to the cover the release speed reaches. The coast is the
+    /// release speed (covers/second) times 0.22 s (Coda).
+    private func settle(velocity: CGFloat) {
+        let from = motion.presented
+        let target = (from + velocity * 0.22).rounded()
+        move(to: target, velocity: velocity)
+    }
+
+    private func move(to target: CGFloat, velocity: CGFloat = 0) {
+        let target = min(lastIndex, max(0, target))
+        let from = motion.presented
+        motion.target = target
+        publish(at: target)
+        if reduceMotion {
+            follow(target)
+            return
+        }
+        let distance = target - from
+        guard distance != 0 else { position = target; return }
+        // A spring interrupted mid-flight strands the row: `position`
+        // already holds the target, but the covers never arrived there.
+        // Snap the state back to the actual spot first (no animation),
+        // so the spring below has somewhere to go from (same fix as
+        // the track host).
+        if position == target {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { position = from }
+        }
+        // Critically damped, so the row never swings past its cover. (Coda)
+        let frequency: Double = abs(distance) > 4 ? 7 : 10
+        let initial = max(-frequency, min(frequency, Double(velocity / distance)))
+        withAnimation(.interpolatingSpring(mass: 1, stiffness: frequency * frequency, damping: 2 * frequency, initialVelocity: initial)) {
+            position = target
+        }
+    }
+
+    private func moveToIndex(_ index: Int) {
+        guard Int(motion.presented.rounded()) != index || Int(motion.target.rounded()) != index else { return }
+        move(to: CGFloat(index))
+    }
+
+    /// Publish the centred playlist to the host, resolved against this
+    /// snapshot. Called everywhere the selection is (re)computed.
+    private func publish(at position: CGFloat) {
+        guard !playlists.isEmpty else { return }
+        let index = min(playlists.count - 1, max(0, Int(position.rounded())))
+        publishPlaylist(playlists[index])
+    }
+
+    /// The single choke point for selection publishes. Dedups by id.
+    private func publishPlaylist(_ playlist: PlaylistSummary) {
+        guard playlist.id != lastSelectedPlaylistID else { return }
+        lastSelectedPlaylistID = playlist.id
+        onSelectedPlaylistChange(playlist)
+    }
+
+    /// Tap on a cover: the centred cover opens; any other cover moves
+    /// to the centre. (Coda's `tap`.) The tap carries the rendered
+    /// cover's own playlist, not just its index (see the track host).
+    private func tap(_ index: Int, _ playlist: PlaylistSummary) {
+        guard playlists.indices.contains(index) else { return }
+        if abs(motion.presented - CGFloat(index)) < 0.5 {
+            onCenterTap(playlist)
+        } else {
+            move(to: CGFloat(index))
+        }
+    }
+
+    // MARK: - Selection sync (by id)
+
+    /// Lay the row out on the initial playlist, without animation.
+    private func place() {
+        let index: Int
+        if let id = initialPlaylistID, let found = playlists.firstIndex(where: { $0.id == id }) {
+            index = found
+        } else {
+            index = 0
+        }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { position = CGFloat(index) }
+        motion.rest(at: CGFloat(index))
+        publish(at: CGFloat(index))
+    }
+
+    /// The list changed: keep showing the same cover — re-resolve the
+    /// last centred playlist by id in the new list and move the row to
+    /// its new index. Only when that playlist left the list does the
+    /// flow fall back to the first one.
+    private func syncSelectionToPlaylistsChange() {
+        if let id = lastSelectedPlaylistID,
+           let index = playlists.firstIndex(where: { $0.id == id }) {
+            publishPlaylist(playlists[index])
+            if !isDragging {
+                moveToIndex(index)
+            }
+            return
+        }
+        guard !playlists.isEmpty else { return }
+        let index = max(0, min(Int(position.rounded()), playlists.count - 1))
+        publishPlaylist(playlists[index])
+        if !isDragging {
+            moveToIndex(index)
+        }
+    }
+}
+
+// MARK: - LandscapePlaylistCoverFlowStage (Coda's CoverFlowStage, playlists)
+
+/// What the row shows this frame. Coda's `CoverFlowStage`: each visible
+/// cover is turned by the geometry, dimmed by distance and stacked by
+/// it. The centre play button is a sibling pinned to the centre slot
+/// (see `LandscapePlaylistCoverFlowHost`): a Button inside a tappable
+/// cover can fire both handlers, so it lives outside the covers.
+private struct LandscapePlaylistCoverFlowStage: View, Animatable {
+    var position: CGFloat
+    let playlists: [PlaylistSummary]
+    let geometry: LandscapeCoverFlowGeometry
+    let motion: LandscapeCoverFlowMotion
+    let floor: CGFloat
+    /// Tap on a cover, carrying the rendered cover's own playlist
+    /// alongside its index.
+    let onTap: (Int, PlaylistSummary) -> Void
+    /// Tap on the centre slot's play button, carrying the playlist
+    /// centred at tap time.
+    let onPlayTap: (PlaylistSummary) -> Void
+
+    var animatableData: CGFloat {
+        get { position }
+        set {
+            position = newValue
+            motion.show(newValue, count: playlists.count)
+        }
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(entries, id: \.index) { entry in
+                let distance = CGFloat(entry.index) - position
+                LandscapePlaylistCoverFlowCover(playlist: entry.playlist, side: geometry.side,
+                                               floor: floor,
+                                               reflectionRatio: geometry.reflectionRatio)
+                    .overlay(Color(white: floor).opacity(geometry.dimming(distance)).allowsHitTesting(false))
+                    // Platform badge on every card, top-left (Coda's
+                    // frames show a circular note badge there).
+                    .overlay(alignment: .topLeading) {
+                        Image(systemName: "music.note")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .background(.black.opacity(0.45), in: Circle())
+                            .overlay(Circle().stroke(.white.opacity(0.6), lineWidth: 1))
+                            .padding(8)
+                    }
+                    // Touches go through the turn as well, so overlapping covers take their own. (Coda)
+                    .contentShape(Rectangle())
+                    .onTapGesture { onTap(entry.index, entry.playlist) }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(verbatim: entry.playlist.name))
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { onTap(entry.index, entry.playlist) }
+                    .projectionEffect(ProjectionTransform(geometry.transform(distance)))
+                    .offset(x: geometry.center.x - geometry.side / 2 + geometry.x(distance),
+                            y: geometry.center.y - geometry.side / 2)
+                    .zIndex(-Double(abs(distance)))
+            }
+            // Play button for the centred playlist, pinned to the
+            // centre slot's top-right corner. Above the covers, so its
+            // tap never reaches the cover underneath (and never opens
+            // the playlist as well as playing it).
+            if !playlists.isEmpty {
+                Button { onPlayTap(centredPlaylist) } label: {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(.black.opacity(0.45), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(10)
+                .accessibilityLabel("播放歌单")
+                .position(x: geometry.center.x + geometry.side / 2 - 32,
+                          y: geometry.center.y - geometry.side / 2 + 32)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// The playlist nearest the centre slot — the one the play button
+    /// plays. Resolved at tap time, never cached: the row moves.
+    private var centredPlaylist: PlaylistSummary {
+        playlists[min(playlists.count - 1, max(0, Int(position.rounded())))]
+    }
+
+    private var entries: [(index: Int, playlist: PlaylistSummary)] {
+        geometry.visible(around: position, count: playlists.count).map { (index: $0, playlist: playlists[$0]) }
+    }
+}
+
+// MARK: - LandscapePlaylistCoverFlowCover (Coda's CoverFlowCover, playlists)
+
+/// A playlist cover standing on a polished floor, after Coda's
+/// `CoverFlowCover`: the face, with its reflection below it (the face
+/// flipped vertically and faded).
+private struct LandscapePlaylistCoverFlowCover: View {
+    let playlist: PlaylistSummary
+    let side: CGFloat
+    let floor: CGFloat
+    let reflectionRatio: CGFloat
+
+    var body: some View {
+        VStack(spacing: 1) {
+            face
+            reflection
+        }
+        .frame(width: side)
+    }
+
+    private var face: some View {
+        faceImage
+            .frame(width: side, height: side)
+            .clipShape(RoundedRectangle(cornerRadius: min(14, max(6, side * 0.045)), style: .continuous))
+            .shadow(color: .black.opacity(0.32), radius: 22, y: 12)
+    }
+
+    private var reflection: some View {
+        faceImage
+            .frame(width: side, height: side)
+            .scaleEffect(x: 1, y: -1)
+            .frame(width: side, height: side * reflectionRatio)
+            // Same rounded corners as the face above: the reflection is
+            // the cover flipped vertically, so its corners must match
+            // the cover's exactly (a plain .clipped() left them square).
+            .clipShape(RoundedRectangle(cornerRadius: min(14, max(6, side * 0.045)), style: .continuous))
+            .opacity(0.28)
+            .mask(
+                LinearGradient(
+                    gradient: Gradient(colors: [.black, .clear]),
+                    startPoint: .top, endPoint: .bottom
+                )
+            )
+            .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private var faceImage: some View {
+        if let url = playlist.coverURL?.resizedImageURL(768) {
             CachedAsyncImage(url: url, animated: false)
         } else {
             Rectangle()
