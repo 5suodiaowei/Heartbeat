@@ -9,6 +9,8 @@ struct DownloadedMusicView: View {
     private let player = PlayerService.shared
     @Environment(\.openDestination) private var openDestination
     private var trackLayout = MusicLibraryTrackLayout()
+
+    var phoneLayout = PhonePageLayout()
     @State private var filter = ""
     @State private var sort: MusicLibrarySort = .original
     @State private var isSelecting = false
@@ -28,6 +30,43 @@ struct DownloadedMusicView: View {
 
     var body: some View {
         let displayed = trackLayout.usesPanel ? sort.tracks(tracks, matching: filter) : tracks
+        return GeometryReader { geometry in
+            #if os(iOS)
+            if isLandscapeSongFlow(size: geometry.size, tracks: displayed) {
+                // Landscape 3D song flow, same host as the playlist
+                // page: the downloaded songs as a cover flow, centre
+                // cover tap plays the downloaded list from that song
+                // (source .none, no context — the portrait play-all's
+                // call: downloads have no PlayContext of their own).
+                LandscapeSongCoverFlowPage(
+                    title: collection?.name ?? String(localized: "已下载"),
+                    tracks: displayed,
+                    onPlayTrack: { track in
+                        player.play(tracks: displayed, source: .none, startAt: track)
+                    },
+                    selectedRowItem: .downloaded
+                )
+            } else {
+                portraitBody(displayed: displayed)
+            }
+            #else
+            portraitBody(displayed: displayed)
+            #endif
+        }
+    }
+
+    /// iPhone landscape only: the downloaded list turns into a 3D cover
+    /// flow (same gate as the playlist page), once the library is ready
+    /// and holds songs. Portrait stays the flat list exactly as it is now.
+    #if os(iOS)
+    private func isLandscapeSongFlow(size: CGSize, tracks: [Track]) -> Bool {
+        phoneLayout.isEnabled && size.width >= 600 && size.height <= size.width
+            && downloads.isReady && !tracks.isEmpty
+    }
+    #endif
+
+    /// The existing portrait downloaded-songs list, unchanged.
+    private func portraitBody(displayed: [Track]) -> some View {
         let visible = !downloads.isReady && downloads.errorMessage == nil ? [] : displayed
         TrackListScrollView(trackIDs: visible.map(\.id), spacing: Theme.Spacing.component) {
             VStack(alignment: .leading, spacing: Theme.Spacing.component) {
