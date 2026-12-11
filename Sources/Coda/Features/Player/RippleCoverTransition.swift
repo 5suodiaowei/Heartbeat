@@ -309,7 +309,7 @@ final class RippleCoverTransitionNativeView: MTKView, MTKViewDelegate {
                   let toCG = transition.toImage.cgImageRef else { return }
             let fromTexture = try? renderer.texture(from: fromCG)
             let toTexture = try? renderer.texture(from: toCG)
-            guard !Task.isCancelled, let self, self.transition?.id == transition.id,
+            guard !Task.isCancelled, self.transition?.id == transition.id,
                   let fromTexture, let toTexture else { return }
             self.renderer = renderer
             self.fromTexture = fromTexture
