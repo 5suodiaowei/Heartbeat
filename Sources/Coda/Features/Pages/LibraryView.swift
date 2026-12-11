@@ -340,25 +340,36 @@ struct LibraryView: View {
     /// Landscape 3D page for the library: the playlists in a horizontal
     /// 3D flow (Coda's geometry), centre cover = the browsed playlist,
     /// "音乐库" up top, browsed playlist name + platform · song count
-    /// below the flow. Tap the centre cover to open that playlist; tap
-    /// its corner play button to play it. Driven by the library's own
+    /// below the flow. Tap the centre cover to open that playlist; there
+    /// is no play button on the cards. Driven by the library's own
     /// playlists, not the player queue.
     ///
-    /// Layout mirrors the playlist-detail 3D page: the flow fills the
-    /// top ~85% of the screen so the centre cover is large (Coda's side
-    /// is ~56% of the screen height), the caption sits just below the
-    /// centre cover, and a single bottom row (Coda's layout, Heartbeat's
-    /// own icons) replaces the tab bar + mini-player. This is a root tab
-    /// page, so there is no back button at all — no circular back
-    /// button, no `.navigationBarBackButtonHidden`.
+    /// Layout: the flow is sized from the FULL screen (the inner
+    /// GeometryReader ignores the safe area), never from the
+    /// NavigationStack's inset size — that is what kept the covers small
+    /// and the title on top of them. The navigation bar (whose title and
+    /// toolbar pill leaked onto this page) and the shell's bottom chrome
+    /// are hidden by the page chrome, so the page owns the whole screen.
+    /// This is a root tab page, so there is no back button at all — no
+    /// circular back button, no `.navigationBarBackButtonHidden`.
     private func landscapePlaylistFlowPage(size: CGSize) -> some View {
         let playlists = allLibraryPlaylists
+        let browsed = landscapeBrowsedPlaylist ?? playlists.first
+        return GeometryReader { proxy in
+            landscapePlaylistFlowContent(size: proxy.size, playlists: playlists, browsed: browsed)
+        }
+        .ignoresSafeArea()
+        .landscapeCoverFlowPageChrome()
+    }
+
+    private func landscapePlaylistFlowContent(size: CGSize, playlists: [PlaylistSummary], browsed: PlaylistSummary?) -> some View {
         // Coda's geometry on the flow area (top 85% of the screen):
         // side ~56% of screen height, centre cover large like Coda's.
+        // `size` is the FULL screen here (the outer GeometryReader
+        // ignores the safe area), not the NavigationStack's inset size.
         let flowSize = CGSize(width: size.width, height: size.height * 0.85)
         let geometry = LandscapeCoverFlowGeometry(size: flowSize)
         let coverBottom = geometry.center.y + geometry.side / 2
-        let browsed = landscapeBrowsedPlaylist ?? playlists.first
         return ZStack {
             Color.black.ignoresSafeArea()
             // The 3D flow, top 85% of the screen.
