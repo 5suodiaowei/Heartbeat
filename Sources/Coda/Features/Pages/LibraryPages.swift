@@ -117,6 +117,8 @@ struct CloudView: View {
     }
     private var trackLayout = MusicLibraryTrackLayout()
     @ObservedObject private var resource = SidebarResources.cloud
+
+    var phoneLayout = PhonePageLayout()
     private var items: [CloudSongItem] { resource.value?.data ?? [] }
     private var sizeInfo: String? {
         guard let size = resource.value?.size, let max = resource.value?.maxSize, max > 0 else { return nil }
@@ -138,6 +140,41 @@ struct CloudView: View {
 
     var body: some View {
         let displayed = trackLayout.usesPanel ? sort.tracks(tracks, matching: filter) : tracks
+        return GeometryReader { geometry in
+            #if os(iOS)
+            if isLandscapeSongFlow(size: geometry.size, tracks: displayed) {
+                // Landscape 3D song flow, same host as the playlist
+                // page: the cloud songs as a cover flow, centre cover
+                // tap plays the cloud list from that song (source
+                // .cloud, context .cloud — the portrait play-all's call).
+                LandscapeSongCoverFlowPage(
+                    title: String(localized: "音乐云盘"),
+                    tracks: displayed,
+                    onPlayTrack: { track in
+                        player.play(tracks: displayed, source: .cloud, startAt: track, context: .cloud)
+                    },
+                    selectedRowItem: .cloud
+                )
+            } else {
+                portraitBody(displayed: displayed)
+            }
+            #else
+            portraitBody(displayed: displayed)
+            #endif
+        }
+    }
+
+    /// iPhone landscape only: the cloud list turns into a 3D cover flow
+    /// (same gate as the playlist page). Portrait stays the flat list
+    /// exactly as it is now.
+    #if os(iOS)
+    private func isLandscapeSongFlow(size: CGSize, tracks: [Track]) -> Bool {
+        phoneLayout.isEnabled && size.width >= 600 && size.height <= size.width && !tracks.isEmpty
+    }
+    #endif
+
+    /// The existing portrait cloud list, unchanged.
+    private func portraitBody(displayed: [Track]) -> some View {
         TrackListScrollView(trackIDs: displayed.map(\.id), style: .compact, spacing: Theme.Spacing.component) {
             VStack(alignment: .leading, spacing: Theme.Spacing.component) {
                 if isLoading && items.isEmpty {
