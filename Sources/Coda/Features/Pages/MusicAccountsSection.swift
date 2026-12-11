@@ -80,7 +80,7 @@ struct MusicAccountsSection: View {
                 .modifier(AccountActionStyle())
                 .disabled(manager.isSwitching)
             } label: {
-                Label("数据", systemImage: "cylinder.fill")
+                Label("数据", systemImage: "key.fill")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
