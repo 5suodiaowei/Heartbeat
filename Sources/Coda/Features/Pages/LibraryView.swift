@@ -58,7 +58,7 @@ struct LibraryView: View {
         Group {
             if isPhone {
                 GeometryReader { geometry in
-                    phoneBody(size: geometry.size)
+                    phoneBody(size: geometry.size, safeAreaLeading: geometry.safeAreaInsets.leading)
                 }
                     .alert("编辑用户名", isPresented: $showNicknameAlert) {
                         TextField("昵称", text: $nicknameDraft)
@@ -312,12 +312,12 @@ struct LibraryView: View {
     }
 
     @ViewBuilder
-    private func phoneBody(size: CGSize) -> some View {
+    private func phoneBody(size: CGSize, safeAreaLeading: CGFloat) -> some View {
         #if os(iOS)
         if isLandscapePlaylistFlow(size: size) {
-            landscapePlaylistFlowPage(size: size)
+            landscapePlaylistFlowPage(size: size, safeAreaLeading: safeAreaLeading)
         } else {
-            phonePageLandscape(size: size)
+            phonePageLandscape(size: size, safeAreaLeading: safeAreaLeading)
         }
         #else
         phonePage
@@ -330,21 +330,22 @@ struct LibraryView: View {
     /// tab roots — the portrait shell is replaced by the single shared
     /// bottom row, so the tab bar + shell mini-player don't collide with
     /// it. The "我的" tab is the selected one here (red icon). The nav
-    /// bar stays; portrait, iPad, and Mac are unchanged, and rotating
-    /// back releases the count so the shell returns. The preference
-    /// below stays for iPad / Mac; the shell on iPhone reads the state.
-    private func phonePageLandscape(size: CGSize) -> some View {
+    /// bar stays; portrait, iPad, and Mac are unchanged. This page does
+    /// NOT hide the shell's mini-player any more — the shell hides its
+    /// accessory from its own orientation reading (see `IOSMainWindow`).
+    /// The preference below stays, for iPad / Mac.
+    private func phonePageLandscape(size: CGSize, safeAreaLeading: CGFloat) -> some View {
         let isLandscapePhone = phoneLayout.isEnabled && size.width >= 600 && size.height <= size.width
         return phonePage
             .safeAreaInset(edge: .bottom) {
                 if isLandscapePhone {
-                    LandscapeCoverFlowBottomRow(selected: .account)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 10)
+                    LandscapeCoverFlowBottomRow(
+                        selected: .account,
+                        horizontalPadding: max(LandscapeCoverFlowBottomRow.minimumHorizontalPadding, safeAreaLeading)
+                    )
                 }
             }
             .preference(key: LandscapeCoverFlowActiveKey.self, value: isLandscapePhone)
-            .landscapeCoverFlowActive(isLandscapePhone)
             .toolbar(isLandscapePhone ? .hidden : .automatic, for: .tabBar)
     }
     #endif
@@ -374,17 +375,17 @@ struct LibraryView: View {
     /// are hidden by the page chrome, so the page owns the whole screen.
     /// This is a root tab page, so there is no back button at all — no
     /// circular back button, no `.navigationBarBackButtonHidden`.
-    private func landscapePlaylistFlowPage(size: CGSize) -> some View {
+    private func landscapePlaylistFlowPage(size: CGSize, safeAreaLeading: CGFloat) -> some View {
         let playlists = allLibraryPlaylists
         let browsed = landscapeBrowsedPlaylist ?? playlists.first
         return GeometryReader { proxy in
-            landscapePlaylistFlowContent(size: proxy.size, playlists: playlists, browsed: browsed)
+            landscapePlaylistFlowContent(size: proxy.size, safeAreaLeading: safeAreaLeading, playlists: playlists, browsed: browsed)
         }
         .ignoresSafeArea()
         .landscapeCoverFlowPageChrome()
     }
 
-    private func landscapePlaylistFlowContent(size: CGSize, playlists: [PlaylistSummary], browsed: PlaylistSummary?) -> some View {
+    private func landscapePlaylistFlowContent(size: CGSize, safeAreaLeading: CGFloat, playlists: [PlaylistSummary], browsed: PlaylistSummary?) -> some View {
         // Coda's geometry on the flow area (top 85% of the screen):
         // side ~56% of screen height, centre cover large like Coda's.
         // `size` is the FULL screen here (the outer GeometryReader
@@ -431,10 +432,14 @@ struct LibraryView: View {
             .position(x: size.width / 2, y: coverBottom + 12 + 24)
             // Single bottom row (shared). The "我的" tab is the selected
             // one here: red icon, and tapping it stays on this page.
-            LandscapeCoverFlowBottomRow(selected: .account)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 10)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            // Its side padding comes from the landscape safe area (see
+            // the row); the row owns its own padding, the page only
+            // pins it to the bottom.
+            LandscapeCoverFlowBottomRow(
+                selected: .account,
+                horizontalPadding: max(LandscapeCoverFlowBottomRow.minimumHorizontalPadding, safeAreaLeading)
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
     }
     #endif

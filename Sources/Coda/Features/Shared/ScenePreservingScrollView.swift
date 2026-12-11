@@ -382,6 +382,11 @@ private final class SceneScrollPosition: NSObject, ObservableObject {
             if let storageKey, let offset { store?.offsets[storageKey] = offset }
         }
     }
+    /// The scroll view's width when `offset` was last saved. A saved
+    /// offset belongs to the width it was measured at: rotating while
+    /// the app is backgrounded changes the width, and the old offset
+    /// must not be restored into the new width (see `scheduleRestore`).
+    private var savedWidth: CGFloat?
     private var startsAtTop = false
     private var suspended = false
     private var restoring = false
@@ -426,7 +431,10 @@ private final class SceneScrollPosition: NSObject, ObservableObject {
             scroll.observe(\.contentOffset, options: [.new]) { [weak self] scroll, _ in
                 guard let self, !self.applying else { return }
                 if self.restoring { self.scheduleRestore() }
-                else if !self.suspended && !self.startsAtTop { self.offset = scroll.contentOffset }
+                else if !self.suspended && !self.startsAtTop {
+                    self.offset = scroll.contentOffset
+                    self.savedWidth = scroll.bounds.width
+                }
             },
             scroll.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
                 if self?.restoring == true { self?.scheduleRestore() }
@@ -460,6 +468,7 @@ private final class SceneScrollPosition: NSObject, ObservableObject {
         restoring = false
         startsAtTop = false
         offset = scroll.contentOffset
+        savedWidth = scroll.bounds.width
     }
 
     private func beginRestoring() {
@@ -477,9 +486,32 @@ private final class SceneScrollPosition: NSObject, ObservableObject {
                   scroll.window != nil else { return }
             self.applying = true
             scroll.layoutIfNeeded()
-            let offset = self.startsAtTop
+            var offset = self.startsAtTop
                 ? CGPoint(x: -scroll.adjustedContentInset.left, y: -scroll.adjustedContentInset.top)
                 : (self.offset ?? scroll.contentOffset)
+            // The saved offset belongs to the width it was measured at.
+            // If the viewport changed width since (the phone rotated
+            // while the app was backgrounded), the saved horizontal
+            // offset is meaningless in the new width: a horizontal
+            // shelf's landscape leading edge sits at about -59pt (the
+            // left safe area), and restoring that into portrait leaves
+            // an empty gap on the left of the shelf — the "前面为什么
+            // 会空" bug (每日推荐 rows shifted right after returning to
+            // the app). Reset x to the current leading edge; keep y,
+            // the reading position survives a rotation.
+            if let savedWidth = self.savedWidth, abs(savedWidth - scroll.bounds.width) > 1 {
+                offset.x = -scroll.adjustedContentInset.left
+            }
+            // Never restore past the leading edge: a bounce-state offset
+            // saved at backgrounding would otherwise stick as a visible
+            // gap — and never past the far edge either (the content may
+            // have shrunk while backgrounded).
+            let minX = -scroll.adjustedContentInset.left
+            let minY = -scroll.adjustedContentInset.top
+            let maxX = max(minX, scroll.contentSize.width + scroll.adjustedContentInset.right - scroll.bounds.width)
+            let maxY = max(minY, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
+            offset.x = min(max(offset.x, minX), maxX)
+            offset.y = min(max(offset.y, minY), maxY)
             if scroll.contentOffset != offset {
                 UIView.performWithoutAnimation { scroll.setContentOffset(offset, animated: false) }
             }
@@ -491,6 +523,7 @@ private final class SceneScrollPosition: NSObject, ObservableObject {
                 guard let self else { return }
                 self.startsAtTop = false
                 self.offset = scroll.contentOffset
+                self.savedWidth = scroll.bounds.width
                 self.restoring = false
             }
             self.settleWork = work

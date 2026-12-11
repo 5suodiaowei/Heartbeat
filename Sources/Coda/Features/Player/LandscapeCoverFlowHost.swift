@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #if os(iOS)
+import Combine
 import SwiftUI
 
 /// Landscape 3D Cover Flow host for the player page.
@@ -327,7 +328,7 @@ struct LandscapeCoverFlowHost: View {
                     isDragging = false
                     if songChangedWhileDragging {
                         songChangedWhileDragging = false
-                        syncSelectionToCurrentTrack()
+                        syncSelectionToCurrentTrack(id: currentTrackID)
                     } else {
                         move(to: motion.presented.rounded())
                     }
@@ -338,7 +339,7 @@ struct LandscapeCoverFlowHost: View {
             // place, clamp), the publish follows it. `publish` no-ops when
             // the centred track is unchanged, so this cannot loop.
             .onChange(of: position) { newPosition in publish(at: newPosition) }
-            .onChange(of: currentTrackID) { _ in
+            .onChange(of: currentTrackID) { newID in
                 // A song change mid-drag is the one case the move below
                 // cannot fix while the finger is down: the drag's own
                 // publishes would then put the stale browsed cover back.
@@ -346,8 +347,15 @@ struct LandscapeCoverFlowHost: View {
                 // publishTrack until the drag ends, when the row re-syncs
                 // to the new song (see onEnded and the isTouching cancel
                 // path above).
+                // Sync to the new id handed in here, not to
+                // `currentTrackID` re-read from self: the closure can
+                // capture a stale host (the page does not re-evaluate
+                // the host with the fresh id the instant the song
+                // changes), and re-reading it would spring the row back
+                // to the song that was playing before the tap instead
+                // of the one just started.
                 if isDragging { songChangedWhileDragging = true }
-                syncSelectionToCurrentTrack()
+                syncSelectionToCurrentTrack(id: newID)
             }
             // A queue change must re-resolve the selection by id, not
             // just clamp the old number: after a reorder / shuffle
@@ -392,7 +400,7 @@ struct LandscapeCoverFlowHost: View {
                 // and is no longer valid.
                 if songChangedWhileDragging {
                     songChangedWhileDragging = false
-                    syncSelectionToCurrentTrack()
+                    syncSelectionToCurrentTrack(id: currentTrackID)
                     return
                 }
                 // SwiftUI predicts a quarter second ahead of the release. (Coda)
@@ -547,8 +555,8 @@ struct LandscapeCoverFlowHost: View {
     /// the value already held this track), and then the selection
     /// points at the new song while the centre cover stays on the old
     /// one. Guarded while dragging (the drag re-syncs on release instead).
-    private func syncSelectionToCurrentTrack() {
-        guard let id = currentTrackID,
+    private func syncSelectionToCurrentTrack(id: Int?) {
+        guard let id,
               let index = tracks.firstIndex(where: { $0.id == id }) else {
             clampSelection()
             return
@@ -575,7 +583,7 @@ struct LandscapeCoverFlowHost: View {
             }
             return
         }
-        syncSelectionToCurrentTrack()
+        syncSelectionToCurrentTrack(id: currentTrackID)
     }
 
     private func clampSelection() {
@@ -1132,106 +1140,37 @@ private struct LandscapePlaylistCoverFlowCover: View {
 /// value is OR-ed up the tree, so a pushed 3D page over another 3D page
 /// still counts as active.
 ///
-/// NOTE — this key is only reliable for iPad / Mac (`MainWindow`). On
-/// iPhone the shell reads `LandscapeCoverFlowState` instead (below):
-/// two things the screenshots proved about this preference there —
-/// a preference set inside a pushed `NavigationStack` destination never
-/// reaches the shell (preferences do not cross the hosting-controller
-/// boundary a push creates — the codebase says so itself at
-/// `MainWindow`'s `CompactChromeHost`), so the 3D playlist detail page
-/// kept the shell mini-player on top of its own row; and a preference
-/// read from a hidden tab's `GeometryReader` goes stale, because a tab
-/// that is not selected is not laid out again on rotation, so after
-/// rotating to portrait the hidden landscape tab kept reporting true
-/// and the shell kept the mini-player hidden (empty pill, portrait My
-/// page). The 3D-page chrome below still sets this key, for MainWindow.
+/// NOTE — this key is only read by `MainWindow` (iPad / Mac). The iPhone
+/// shell (`IOSMainWindow`) does NOT read it: it hides its own chrome
+/// from its own orientation reading instead (see there). Two things the
+/// screenshots proved about this preference on iPhone — a preference set
+/// inside a pushed `NavigationStack` destination never reaches the shell
+/// (preferences do not cross the hosting-controller boundary a push
+/// creates — the codebase says so itself at `MainWindow`'s
+/// `CompactChromeHost`), so the 3D playlist detail page kept the shell
+/// mini-player on top of its own row; and a preference read from a
+/// hidden tab's `GeometryReader` goes stale, because a tab that is not
+/// selected is not laid out again on rotation, so after rotating to
+/// portrait the hidden landscape tab kept reporting true and the shell
+/// kept the mini-player hidden (empty pill, portrait My page). The
+/// 3D-page chrome below still sets this key, for MainWindow.
 struct LandscapeCoverFlowActiveKey: PreferenceKey {
     static var defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
-/// Counted, app-wide "a landscape 3D page is on screen" flag, read by
-/// the iPhone shell (`IOSMainWindow`) to hide its bottom chrome. A 3D
-/// page — or a tab root showing the shared landscape bottom row — holds
-/// one count here while it is actually on screen (see
-/// `LandscapeCoverFlowActiveModifier`), so the shell sees the live state
-/// no matter which hosting controller the page sits in, and a hidden tab
-/// stops counting the moment it is switched away from. Called only from
-/// SwiftUI lifecycle callbacks, always on the main thread.
-final class LandscapeCoverFlowState: ObservableObject {
-    @Published private(set) var isActive = false
-    private var activeCount = 0
-
-    func activate() {
-        activeCount += 1
-        sync()
-    }
-
-    func deactivate() {
-        activeCount = max(0, activeCount - 1)
-        sync()
-    }
-
-    private func sync() {
-        let next = activeCount > 0
-        if next != isActive { isActive = next }
-    }
-}
-
-private struct LandscapeCoverFlowStateKey: EnvironmentKey {
-    /// Nobody reads this instance: pages outside the iPhone shell (iPad
-    /// compact windows, Mac) activate against it harmlessly.
-    static let defaultValue = LandscapeCoverFlowState()
-}
-
-extension EnvironmentValues {
-    var landscapeCoverFlowState: LandscapeCoverFlowState {
-        get { self[LandscapeCoverFlowStateKey.self] }
-        set { self[LandscapeCoverFlowStateKey.self] = newValue }
-    }
-}
-
-/// Holds one `LandscapeCoverFlowState` count while this view is on screen
-/// and `isActive` is true. `onAppear` / `onDisappear` pair the count with
-/// the view's real presence (a pushed 3D page counts; a tab switched away
-/// from stops counting), and `onChange` follows the gate while the view
-/// stays on screen through a rotation — so rotating back to portrait
-/// releases the count at once. `isAppeared` guards the change path: a
-/// hidden tab's size can go stale (see `LandscapeCoverFlowActiveKey`),
-/// and a gate flip on a view that is not on screen must not count.
-private struct LandscapeCoverFlowActiveModifier: ViewModifier {
-    let isActive: Bool
-    @Environment(\.landscapeCoverFlowState) private var state
-    @State private var isAppeared = false
-    @State private var applied = false
-
-    func body(content: Content) -> some View {
-        content
-            .onAppear {
-                isAppeared = true
-                if isActive, !applied { applied = true; state.activate() }
-            }
-            .onDisappear {
-                isAppeared = false
-                if applied { applied = false; state.deactivate() }
-            }
-            .onChange(of: isActive) { _ in
-                guard isAppeared else { return }
-                if isActive, !applied { applied = true; state.activate() }
-                else if !isActive, applied { applied = false; state.deactivate() }
-            }
-    }
-}
-
-extension View {
-    /// Report this view to the iPhone shell as a landscape 3D page (or a
-    /// tab root showing the shared landscape bottom row) while `isActive`
-    /// holds. The shell hides its own bottom chrome for exactly as long
-    /// as at least one such view is on screen.
-    func landscapeCoverFlowActive(_ isActive: Bool) -> some View {
-        modifier(LandscapeCoverFlowActiveModifier(isActive: isActive))
-    }
-}
+/// NOTE — there used to be a counted, app-wide "a landscape 3D page is
+/// on screen" flag here (`LandscapeCoverFlowState`, with a
+/// `landscapeCoverFlowActive(_:)` modifier pages called to hold a count),
+/// read by the iPhone shell to hide its bottom chrome. It was deleted:
+/// the shell now hides its chrome from its own orientation reading (see
+/// `IOSMainWindow`), and the per-page counting kept going stale across
+/// rotations — a pushed page's signal never arrived, a hidden tab's never
+/// left — so the shell leaked its mini-player over the landscape row on
+/// Home and lost it behind the tab bar on the way back to portrait.
+/// Pages no longer report anything to the shell; they only draw their
+/// own row. (`LandscapeNavigationBarHider` below still counts, but only
+/// for the navigation bar, which the shell does not own.)
 
 /// Hides the enclosing navigation bar while a landscape 3D page is on
 /// screen, and restores it when the page leaves. SwiftUI's
@@ -1319,18 +1258,18 @@ private struct LandscapeNavigationBarHider: UIViewControllerRepresentable {
 }
 
 extension View {
-    /// Chrome every landscape 3D page root applies: report the page as
-    /// active (the shell hides its bottom chrome), hide the navigation
-    /// bar for real (see `LandscapeNavigationBarHider`), and hide the
-    /// system bars. The navigation bar's own back button is hidden too —
-    /// each 3D page draws its own circular back button.
+    /// Chrome every landscape 3D page root applies: hide the navigation
+    /// bar for real (see `LandscapeNavigationBarHider`), hide the tab
+    /// bar, and hide the system bars. The navigation bar's own back
+    /// button is hidden too — each 3D page draws its own circular back
+    /// button. The tab-bar hide is a stateless modifier on the page
+    /// (it already worked; it goes away with the page when popped).
+    /// The shell's mini-player accessory is NOT hidden here: the iPhone
+    /// shell hides it from its own orientation reading. The preference
+    /// below stays, for MainWindow on iPad / Mac.
     func landscapeCoverFlowPageChrome() -> some View {
         self
             .preference(key: LandscapeCoverFlowActiveKey.self, value: true)
-            // The iPhone shell reads this count, not the preference above:
-            // a pushed destination's preference never reaches it (see
-            // `LandscapeCoverFlowActiveKey`).
-            .landscapeCoverFlowActive(true)
             .background(LandscapeNavigationBarHider())
             .navigationBarBackButtonHidden(true)
             .toolbar(.hidden, for: .navigationBar)
@@ -1342,16 +1281,21 @@ extension View {
 
 /// The 3D pages' (and the landscape tab roots') mini-player pill:
 /// Coda's compact capsule — cover, title + artist, and the prev /
-/// play-pause / next controls built in. Sized to its content: the
-/// title column is bounded (long titles truncate) so the pill caps at
-/// ~360pt and centres in the row's middle slot.
+/// play-pause / next controls built in. The pill FILLS the row's middle
+/// slot (its width is the row's, not its content's): the title column
+/// stretches to take whatever room is left, so the pill is the same
+/// width on every page no matter how long the playing song's title is.
+/// That is what made the row uneven before — the pill used to cap at
+/// ~360pt and centre in the slot, so a short title left ~95pt gaps on
+/// both sides while Coda's pill nearly fills the middle (412pt on a
+/// 932pt screen).
 ///
 /// Do NOT reuse `IOSMiniPlayerBar` here: it is a full-width bar whose
 /// title expands to `.infinity`, so in the middle of the row it
 /// ballooned to ~434pt with a huge empty gap between the title and the
 /// transport buttons, and the whole row read as one garbled bar. This
 /// pill keeps the same controls Coda's pill has (prev / play-pause /
-/// next built in) in a tight capsule.
+/// next built in) in a capsule that fills its slot.
 private struct LandscapeMiniPlayerPill: View {
     @EnvironmentObject private var player: PlayerService
 
@@ -1376,7 +1320,7 @@ private struct LandscapeMiniPlayerPill: View {
                         .foregroundStyle(.white.opacity(0.7))
                         .lineLimit(1)
                 }
-                .frame(maxWidth: 150, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.plain)
 
@@ -1391,7 +1335,6 @@ private struct LandscapeMiniPlayerPill: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .frame(maxWidth: 360)
         .modifier(FloatingGlassSurface(shape: Capsule()))
     }
 
@@ -1447,23 +1390,50 @@ struct LandscapeCoverFlowBottomRow: View {
         case cloud, recents, downloaded, collections
     }
 
+    /// One set of numbers for the row on every page, measured from
+    /// Coda's reference shot (1290×595, "每日 30 首"): 44pt icons,
+    /// 8pt gaps inside a group, 24pt between the groups, 10pt below
+    /// the row. The pill fills the middle slot, so the gaps never
+    /// change with the playing song's title length — that is what
+    /// made the row read as three loose clusters before (the pill
+    /// capped at 360pt and the gaps ballooned to ~95pt).
+    static let iconSize: CGFloat = 44
+    static let iconSpacing: CGFloat = 8
+    static let groupSpacing: CGFloat = 24
+    static let bottomPadding: CGFloat = 10
+    /// Smallest allowed side padding, for phones with no side safe
+    /// area. Callers pass `max(minimumHorizontalPadding,
+    /// safeAreaInsets.leading)` so the row sits inside the landscape
+    /// side safe area (~59pt on this phone; Coda's outer margin is
+    /// ~62pt) instead of hard-coding 16pt and ignoring it.
+    static let minimumHorizontalPadding: CGFloat = 16
+
     let selected: Item?
+    /// Side padding for this row, from the caller's GeometryReader
+    /// (`max(minimumHorizontalPadding, safeAreaInsets.leading)`).
+    var horizontalPadding: CGFloat = minimumHorizontalPadding
 
     @Environment(\.openDestination) private var openDestination
     @Environment(\.switchTab) private var switchTab
 
     var body: some View {
-        HStack(spacing: 10) {
-            tabIcon("house", item: .home) { switchTab(.home) }
-            tabIcon("magnifyingglass", item: .search) { switchTab(.search) }
-            tabIcon("person.crop.circle", item: .account) { switchTab(.library) }
+        HStack(spacing: Self.groupSpacing) {
+            HStack(spacing: Self.iconSpacing) {
+                tabIcon("house", item: .home) { switchTab(.home) }
+                tabIcon("magnifyingglass", item: .search) { switchTab(.search) }
+                tabIcon("person.crop.circle", item: .account) { switchTab(.library) }
+            }
             LandscapeMiniPlayerPill()
                 .frame(maxWidth: .infinity)
-            sectionIcon("cloud", item: .cloud) { openDestination(.cloud) }
-            sectionIcon("clock.fill", item: .recents) { openDestination(.recents) }
-            sectionIcon("arrow.down.circle.fill", item: .downloaded) { openDestination(.downloaded) }
-            sectionIcon("star", item: .collections) { openDestination(.collections) }
+            HStack(spacing: Self.iconSpacing) {
+                sectionIcon("cloud", item: .cloud) { openDestination(.cloud) }
+                sectionIcon("clock.fill", item: .recents) { openDestination(.recents) }
+                sectionIcon("arrow.down.circle.fill", item: .downloaded) { openDestination(.downloaded) }
+                sectionIcon("star", item: .collections) { openDestination(.collections) }
+            }
         }
+        .padding(.horizontal, horizontalPadding)
+        .padding(.bottom, Self.bottomPadding)
     }
 
     /// A tab icon: always switches (the switch itself pops the current
@@ -1490,7 +1460,7 @@ struct LandscapeCoverFlowBottomRow: View {
             Image(systemName: systemName)
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(isSelected ? Theme.accent : .white)
-                .frame(width: 44, height: 44)
+                .frame(width: Self.iconSize, height: Self.iconSize)
                 .background(
                     isSelected
                         ? .black.opacity(0.55)
@@ -1545,17 +1515,30 @@ struct LandscapeSongCoverFlowPage: View {
     /// The cover the flow is centred on (browsed, not necessarily
     /// playing). Shown under the flow; nil falls back to the playing song.
     @State private var browsedTrack: Track?
+    /// The playing song's id, kept in `@State` so the host's input
+    /// updates the moment the song changes. The page deliberately does
+    /// NOT observe the whole player (`@ObservedObject` would re-render
+    /// this 3D page on every progress tick); it only subscribes to the
+    /// track id, deduplicated, so the flow re-syncs exactly when the
+    /// song changes. Without this the host keeps the id of the song
+    /// that was playing when the page was laid out, and a later sync
+    /// springs the row back to that old song after the user tapped a
+    /// new one.
+    @State private var currentTrackID: Int? = PlayerService.shared.currentTrack?.id
     private let player = PlayerService.shared
 
     var body: some View {
         GeometryReader { proxy in
-            content(size: proxy.size)
+            content(size: proxy.size, safeAreaLeading: proxy.safeAreaInsets.leading)
         }
         .ignoresSafeArea()
         .landscapeCoverFlowPageChrome()
+        .onReceive(player.$currentTrack.map { $0?.id }.removeDuplicates()) { id in
+            currentTrackID = id
+        }
     }
 
-    private func content(size: CGSize) -> some View {
+    private func content(size: CGSize, safeAreaLeading: CGFloat) -> some View {
         // Coda's geometry on the flow area (top 85% of the screen):
         // side ~56% of screen height, centre cover large like Coda's.
         // `size` is the FULL screen here (the outer GeometryReader
@@ -1568,7 +1551,7 @@ struct LandscapeSongCoverFlowPage: View {
             // The 3D flow, top 85% of the screen.
             LandscapeCoverFlowHost(
                 tracks: tracks,
-                currentTrackID: player.currentTrack?.id,
+                currentTrackID: currentTrackID,
                 currentArtworkImage: nil,
                 currentArtworkTrackID: nil,
                 // The page is always black, so the floor shading is
@@ -1616,11 +1599,15 @@ struct LandscapeSongCoverFlowPage: View {
                     .lineLimit(1)
             }
             .position(x: size.width / 2, y: coverBottom + 12 + 24)
-            // Single bottom row (shared).
-            LandscapeCoverFlowBottomRow(selected: selectedRowItem)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 10)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            // Single bottom row (shared). Its side padding comes from
+            // the landscape safe area (see the row), so it sits where
+            // Coda's sits; the row owns its own padding, the page only
+            // pins it to the bottom.
+            LandscapeCoverFlowBottomRow(
+                selected: selectedRowItem,
+                horizontalPadding: max(LandscapeCoverFlowBottomRow.minimumHorizontalPadding, safeAreaLeading)
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
     }
 }

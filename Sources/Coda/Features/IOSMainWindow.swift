@@ -769,18 +769,20 @@ public struct IOSMainWindow: View {
 
     @State private var selectedTab: IOSTab = .home
 
-    /// A landscape 3D page is on screen: the shell's bottom chrome — the
-    /// TabView bottom-accessory mini-player, the legacy bottom bar —
-    /// hides so the 3D page's own bottom row is the only mini-player.
-    /// Read from the shared `LandscapeCoverFlowState` (held here, handed
-    /// down through the environment), NOT from the
-    /// `LandscapeCoverFlowActiveKey` preference: a pushed 3D page's
-    /// preference never reaches this shell, and a hidden tab's
-    /// `GeometryReader` preference goes stale on rotation (see that
-    /// key's note). The preference is still set by the pages, for
-    /// iPad / Mac (`MainWindow`).
-    @StateObject private var coverFlowState = LandscapeCoverFlowState()
-    private var coverFlowActive: Bool { coverFlowState.isActive }
+    /// Whether the iPhone is in landscape, read by THIS shell from the
+    /// window's own size — never reported up by a page. The shell's
+    /// mini-player (the TabView bottom accessory on iOS 26+, or the
+    /// legacy bottom bar below it) is a pure function of this flag, so
+    /// it cannot get stuck: rotating back to portrait restores it in
+    /// the same layout pass, and no page can leave a hide behind. The
+    /// gate matches the pages' own landscape gate
+    /// (`phoneLayout.isEnabled && width >= 600 && height <= width`);
+    /// this branch is already iPhone-only, so `phoneLayout` is implied.
+    /// The tab bar itself is hidden per page by a stateless `.toolbar`
+    /// modifier (that already worked); only the mini-player — the
+    /// stateful part — moved to the shell. Pages do not hide the shell
+    /// any more; they only draw their own landscape row (see
+    /// `LandscapeCoverFlowHost.swift`).
 
     @State private var showLogin = false
     @State private var homePath: [Destination] = []
@@ -979,8 +981,10 @@ public struct IOSMainWindow: View {
                 LegacyIPadRoot(path: $iPadPath)
             }
         } else {
-            tabInterface
-                .environment(\.landscapeCoverFlowState, coverFlowState)
+            GeometryReader { proxy in
+                tabInterface(
+                    isLandscapePhone: proxy.size.width >= 600 && proxy.size.height <= proxy.size.width
+                )
                 .overlay {
                     if settings.showMainWindowAmbientBackground {
                         MainWindowAmbientBackground(
@@ -990,6 +994,7 @@ public struct IOSMainWindow: View {
                         .ignoresSafeArea()
                     }
                 }
+            }
         }
     }
 
@@ -1015,29 +1020,37 @@ public struct IOSMainWindow: View {
     }
 
     @ViewBuilder
-    private var tabInterface: some View {
+    private func tabInterface(isLandscapePhone: Bool) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            iOS26TabInterface
+            iOS26TabInterface(isLandscapePhone: isLandscapePhone)
         } else {
-            customTabInterface
+            customTabInterface(isLandscapePhone: isLandscapePhone)
         }
         #else
-        customTabInterface
+        customTabInterface(isLandscapePhone: isLandscapePhone)
         #endif
     }
 
     #if compiler(>=6.2)
     @available(iOS 26.0, *)
-    private var iOS26TabInterface: some View {
+    private func iOS26TabInterface(isLandscapePhone: Bool) -> some View {
         iOS26TabView
             // The tab bar shrinks away while scrolling down a
             // list and comes back on scroll up.
             .tabBarMinimizeBehavior(.onScrollDown)
+            // Landscape owns the bottom of the screen: the accessory
+            // mini-player goes, from the shell's own orientation
+            // reading. The landscape row (drawn by the page) is the
+            // only bottom chrome. Rotating back to portrait restores
+            // it at once. (The tab bar itself is hidden per page by a
+            // stateless `.toolbar` modifier — that already worked and
+            // stays where it was; only the accessory, the stateful
+            // part, moved to the shell.)
             .modifier(MiniPlayerAccessoryModifier(
                 transitionNamespace: nowPlayingTransition,
                 colorScheme: resolvedColorScheme,
-                isHidden: coverFlowActive
+                isHidden: isLandscapePhone
             ))
     }
 
@@ -1059,7 +1072,7 @@ public struct IOSMainWindow: View {
     }
     #endif
 
-    private var customTabInterface: some View {
+    private func customTabInterface(isLandscapePhone: Bool) -> some View {
         ZStack(alignment: .bottom) {
             ZStack {
                 page(.home) { tabStack(.home) { HomeView() } }
@@ -1069,12 +1082,14 @@ public struct IOSMainWindow: View {
 
             legacyBottomBar
                 .padding(.bottom, 6)
-                // A landscape 3D page owns the bottom of the screen:
-                // hide the shell's mini-player + tab bar with it (the
-                // 3D page's own bottom row is the only mini-player).
+                // Landscape owns the bottom of the screen: hide the
+                // shell's mini-player + tab bar with it (the landscape
+                // page's own bottom row is the only mini-player).
                 // An overlay, so hiding it takes no layout from the page.
-                .opacity(coverFlowActive ? 0 : 1)
-                .allowsHitTesting(!coverFlowActive)
+                // Driven by the shell's own orientation reading, so
+                // rotating back to portrait restores it at once.
+                .opacity(isLandscapePhone ? 0 : 1)
+                .allowsHitTesting(!isLandscapePhone)
         }
     }
 
@@ -1183,8 +1198,10 @@ private struct NowPlayingLoginPresenter: ViewModifier {
 private struct MiniPlayerAccessoryModifier: ViewModifier {
     let transitionNamespace: Namespace.ID
     let colorScheme: ColorScheme
-    /// A landscape 3D page is on screen: the 3D page draws its own
+    /// The phone is in landscape: the landscape page draws its own
     /// bottom row with its own mini-player, so the accessory must go.
+    /// Set by the shell from its own orientation reading — never by a
+    /// page reporting back (see `IOSMainWindow`).
     var isHidden = false
 
     /// Always attached so the TabView keeps its identity: adding the
@@ -1203,6 +1220,11 @@ private struct MiniPlayerAccessoryModifier: ViewModifier {
             content.tabViewBottomAccessory(isEnabled: !isHidden) {
                 IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace)
                     .environment(\.colorScheme, colorScheme)
+                    // Recreate the accessory when the flag flips, so a
+                    // hide/show cycle cannot leave it laid out in the
+                    // old geometry (on the way back to portrait it came
+                    // back half-hidden behind the tab bar).
+                    .id(isHidden)
             }
         } else {
             content.tabViewBottomAccessory {

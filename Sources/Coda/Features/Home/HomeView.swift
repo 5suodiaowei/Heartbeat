@@ -245,13 +245,13 @@ private struct StandardHomeView: View {
     @State private var showSettings = false
     var body: some View {
         GeometryReader { proxy in
-            homeContent(size: proxy.size)
+            homeContent(size: proxy.size, safeAreaLeading: proxy.safeAreaInsets.leading)
         }
     }
 
     /// The page root, sized so the iPhone-landscape gate can be read
     /// from the real layout size (same gate as the 3D pages).
-    private func homeContent(size: CGSize) -> some View {
+    private func homeContent(size: CGSize, safeAreaLeading: CGFloat) -> some View {
         let isLandscapePhone = phoneLayout.isEnabled && size.width >= 600 && size.height <= size.width
         return ScenePreservingScrollView {
             homeBody
@@ -262,9 +262,10 @@ private struct StandardHomeView: View {
         .safeAreaInset(edge: .bottom) {
             if isLandscapePhone {
                 #if os(iOS)
-                LandscapeCoverFlowBottomRow(selected: .home)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
+                LandscapeCoverFlowBottomRow(
+                    selected: .home,
+                    horizontalPadding: max(LandscapeCoverFlowBottomRow.minimumHorizontalPadding, safeAreaLeading)
+                )
                 #endif
             }
         }
@@ -345,17 +346,15 @@ private struct StandardHomeView: View {
             PanelRefreshFailure(message: model.refreshError) { Task { await model.reload(loggedIn: account.isLoggedIn) } }
         }
         #if os(iOS)
-        // iPhone landscape: hide the shell's bottom chrome (the iOS 26
-        // tabViewBottomAccessory mini-player, the legacy bottom bar
-        // below it) and the tab bar with it, so the shared bottom row
-        // above is the only bottom chrome — same as the 3D pages, but
-        // the navigation bar stays. The shell reads the counted state,
-        // not the preference below (a hidden tab's GeometryReader goes
-        // stale on rotation — see `LandscapeCoverFlowActiveKey`); the
-        // preference stays for iPad / Mac. Rotating back to portrait
-        // releases the count and the shell returns.
+        // iPhone landscape: this page only draws its own bottom row
+        // (above) and hides the tab bar with a stateless modifier.
+        // It does NOT hide the shell's mini-player any more — the
+        // shell hides its accessory from its own orientation reading
+        // (see `IOSMainWindow`), so a stale signal here can no longer
+        // leak the shell's mini-player over the row or lose it on the
+        // way back to portrait. The preference below stays, for
+        // iPad / Mac (`MainWindow`).
         .preference(key: LandscapeCoverFlowActiveKey.self, value: isLandscapePhone)
-        .landscapeCoverFlowActive(isLandscapePhone)
         .toolbar(isLandscapePhone ? .hidden : .automatic, for: .tabBar)
         #endif
     }
