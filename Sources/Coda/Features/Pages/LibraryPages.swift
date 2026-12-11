@@ -15,12 +15,49 @@ struct RecentsView: View {
     private var trackLayout = MusicLibraryTrackLayout()
     private let player = PlayerService.shared
 
+    var phoneLayout = PhonePageLayout()
+
     private var displayedRecords: [RecentSongPlayRecord] {
         let ids = Dictionary(sort.tracks(records.map(\.song), matching: filter).enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
         return records.filter { ids[$0.song.id] != nil }.sorted { ids[$0.song.id]! < ids[$1.song.id]! }
     }
 
     var body: some View {
+        GeometryReader { geometry in
+            #if os(iOS)
+            if isLandscapeSongFlow(size: geometry.size) {
+                // Landscape 3D song flow, same host as the playlist
+                // page: the recent songs as a cover flow, centre cover
+                // tap plays the recents from that song (source .none,
+                // context .recents — the portrait play-all's call).
+                LandscapeSongCoverFlowPage(
+                    title: String(localized: "最近播放"),
+                    tracks: displayedRecords.map(\.song),
+                    onPlayTrack: { track in
+                        player.play(tracks: displayedRecords.map(\.song), source: .none, startAt: track, context: .recents)
+                    },
+                    selectedRowItem: .recents
+                )
+            } else {
+                portraitBody
+            }
+            #else
+            portraitBody
+            #endif
+        }
+    }
+
+    /// iPhone landscape only: the recents list turns into a 3D cover
+    /// flow (same gate as the playlist page). Portrait stays the flat
+    /// list exactly as it is now.
+    #if os(iOS)
+    private func isLandscapeSongFlow(size: CGSize) -> Bool {
+        phoneLayout.isEnabled && size.width >= 600 && size.height <= size.width && !displayedRecords.isEmpty
+    }
+    #endif
+
+    /// The existing portrait recents list, unchanged.
+    private var portraitBody: some View {
         TrackListScrollView(trackIDs: displayedRecords.map { $0.song.id }, style: .compact, spacing: Theme.Spacing.component) {
             VStack(alignment: .leading, spacing: Theme.Spacing.component) {
                 if isLoading && records.isEmpty {
