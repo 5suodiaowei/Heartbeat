@@ -234,7 +234,7 @@ final class RippleCoverTransitionRenderer: @unchecked Sendable {
         float safeDuration = max(u.revealDuration, 0.0001);
         float progress = clamp(u.time / safeDuration, 0.0, 1.0);
         float radius = progress * u.maxRadius;
-        float d = distance(position, u.origin);
+        float d = distance;
         float alpha = smoothstep(radius + u.feather, radius - u.feather, d);
         float4 oldColor = oldTexture.sample(sampling, rippleCoverFillUV(sampleUV, u.oldAspect, u.size));
         float4 newColor = newTexture.sample(sampling, rippleCoverFillUV(sampleUV, u.newAspect, u.size));
