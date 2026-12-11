@@ -1426,7 +1426,8 @@ struct LandscapeSongCoverFlowPage: View {
                 // Balance the back button so the title stays centred.
                 Color.clear.frame(width: 44, height: 44)
             }
-            .padding(.horizontal, 16)
+            .padding(.leading, 28)
+            .padding(.trailing, 16)
             .padding(.top, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             // Caption: the browsed song, just below the centre cover.
