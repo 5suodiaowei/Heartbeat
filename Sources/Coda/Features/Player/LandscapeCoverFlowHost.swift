@@ -1237,6 +1237,79 @@ extension View {
     }
 }
 
+// MARK: - LandscapeMiniPlayerPill (compact centre pill)
+
+/// The 3D pages' (and the landscape tab roots') mini-player pill:
+/// Coda's compact capsule — cover, title + artist, and the prev /
+/// play-pause / next controls built in. Sized to its content: the
+/// title column is bounded (long titles truncate) so the pill caps at
+/// ~360pt and centres in the row's middle slot.
+///
+/// Do NOT reuse `IOSMiniPlayerBar` here: it is a full-width bar whose
+/// title expands to `.infinity`, so in the middle of the row it
+/// ballooned to ~434pt with a huge empty gap between the title and the
+/// transport buttons, and the whole row read as one garbled bar. This
+/// pill keeps the same controls Coda's pill has (prev / play-pause /
+/// next built in) in a tight capsule.
+private struct LandscapeMiniPlayerPill: View {
+    @EnvironmentObject private var player: PlayerService
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: showNowPlaying) {
+                CachedAsyncImage(url: player.currentTrack?.album.picUrl?.resizedImageURL(128))
+                    .frame(width: 36, height: 36)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("打开正在播放")
+
+            Button(action: showNowPlaying) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(player.currentTrack?.name ?? String(localized: "未在播放"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(player.currentTrack?.artistNames ?? "Heartbeat")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: 150, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+
+            PlayerTransportButton(icon: "backward.fill", label: "上一首", size: 20,
+                                  width: 36, tint: .white, height: 36, disabled: player.isFMMode,
+                                  action: player.previous)
+            PlayerPlayPauseButton(isPlaying: player.isPlaying, isLoading: player.showsPlaybackLoading,
+                                  size: 20, width: 36, tint: .white, height: 36,
+                                  action: player.togglePlayPause)
+            PlayerTransportButton(icon: "forward.fill", label: "下一首", size: 20,
+                                  width: 36, tint: .white, height: 36, action: player.next)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(maxWidth: 360)
+        .modifier(FloatingGlassSurface(shape: Capsule()))
+    }
+
+    private func showNowPlaying() {
+        guard player.hasCurrentTrack else { return }
+        #if os(iOS)
+        if #available(iOS 18.0, *) {
+            player.showNowPlaying = true
+        } else {
+            withAnimation(NowPlayingPresentationMetrics.presentationAnimation) {
+                player.showNowPlaying = true
+            }
+        }
+        #else
+        withAnimation(AppAnimation.smooth) { player.showNowPlaying = true }
+        #endif
+    }
+}
+
 // MARK: - LandscapeCoverFlowBottomRow (shared bottom row)
 
 /// Coda's single bottom row, shared by every landscape 3D page — the
@@ -1283,7 +1356,7 @@ struct LandscapeCoverFlowBottomRow: View {
             tabIcon("house", item: .home) { switchTab(.home) }
             tabIcon("magnifyingglass", item: .search) { switchTab(.search) }
             tabIcon("person.crop.circle", item: .account) { switchTab(.library) }
-            IOSMiniPlayerBar(presentation: .legacyOverlay)
+            LandscapeMiniPlayerPill()
                 .frame(maxWidth: .infinity)
             sectionIcon("cloud", item: .cloud) { openDestination(.cloud) }
             sectionIcon("clock.fill", item: .recents) { openDestination(.recents) }
