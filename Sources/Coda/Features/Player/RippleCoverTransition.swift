@@ -91,8 +91,38 @@ final class RippleCoverTransitionRenderer: @unchecked Sendable {
         }
     }
 
+    /// Creates the Metal texture for one cover. The bytes must be BGRA
+    /// to match the .bgra8Unorm pipeline, so the CGImage is first drawn
+    /// into an explicit BGRA bitmap instead of being handed to
+    /// MTKTextureLoader: the thumbnails ImageCache hands us do not
+    /// always arrive in the byte layout the loader assumes (their first
+    /// byte is the ignored alpha, so the loader reads it as blue and
+    /// the whole cover turns purple while the ripple runs — skin and
+    /// red hair go blue, and the colour only comes back once the ripple
+    /// overlay is removed and the plain SwiftUI image shows again).
+    /// Drawing into a known BGRA context makes the bytes match the
+    /// texture format exactly, whatever the source layout or colour
+    /// space was. Falls back to the loader if the context can't be made.
     func texture(from image: CGImage) throws -> MTLTexture? {
         guard let device else { return nil }
+        let width = image.width
+        let height = image.height
+        if width > 0, height > 0,
+           let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                   bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            if let data = context.data {
+                let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+                    pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+                descriptor.usage = .shaderRead
+                if let texture = device.makeTexture(descriptor: descriptor) {
+                    texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
+                                    withBytes: data, bytesPerRow: width * 4)
+                    return texture
+                }
+            }
+        }
         return try MTKTextureLoader(device: device).newTexture(cgImage: image, options: [
             .SRGB: false, .textureUsage: NSNumber(value: MTLTextureUsage.shaderRead.rawValue),
         ])
