@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// 开屏封面墙：倾斜漂移的封面墙 + 扫光，图标/标题/胶囊按钮在上。
+// 开屏封面墙：上部倾斜漂移的封面墙 + 扫光，向下渐隐到背景色；
+// 下方标题/胶囊按钮。动画页没有 App 图标（图标只在静态启动图上）。
 //
 // 动效改编自 Stringers 手机动效库的「弧光海报引导流」
 // (living-posters-carousel, https://stringers.io/motion/,
@@ -41,38 +42,38 @@ struct SplashCoverWallView: View {
     private var foreground: Color { colorScheme == .dark ? .white : Color(red: 0.08, green: 0.09, blue: 0.10) }
 
     var body: some View {
-        ZStack {
-            background.ignoresSafeArea()
-            SplashCoverWall(coverURLs: coverURLs, colorScheme: colorScheme)
-                .ignoresSafeArea()
-            // 中心柔光垫底，保证图标/标题/按钮在封面上可读。
-            RadialGradient(colors: [background.opacity(0.88), background.opacity(0)],
-                           center: .center, startRadius: 40, endRadius: 340)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-            VStack(spacing: 0) {
-                Image("HeartbeatLogo")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 88, height: 88)
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .strokeBorder(foreground.opacity(0.12), lineWidth: 0.5)
+        GeometryReader { geo in
+            ZStack {
+                background.ignoresSafeArea()
+                // 演示布局：封面墙只占上部约三分之二，向下渐隐到背景色；
+                // 动画页没有 App 图标（图标只在系统静态启动图上）。
+                SplashCoverWall(coverURLs: coverURLs, colorScheme: colorScheme)
+                    .frame(width: geo.size.width, height: geo.size.height * 0.72)
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black, location: 0),
+                                .init(color: .black, location: 0.68),
+                                .init(color: .clear, location: 1),
+                            ],
+                            startPoint: .top, endPoint: .bottom)
                     )
-                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.4 : 0.15), radius: 10, y: 4)
-                    .accessibilityHidden(true)
-                Text("Heartbeat")
-                    .font(.system(size: 42, weight: .bold))
-                    .foregroundStyle(foreground)
-                    .padding(.top, 18)
-                SplashNeonButton(title: isLoggedIn ? "音乐" : "登陆", colorScheme: colorScheme) {
-                    if isLoggedIn { onEnter() } else { showLoginList = true }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .ignoresSafeArea()
+                VStack(spacing: 0) {
+                    Spacer()
+                    Text("Heartbeat")
+                        .font(.system(size: 42, weight: .bold))
+                        .foregroundStyle(foreground)
+                    SplashNeonButton(title: isLoggedIn ? "音乐" : "登陆", colorScheme: colorScheme) {
+                        if isLoggedIn { onEnter() } else { showLoginList = true }
+                    }
+                    .padding(.top, 20)
                 }
-                .padding(.top, 22)
+                .padding(.bottom, geo.size.height * 0.13)
+                .opacity(appeared ? 1 : 0)
+                .offset(y: appeared ? 0 : 14)
             }
-            .opacity(appeared ? 1 : 0)
-            .offset(y: appeared ? 0 : 14)
         }
         .onAppear {
             withAnimation(.spring(response: 0.8, dampingFraction: 0.85)) { appeared = true }
@@ -191,13 +192,35 @@ private struct SplashCoverWall: View {
     let coverURLs: [URL]
     let colorScheme: ColorScheme
 
-    // 参考实现参数：pitchX 150、行交错 57、倾斜 -0.165 rad、
-    // 漂移 600pt/22s、扫光周期 5.5s。封面是方图，pitchY 相应收紧。
-    private let pitchX: CGFloat = 150
-    private let pitchY: CGFloat = 172
-    private let cardSize: CGFloat = 138
-    private let rowCount = 6
-    private let cardsPerRow = 8
+    // 参考实现参数按演示画布等比缩放：演示 pitchX 150、行交错 57、
+    // 倾斜 -0.165 rad、漂移 600pt/22s、扫光周期 5.5s。真机按屏宽
+    // 算 pitch，保证一排约 3.5–4 张可见（演示密度），而不是固定
+    // 150pt 在手机上只剩约 2 张巨型封面。
+    private struct Metrics {
+        let pitchX: CGFloat
+        let pitchY: CGFloat
+        let cardSize: CGFloat
+        let stagger: CGFloat
+        let rowCount: Int
+        let cardsPerRow: Int
+        let scale: CGFloat
+    }
+
+    private func metrics(for size: CGSize) -> Metrics {
+        let scale: CGFloat = 1.16
+        let pitchX = min(108, max(78, size.width / 4.55))
+        let pitchY = pitchX * 1.15
+        let visibleWidth = size.width / scale
+        let visibleHeight = size.height / scale
+        return Metrics(
+            pitchX: pitchX,
+            pitchY: pitchY,
+            cardSize: pitchX - 10,
+            stagger: pitchX * 57 / 150,
+            rowCount: max(6, Int(ceil(visibleHeight / pitchY)) + 1),
+            cardsPerRow: max(5, Int(ceil(visibleWidth / pitchX)) + 1),
+            scale: scale)
+    }
 
     @State private var start = Date()
     @State private var dragBase: CGFloat = 0
@@ -247,60 +270,60 @@ private struct SplashCoverWall: View {
 
     @ViewBuilder
     private func wall(size: CGSize, time t: TimeInterval, now: Date) -> some View {
-        let drift = CGFloat(t.truncatingRemainder(dividingBy: 22) / 22) * 600
+        let m = metrics(for: size)
+        // 漂移速度同参考（600pt/22s），连续累计后按行周期取模，无缝循环。
+        let drift = CGFloat(t) * 600 / 22
         let drag = dragOffset(now: now)
-        let cycle = pitchX * CGFloat(cardsPerRow)
+        let cycle = m.pitchX * CGFloat(m.cardsPerRow)
         ZStack {
-            VStack(spacing: pitchY - cardSize) {
-                ForEach(0..<rowCount, id: \.self) { row in
-                    rowView(row: row, drift: drift, drag: drag, cycle: cycle)
+            VStack(spacing: m.pitchY - m.cardSize) {
+                ForEach(0..<m.rowCount, id: \.self) { row in
+                    rowView(row: row, metrics: m, drift: drift, drag: drag, cycle: cycle)
                 }
             }
             .rotationEffect(.radians(-0.165))
-            .scaleEffect(1.3)
+            .scaleEffect(m.scale)
             sweep(size: size, time: t)
         }
         .frame(width: size.width, height: size.height)
-        .mask(
-            LinearGradient(colors: [.clear, .black, .black, .clear],
-                           startPoint: .top, endPoint: .bottom)
-        )
+        .clipped()
     }
 
-    private func rowView(row: Int, drift: CGFloat, drag: CGFloat, cycle: CGFloat) -> some View {
+    private func rowView(row: Int, metrics m: Metrics, drift: CGFloat, drag: CGFloat, cycle: CGFloat) -> some View {
         let direction: CGFloat = row % 2 == 0 ? 1 : -1
-        var offset = direction * drift + drag + CGFloat(row) * 57
+        var offset = direction * drift + drag + CGFloat(row) * m.stagger
         offset = offset.truncatingRemainder(dividingBy: cycle)
         if offset > 0 { offset -= cycle }
-        return HStack(spacing: pitchX - cardSize) {
-            ForEach(0..<(cardsPerRow * 2), id: \.self) { col in
-                coverCard(index: row * cardsPerRow + (col % cardsPerRow))
+        return HStack(spacing: m.pitchX - m.cardSize) {
+            ForEach(0..<(m.cardsPerRow * 2), id: \.self) { col in
+                coverCard(index: row * m.cardsPerRow + (col % m.cardsPerRow), size: m.cardSize)
             }
         }
         .offset(x: offset)
-        .frame(height: cardSize)
+        .frame(height: m.cardSize)
     }
 
     @ViewBuilder
-    private func coverCard(index: Int) -> some View {
+    private func coverCard(index: Int, size: CGFloat) -> some View {
         let url = coverURLs.isEmpty ? nil : coverURLs[index % coverURLs.count]
+        let radius = max(10, size * 0.15)
         CachedAsyncImage(url: url, animated: false) {
             // 内置兜底：渐变 + 音符，封面没拉到时也不白屏。
             ZStack {
                 LinearGradient(colors: Self.placeholderColors[index % Self.placeholderColors.count],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
                 Image(systemName: "music.note")
-                    .font(.system(size: 40, weight: .semibold))
+                    .font(.system(size: size * 0.32, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.85))
             }
         }
-        .frame(width: cardSize, height: cardSize)
-        .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 21, style: .continuous)
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .strokeBorder(.white.opacity(colorScheme == .dark ? 0.14 : 0.35), lineWidth: 0.5)
         )
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.18), radius: 12, y: 6)
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.18), radius: 8, y: 4)
     }
 
     /// 扫光：5.5s 一周期，斜向光带扫过整墙（参考实现的 sweep）。
@@ -346,16 +369,25 @@ private struct SplashNeonButton: View {
                 Text(title)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(foreground)
-                    .padding(.horizontal, 34)
-                    .padding(.vertical, 13)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 10)
+                    .frame(minWidth: 84, minHeight: 40)
                     .background(
-                        Capsule().fill((colorScheme == .dark ? Color.white : Color.black).opacity(0.06))
+                        Capsule().fill((colorScheme == .dark ? Color.white : Color.black)
+                            .opacity(colorScheme == .dark ? 0.10 : 0.05))
                     )
                     .overlay(
-                        Capsule().strokeBorder(glow.opacity(0.35 + 0.45 * breathe), lineWidth: 1.2)
+                        Capsule().strokeBorder(glow.opacity(0.65 + 0.35 * breathe), lineWidth: 1.4)
                     )
-                    .shadow(color: glow.opacity(0.18 + 0.30 * breathe),
-                            radius: CGFloat(6 + 12 * breathe), y: 0)
+                    .overlay(
+                        Capsule()
+                            .stroke(glow.opacity(0.35 + 0.35 * breathe), lineWidth: 2)
+                            .blur(radius: CGFloat(6 + 5 * breathe))
+                    )
+                    .shadow(color: glow.opacity(0.45 + 0.35 * breathe),
+                            radius: CGFloat(10 + 10 * breathe), y: 0)
+                    .shadow(color: glow.opacity(0.35 + 0.30 * breathe),
+                            radius: CGFloat(4 + 6 * breathe), y: 0)
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
