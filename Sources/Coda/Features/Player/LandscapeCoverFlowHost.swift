@@ -208,6 +208,11 @@ struct LandscapeCoverFlowHost: View {
     /// it on its own (see `syncSelectionToCurrentTrack`): the host
     /// never tells it where to go, it only reports what is playing.
     let currentTrackID: Int?
+    /// Whether playback is running, for the centred cover's corner
+    /// button: on the playing song it mirrors the bottom row
+    /// (pause while playing, play while paused) instead of always
+    /// showing play.
+    let isPlaying: Bool
     let currentArtworkImage: PlatformImage?
     /// Track id the currentArtworkImage was actually loaded for. The
     /// parent loads artwork asynchronously, so currentArtworkImage can
@@ -225,6 +230,11 @@ struct LandscapeCoverFlowHost: View {
     /// the host plays exactly this track instead of re-deriving it
     /// from an index.
     var onCenterTap: (Track) -> Void = { _ in }
+    /// Pause/resume, for the centred cover's corner button when the
+    /// centred cover is the playing song. Tapping the cover itself
+    /// still goes through `onCenterTap`; only the corner button
+    /// toggles, like the bottom row's play/pause.
+    var onTogglePlayPause: () -> Void = {}
     /// The carousel's centred track, published to the host whenever the
     /// selection resolves — by drag, settle, tap, track change or queue
     /// change. Carries the Track itself, resolved against the carousel's
@@ -256,18 +266,22 @@ struct LandscapeCoverFlowHost: View {
     init(
         tracks: [Track],
         currentTrackID: Int?,
+        isPlaying: Bool = false,
         currentArtworkImage: PlatformImage?,
         currentArtworkTrackID: Int?,
         floorScheme: ColorScheme,
         onCenterTap: @escaping (Track) -> Void = { _ in },
+        onTogglePlayPause: @escaping () -> Void = {},
         onSelectedTrackChange: @escaping (Track) -> Void = { _ in }
     ) {
         self.tracks = tracks
         self.currentTrackID = currentTrackID
+        self.isPlaying = isPlaying
         self.currentArtworkImage = currentArtworkImage
         self.currentArtworkTrackID = currentArtworkTrackID
         self.floorScheme = floorScheme
         self.onCenterTap = onCenterTap
+        self.onTogglePlayPause = onTogglePlayPause
         self.onSelectedTrackChange = onSelectedTrackChange
         // Start centred on the playing track, resolved by id against
         // this snapshot — never on a number handed in from outside,
@@ -304,9 +318,11 @@ struct LandscapeCoverFlowHost: View {
                     LandscapeCoverFlowStage(position: position, tracks: tracks, geometry: geometry,
                                            motion: motion, floor: floor,
                                            currentTrackID: currentTrackID,
+                                           isPlaying: isPlaying,
                                            currentArtworkImage: currentArtworkImage,
                                            currentArtworkTrackID: currentArtworkTrackID,
-                                           onTap: tap)
+                                           onTap: tap,
+                                           onTogglePlayPause: onTogglePlayPause)
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
@@ -606,9 +622,10 @@ struct LandscapeCoverFlowHost: View {
 // MARK: - LandscapeCoverFlowStage (Coda's CoverFlowStage)
 
 /// What the row shows this frame. Coda's `CoverFlowStage`, without the
-/// caption and the corner play button (the player page has both elsewhere):
-/// each visible cover is turned by the geometry, dimmed by distance and
-/// stacked by it.
+/// caption (the page has it elsewhere): each visible cover is turned by
+/// the geometry, dimmed by distance and stacked by it. The centred
+/// cover carries Coda's corner play button, which mirrors the bottom
+/// row when the centred cover is the playing song.
 private struct LandscapeCoverFlowStage: View, Animatable {
     var position: CGFloat
     let tracks: [Track]
@@ -616,12 +633,16 @@ private struct LandscapeCoverFlowStage: View, Animatable {
     let motion: LandscapeCoverFlowMotion
     let floor: CGFloat
     let currentTrackID: Int?
+    let isPlaying: Bool
     let currentArtworkImage: PlatformImage?
     let currentArtworkTrackID: Int?
     /// Tap on a cover, carrying the rendered cover's own track
     /// alongside its index: the track is the cover under the finger
     /// (see `tap`), the index is where that cover sits in `tracks`.
     let onTap: (Int, Track) -> Void
+    /// Pause/resume from the centred cover's corner button when that
+    /// cover is the playing song.
+    let onTogglePlayPause: () -> Void
 
     var animatableData: CGFloat {
         get { position }
@@ -642,12 +663,24 @@ private struct LandscapeCoverFlowStage: View, Animatable {
                                        currentArtworkTrackID: currentArtworkTrackID)
                     .overlay(Color(white: floor).opacity(geometry.dimming(distance)).allowsHitTesting(false))
                     // Coda's corner play button: only on the centred cover,
-                    // top-right of its face. Tapping it plays that song
-                    // (the same as tapping the centre cover itself).
+                    // top-right of its face. On any other song it plays
+                    // that song (the same as tapping the centre cover
+                    // itself); on the playing song it mirrors the bottom
+                    // row — pause while playing, play while paused — so
+                    // it never reads as "not playing" on the song that
+                    // is.
                     .overlay(alignment: .topTrailing) {
                         if abs(distance) < 0.5 {
-                            Button { onTap(entry.index, entry.track) } label: {
-                                Image(systemName: "play.fill")
+                            let isCurrentTrack = entry.track.id == currentTrackID
+                            let showsPause = isCurrentTrack && isPlaying
+                            Button {
+                                if isCurrentTrack {
+                                    onTogglePlayPause()
+                                } else {
+                                    onTap(entry.index, entry.track)
+                                }
+                            } label: {
+                                Image(systemName: showsPause ? "pause.fill" : "play.fill")
                                     .font(.system(size: 20, weight: .semibold))
                                     .foregroundStyle(.white)
                                     .frame(width: 44, height: 44)
@@ -655,6 +688,7 @@ private struct LandscapeCoverFlowStage: View, Animatable {
                             }
                             .buttonStyle(.plain)
                             .padding(10)
+                            .accessibilityLabel(showsPause ? "暂停" : "播放")
                         }
                     }
                     // Touches go through the turn as well, so overlapping covers take their own. (Coda)
@@ -1554,8 +1588,9 @@ struct LandscapeSongCoverFlowPage: View {
     let title: String
     /// The list's songs, in list order.
     let tracks: [Track]
-    /// Play the list from this song (centre-cover tap and the corner
-    /// play button both call it).
+    /// Play the list from this song (centre-cover tap calls it; the
+    /// corner button calls it too unless the centred cover is the
+    /// playing song, where it pauses/resumes instead).
     var onPlayTrack: (Track) -> Void = { _ in }
     /// The bottom-row item for this page, if one represents it (nil for
     /// playlist / album detail: no tab or section owns them).
@@ -1575,6 +1610,10 @@ struct LandscapeSongCoverFlowPage: View {
     /// springs the row back to that old song after the user tapped a
     /// new one.
     @State private var currentTrackID: Int? = PlayerService.shared.currentTrack?.id
+    /// Play/pause state for the centred cover's corner button, kept
+    /// the same deduplicated way as `currentTrackID` above: it only
+    /// changes on play/pause, never on progress ticks.
+    @State private var isPlaying: Bool = PlayerService.shared.isPlaying
     private let player = PlayerService.shared
 
     var body: some View {
@@ -1593,6 +1632,9 @@ struct LandscapeSongCoverFlowPage: View {
         .onReceive(player.$currentTrack.map { $0?.id }.removeDuplicates()) { id in
             currentTrackID = id
         }
+        .onReceive(player.$isPlaying.removeDuplicates()) { playing in
+            isPlaying = playing
+        }
     }
 
     private func content(size: CGSize, safeAreaLeading: CGFloat) -> some View {
@@ -1609,12 +1651,14 @@ struct LandscapeSongCoverFlowPage: View {
             LandscapeCoverFlowHost(
                 tracks: tracks,
                 currentTrackID: currentTrackID,
+                isPlaying: isPlaying,
                 currentArtworkImage: nil,
                 currentArtworkTrackID: nil,
                 // The page is always black, so the floor shading is
                 // dark too, whatever the system appearance is.
                 floorScheme: .dark,
                 onCenterTap: onPlayTrack,
+                onTogglePlayPause: player.togglePlayPause,
                 onSelectedTrackChange: { track in browsedTrack = track }
             )
             .frame(width: flowSize.width, height: flowSize.height)
