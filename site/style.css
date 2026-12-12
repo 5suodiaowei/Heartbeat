@@ -395,3 +395,23 @@ code {
   .live-phones { gap: 10px; }
 }
 
+
+/* ===== 与 README 一致的板块排版 ===== */
+.section-alt { background: var(--bg-alt); }
+.gallery-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 900px; margin: 0 auto; }
+.gallery-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.gallery-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 720px; margin: 0 auto; }
+.wide-shot { margin: 0; }
+.wide-shot img { width: 100%; max-width: 960px; margin: 0 auto; filter: drop-shadow(0 20px 36px rgba(0, 0, 0, 0.25)); }
+.install-single { grid-template-columns: minmax(0, 1fr); max-width: 640px; margin: 0 auto; }
+.install-card > p { color: var(--muted); margin: 0 0 24px; }
+
+/* 首屏只留 iPad + iPhone */
+.hero-visual { aspect-ratio: 1060 / 814; }
+.hero-pad { right: auto; left: 0; width: 82%; }
+.hero-phone { right: 0; width: 27%; }
+
+@media (max-width: 600px) {
+  .gallery-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .gallery-3, .gallery-2 { gap: 16px 10px; }
+}
