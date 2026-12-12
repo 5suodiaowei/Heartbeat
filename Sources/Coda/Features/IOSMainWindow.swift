@@ -785,6 +785,9 @@ public struct IOSMainWindow: View {
     /// `LandscapeCoverFlowHost.swift`).
 
     @State private var showLogin = false
+    /// 冷启动开屏封面墙：每次冷启动显示，点「音乐」后淡出；
+    /// @State 随进程存活，从后台切回不重播。
+    @State private var splashDismissed = false
     @State private var homePath: [Destination] = []
     @State private var searchPath: [Destination] = []
     @State private var libraryPath: [Destination] = []
@@ -836,6 +839,15 @@ public struct IOSMainWindow: View {
                     .environmentObject(toasts)
             }
             .modifier(FirstLaunchOnboarding())
+            .overlay {
+                if !splashDismissed {
+                    SplashCoverWallView {
+                        withAnimation(.easeOut(duration: 0.35)) { splashDismissed = true }
+                    }
+                    .environmentObject(account)
+                    .transition(.opacity)
+                }
+            }
             .overlay(alignment: .top) {
                 VStack(spacing: 8) {
                     if !player.showNowPlaying, let toast = toasts.current {

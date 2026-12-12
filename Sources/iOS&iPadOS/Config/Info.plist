@@ -12,8 +12,16 @@
          devices (e.g. iPhone 15 Pro Max) fell back to letterboxed
          compatibility mode (#71). The generation setting is removed in
          Shared.xcconfig in favour of this flat, correct declaration. -->
+    <!-- 开屏封面墙的静态帧：图标 + 「Heartbeat」居中（LaunchLogo 图片集，
+         深浅色两版），底色 LaunchBackground（浅色白、深色黑），与打开后
+         第一屏的封面墙同底色，接缝尽量不可见。 -->
     <key>UILaunchScreen</key>
-    <dict/>
+    <dict>
+        <key>UIColorName</key>
+        <string>LaunchBackground</string>
+        <key>UIImageName</key>
+        <string>LaunchLogo</string>
+    </dict>
     <key>UIBackgroundModes</key>
     <array>
         <string>audio</string>

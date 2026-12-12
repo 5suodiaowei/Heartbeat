@@ -29,6 +29,7 @@
 | [NeteaseCloudMusicApiEnhanced/api-enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) | `984cc02` | MIT | `NeteasePlaybackLog.swift`（NCBL 听歌记录上报） | [NeteasePlaybackLog.md](NeteasePlaybackLog.md) |
 | [lucide-icons/lucide](https://github.com/lucide-icons/lucide) | — | ISC | 播放器、歌词、收藏等按钮图标 | [Lucide.md](Lucide.md) |
 | [eujinco/ripple-image-transition](https://github.com/eujinco/ripple-image-transition) | `main`（2026-12-11 读取） | MIT | 切歌封面水波纹过渡：`Features/Player/RippleCoverTransition.swift`（iOS 16 用 MetalKit 重写渲染，原 shader 数学与参数不变） | [RippleImageTransition.md](RippleImageTransition.md) |
+| [komako-workshop/stringers](https://github.com/komako-workshop/stringers) | `living-posters-carousel.swift`（2026-12-12 读取） | MIT | 开屏封面墙：`Features/Pages/SplashCoverWallView.swift`（真实封面换程序海报，倾斜/漂移/扫光/惯性参数保留） | [StringersLivingPosters.md](StringersLivingPosters.md) |
 
 ## 3. 依赖包与运行时下载资源
 
