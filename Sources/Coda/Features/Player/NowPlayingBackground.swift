@@ -37,8 +37,35 @@ struct NowPlayingBackground: View {
     /// window is centred on the anchor (a face, the most salient
     /// region, or the centre) instead of always centre-cropping, so
     /// a face at the edge of the cover stays in frame.
+    ///
+    /// The background itself is static; only the song-change switch
+    /// animates. On a switch the outgoing cover stays as an opaque
+    /// layer underneath (`previousBlurredArtwork`) while the new
+    /// cover fades in over it, so the background dissolves instead
+    /// of jumping — the same switch the flowing-light background
+    /// makes in its shader. `blurredArtworkOpacity` is the incoming
+    /// layer's opacity; it is 1 whenever no dissolve is in flight.
     @State private var blurredArtwork: PlatformImage?
     @State private var blurredAnchor = ArtworkFraming.Detection.center
+    @State private var blurredArtworkURL: URL?
+    @State private var previousBlurredArtwork: PlatformImage?
+    @State private var previousBlurredAnchor = ArtworkFraming.Detection.center
+    @State private var blurredArtworkOpacity: Double = 1
+    /// Bumped whenever a dissolve starts or is superseded, so the
+    /// deferred animation/cleanup of an older switch can tell it is
+    /// stale and do nothing.
+    @State private var blurredTransitionID = 0
+    /// When the in-flight dissolve finishes; a new cover arriving
+    /// before then retargets the dissolve instead of restarting it.
+    @State private var blurredTransitionEndsAt: CFTimeInterval = 0
+    /// Whether the blurred style was already on screen at the last
+    /// load, so entering the style (which has its own 0.55s switch
+    /// animation) does not also start a dissolve.
+    @State private var blurredStyleActive = false
+
+    /// Song-change dissolve duration, matching the flowing-light
+    /// background's 0.6s blend.
+    private static let blurredCrossfadeDuration: TimeInterval = 0.6
 
     init(
         artworkURL: URL?,
@@ -107,51 +134,30 @@ struct NowPlayingBackground: View {
     private func blurredArtworkBackground(
         in size: CGSize
     ) -> some View {
-        if let blurredArtwork {
-            // Face/saliency-aware framing, matching the lock screen:
-            // both windows are centred on the same anchor (a face,
-            // the most salient region, or the centre), so the subject
-            // is framed identically on both. The lock-screen video is
-            // 3:4, so its window is 75% of the cover wide and shows
-            // the whole person; the old code cropped the player
-            // background to the tall phone screen (~0.46), which kept
-            // only a 46% slice and cut the person in half. A 3:4
-            // window cannot fill a tall screen, so the player lays
-            // it over a full-screen backdrop: the backdrop is the
-            // view-aspect crop (fills the screen, same as before),
-            // the foreground is the 3:4 window fitted to the view
-            // width and centred vertically. Both layers get the same
-            // blur, saturation, vignette and legibility gradient
-            // below, so the seam between them stays invisible.
-            let viewCrop = ArtworkFraming.cropRect(
-                imageSize: blurredArtwork.size,
-                targetAspect: size.width / max(size.height, 1),
-                detection: blurredAnchor
-            )
-            let lockCrop = ArtworkFraming.cropRect(
-                imageSize: blurredArtwork.size,
-                targetAspect: 3.0 / 4.0,
-                detection: blurredAnchor
-            )
+        if blurredArtwork != nil || previousBlurredArtwork != nil {
+            // During a song-change dissolve the outgoing cover sits
+            // opaque underneath and the new cover fades in over it,
+            // so the composite is a true crossfade with no dip
+            // toward the black behind. The vignette and legibility
+            // gradient overlay the composite once, not each layer,
+            // so the dissolve does not darken midway.
             ZStack {
-                croppedArtworkImage(
-                    blurredArtwork, crop: viewCrop, in: size
-                )
-                croppedArtworkImage(
-                    blurredArtwork, crop: lockCrop, in: size,
-                    fitWidth: true
-                )
-            }
-            .blur(
-                radius:
-                    CGFloat(
-                        settings
-                            .playerBackgroundBlur
+                if let previousBlurredArtwork {
+                    blurredArtworkLayer(
+                        previousBlurredArtwork,
+                        anchor: previousBlurredAnchor,
+                        in: size
                     )
-            )
-            .saturation(
-                effectiveSaturation
-            )
+                }
+                if let blurredArtwork {
+                    blurredArtworkLayer(
+                        blurredArtwork,
+                        anchor: blurredAnchor,
+                        in: size
+                    )
+                    .opacity(blurredArtworkOpacity)
+                }
+            }
             .overlay {
                 RadialGradient(
                     gradient: Gradient(stops: [
@@ -177,6 +183,61 @@ struct NowPlayingBackground: View {
                 )
             }
         }
+    }
+
+    /// One static blurred-cover layer: the face/saliency-framed
+    /// dual crop with the blur and saturation settings applied.
+    /// Each dissolve layer is blurred on its own, so what fades is
+    /// the finished background, exactly as it looks at rest.
+    private func blurredArtworkLayer(
+        _ image: PlatformImage,
+        anchor: ArtworkFraming.Detection,
+        in size: CGSize
+    ) -> some View {
+        // Face/saliency-aware framing, matching the lock screen:
+        // both windows are centred on the same anchor (a face,
+        // the most salient region, or the centre), so the subject
+        // is framed identically on both. The lock-screen video is
+        // 3:4, so its window is 75% of the cover wide and shows
+        // the whole person; the old code cropped the player
+        // background to the tall phone screen (~0.46), which kept
+        // only a 46% slice and cut the person in half. A 3:4
+        // window cannot fill a tall screen, so the player lays
+        // it over a full-screen backdrop: the backdrop is the
+        // view-aspect crop (fills the screen, same as before),
+        // the foreground is the 3:4 window fitted to the view
+        // width and centred vertically. Both layers get the same
+        // blur and saturation below, so the seam between them
+        // stays invisible.
+        let viewCrop = ArtworkFraming.cropRect(
+            imageSize: image.size,
+            targetAspect: size.width / max(size.height, 1),
+            detection: anchor
+        )
+        let lockCrop = ArtworkFraming.cropRect(
+            imageSize: image.size,
+            targetAspect: 3.0 / 4.0,
+            detection: anchor
+        )
+        return ZStack {
+            croppedArtworkImage(
+                image, crop: viewCrop, in: size
+            )
+            croppedArtworkImage(
+                image, crop: lockCrop, in: size,
+                fitWidth: true
+            )
+        }
+        .blur(
+            radius:
+                CGFloat(
+                    settings
+                        .playerBackgroundBlur
+                )
+        )
+        .saturation(
+            effectiveSaturation
+        )
     }
 
     /// Renders `crop` of the cover into `size`. By default the crop
@@ -292,25 +353,138 @@ struct NowPlayingBackground: View {
     private func loadBlurredArtwork() async {
         guard settings.playerBackgroundStyle
             == .blurredArtwork else {
+            blurredStyleActive = false
             return
         }
+        // Entering the style already animates via the 0.55s style
+        // switch, so the first cover installed after entering goes
+        // in directly; only song changes while the style is on
+        // screen dissolve.
+        let enteringStyle = !blurredStyleActive
+        blurredStyleActive = true
         guard let artworkURL else {
-            blurredArtwork = nil
-            blurredAnchor = .center
+            clearBlurredArtwork()
+            return
+        }
+        // Same cover as the one already showing (same album): no
+        // switch, no dissolve; just make sure the framing anchor
+        // is up to date.
+        if blurredArtworkURL == artworkURL,
+           let existing = blurredArtwork {
+            await updateBlurredAnchor(for: existing, artworkURL: artworkURL)
             return
         }
         guard let image = await ImageCache.shared.image(for: artworkURL) else {
             if !Task.isCancelled {
-                blurredArtwork = nil
-                blurredAnchor = .center
+                clearBlurredArtwork()
             }
             return
         }
         guard !Task.isCancelled else { return }
-        // 先把图放出来，跟封面同时出现；人脸取景检测在后台跑，
-        // 好了再更新裁剪锚点（模糊背景下这点位移看不出来）。
+        installBlurredArtwork(
+            image,
+            artworkURL: artworkURL,
+            // Frozen (a menu is open over the background): switch
+            // directly so the menu's live blur is not recomputed
+            // for every frame of a dissolve.
+            animated: !enteringStyle && !accessibilityReduceMotion && !frozen
+        )
+        await updateBlurredAnchor(for: image, artworkURL: artworkURL)
+    }
+
+    /// Puts a newly loaded cover on screen. Animated installs keep
+    /// the outgoing cover opaque underneath and fade the new one
+    /// in over 0.6s; the first cover, entering the style, and
+    /// reduced motion install directly. The previous cover stays
+    /// visible until the new one has loaded (the caller only
+    /// installs after the load), so a song change never flashes
+    /// to black while the cover loads.
+    private func installBlurredArtwork(
+        _ image: PlatformImage,
+        artworkURL: URL,
+        animated: Bool
+    ) {
+        let now = CACurrentMediaTime()
+        guard animated, let outgoing = blurredArtwork else {
+            // Direct install; also cancels any dissolve still in
+            // flight so its deferred steps do nothing.
+            blurredTransitionID += 1
+            previousBlurredArtwork = nil
+            previousBlurredAnchor = .center
+            blurredArtwork = image
+            blurredAnchor = .center
+            blurredArtworkURL = artworkURL
+            blurredArtworkOpacity = 1
+            blurredTransitionEndsAt = 0
+            return
+        }
+        if previousBlurredArtwork != nil,
+           now < blurredTransitionEndsAt {
+            // Rapid skip mid-dissolve: keep the outgoing layer and
+            // the running fade, retarget the incoming layer at the
+            // newest cover. The screen never jumps back to the old
+            // song's colour, no extra layers stack up, and the
+            // already-scheduled cleanup still removes the outgoing
+            // layer when the fade ends.
+            blurredArtwork = image
+            blurredAnchor = .center
+            blurredArtworkURL = artworkURL
+            return
+        }
+        previousBlurredArtwork = outgoing
+        previousBlurredAnchor = blurredAnchor
         blurredArtwork = image
         blurredAnchor = .center
+        blurredArtworkURL = artworkURL
+        blurredArtworkOpacity = 0
+        blurredTransitionID += 1
+        let transitionID = blurredTransitionID
+        blurredTransitionEndsAt = now + Self.blurredCrossfadeDuration
+        // Start the fade on the next main-loop turn, once the
+        // incoming layer has committed at opacity 0; animating in
+        // the same turn would coalesce with the reset and not fade.
+        DispatchQueue.main.async {
+            guard transitionID == blurredTransitionID else { return }
+            withAnimation(
+                .easeInOut(duration: Self.blurredCrossfadeDuration)
+            ) {
+                blurredArtworkOpacity = 1
+            }
+        }
+        // Drop the outgoing layer once the fade is done. It is
+        // fully covered by then, so removing it changes nothing
+        // on screen; the generation check keeps a superseded
+        // switch's cleanup from removing a newer layer.
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + Self.blurredCrossfadeDuration + 0.1
+        ) {
+            guard transitionID == blurredTransitionID else { return }
+            previousBlurredArtwork = nil
+            previousBlurredAnchor = .center
+        }
+    }
+
+    /// No cover to show (none, or the load failed): clear both
+    /// layers so the previous song's background is not left up.
+    private func clearBlurredArtwork() {
+        blurredTransitionID += 1
+        blurredArtwork = nil
+        blurredAnchor = .center
+        blurredArtworkURL = nil
+        previousBlurredArtwork = nil
+        previousBlurredAnchor = .center
+        blurredArtworkOpacity = 1
+        blurredTransitionEndsAt = 0
+    }
+
+    /// Runs the face/saliency framing analysis for a cover already
+    /// on screen and applies the anchor when it lands. The cover
+    /// shows centre-cropped meanwhile; under the blur the anchor
+    /// shift is invisible.
+    private func updateBlurredAnchor(
+        for image: PlatformImage,
+        artworkURL: URL
+    ) async {
         guard let cgImage = image.cgImageRef else { return }
         let anchor = await Task.detached {
             if let cached = ArtworkFramingDedup.detection(matching: cgImage) {
@@ -320,7 +494,9 @@ struct NowPlayingBackground: View {
             ArtworkFramingDedup.store(detection, for: cgImage)
             return detection
         }.value
-        guard !Task.isCancelled, self.artworkURL == artworkURL else { return }
+        guard !Task.isCancelled,
+              self.artworkURL == artworkURL,
+              blurredArtworkURL == artworkURL else { return }
         blurredAnchor = anchor
     }
 
