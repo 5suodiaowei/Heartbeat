@@ -302,13 +302,13 @@ struct SearchView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            searchRoot(size: proxy.size, safeAreaLeading: proxy.safeAreaInsets.leading)
+            searchRoot(size: proxy.size, safeAreaInsets: proxy.safeAreaInsets)
         }
     }
 
     /// The page root, sized so the iPhone-landscape gate can be read
     /// from the real layout size (same gate as the 3D pages).
-    private func searchRoot(size: CGSize, safeAreaLeading: CGFloat) -> some View {
+    private func searchRoot(size: CGSize, safeAreaInsets: EdgeInsets) -> some View {
         let isLandscapePhone = phoneLayout.isEnabled && size.width >= 600 && size.height <= size.width
         return searchContent
             // iPhone landscape only: the shared bottom row sits in its
@@ -320,7 +320,7 @@ struct SearchView: View {
                     #if os(iOS)
                     LandscapeCoverFlowBottomRow(
                         selected: .search,
-                        horizontalPadding: max(LandscapeCoverFlowBottomRow.minimumHorizontalPadding, safeAreaLeading)
+                        container: .safeArea(leading: safeAreaInsets.leading, bottom: safeAreaInsets.bottom)
                     )
                     #endif
                 }

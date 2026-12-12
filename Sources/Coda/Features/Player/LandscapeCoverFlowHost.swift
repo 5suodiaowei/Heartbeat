@@ -1391,27 +1391,74 @@ struct LandscapeCoverFlowBottomRow: View {
     }
 
     /// One set of numbers for the row on every page, measured from
-    /// Coda's reference shot (1290×595, "每日 30 首"): 44pt icons,
-    /// 8pt gaps inside a group, 24pt between the groups, 10pt below
-    /// the row. The pill fills the middle slot, so the gaps never
-    /// change with the playing song's title length — that is what
-    /// made the row read as three loose clusters before (the pill
-    /// capped at 360pt and the gaps ballooned to ~95pt).
+    /// Coda's reference shots (home and 3D playlist, same row in
+    /// both): 44pt icons, 8pt gaps inside a group, 10pt between a
+    /// group and the pill, 10pt below the row, and an outer margin
+    /// equal to the landscape side safe area (~59pt on this phone).
+    /// The pill fills the middle slot, so the gaps never change with
+    /// the playing song's title length.
     static let iconSize: CGFloat = 44
     static let iconSpacing: CGFloat = 8
-    static let groupSpacing: CGFloat = 24
+    static let groupSpacing: CGFloat = 10
     static let bottomPadding: CGFloat = 10
-    /// Smallest allowed side padding, for phones with no side safe
-    /// area. Callers pass `max(minimumHorizontalPadding,
-    /// safeAreaInsets.leading)` so the row sits inside the landscape
-    /// side safe area (~59pt on this phone; Coda's outer margin is
-    /// ~62pt) instead of hard-coding 16pt and ignoring it.
+    /// Smallest allowed outer margin, for phones with no side safe
+    /// area.
     static let minimumHorizontalPadding: CGFloat = 16
 
+    /// Where the row is being laid out. The row must land in exactly
+    /// the same place on every page, but its containers differ: the
+    /// tab roots (home / search / library) lay it out inside the
+    /// system safe area, while the 3D pages lay it out full-screen
+    /// (`.ignoresSafeArea()`). Handing both the same padding is what
+    /// made the row differ per page — the tab roots counted the side
+    /// safe area twice (59pt container inset + 59pt padding, icons
+    /// ~118pt from the edge, pill squeezed) and the 3D song pages
+    /// counted it not at all (their GeometryReader ignores the safe
+    /// area, so its `safeAreaInsets.leading` reads 0 and the padding
+    /// fell back to the 16pt minimum, icons hard against the edges).
+    /// So the caller says which container it is, with the safe-area
+    /// insets read from a GeometryReader that does NOT ignore the
+    /// safe area, and the row works out the rest itself.
+    enum Container {
+        /// Inside the safe area (a `safeAreaInset` strip on a tab
+        /// root): the container is already inset by `leading` on the
+        /// sides and `bottom` below, so the row only tops the side
+        /// margin up to the minimum and drops back down by the bottom
+        /// inset, ending where the full-screen row ends.
+        case safeArea(leading: CGFloat, bottom: CGFloat)
+        /// Full-screen (a 3D page): nothing is inset yet, so the row
+        /// applies the whole side margin itself.
+        case fullScreen(leading: CGFloat)
+    }
+
     let selected: Item?
-    /// Side padding for this row, from the caller's GeometryReader
-    /// (`max(minimumHorizontalPadding, safeAreaInsets.leading)`).
-    var horizontalPadding: CGFloat = minimumHorizontalPadding
+    var container: Container = .fullScreen(leading: 0)
+
+    /// Padding to add on each side so the outer margin — container
+    /// inset plus this — is the same on every page: the side safe
+    /// area, or the minimum where there is none.
+    private var horizontalPadding: CGFloat {
+        switch container {
+        case .safeArea(let leading, _):
+            return max(0, Self.minimumHorizontalPadding - leading)
+        case .fullScreen(let leading):
+            return max(Self.minimumHorizontalPadding, leading)
+        }
+    }
+
+    /// How far to drop the row back down inside a safe-area
+    /// container, so its distance from the screen's bottom edge
+    /// matches the full-screen row's instead of sitting a home-
+    /// indicator height higher. Capped so a keyboard-sized bottom
+    /// inset (search) cannot drag the row down with it.
+    private var bottomOffset: CGFloat {
+        switch container {
+        case .safeArea(_, let bottom):
+            return min(bottom, 34)
+        case .fullScreen:
+            return 0
+        }
+    }
 
     @Environment(\.openDestination) private var openDestination
     @Environment(\.switchTab) private var switchTab
@@ -1434,6 +1481,7 @@ struct LandscapeCoverFlowBottomRow: View {
         }
         .padding(.horizontal, horizontalPadding)
         .padding(.bottom, Self.bottomPadding)
+        .offset(y: bottomOffset)
     }
 
     /// A tab icon: always switches (the switch itself pops the current
@@ -1451,9 +1499,11 @@ struct LandscapeCoverFlowBottomRow: View {
         }
     }
 
-    /// A circular bottom-row button, Coda's shape. The selected icon —
-    /// the page on screen — is the app's accent red on a filled dark
-    /// pill; the rest are white on the row's usual dark translucent disc.
+    /// A circular bottom-row button, Coda's shape, surfaced with the
+    /// same floating Liquid Glass as the portrait tab bar (and the
+    /// centre pill) instead of a flat translucent disc. The selected
+    /// icon — the page on screen — is the app's accent red on a
+    /// darker-tinted glass disc; the rest are white.
     private func rowIcon(_ systemName: String, item: Item, action: @escaping () -> Void) -> some View {
         let isSelected = selected == item
         return Button(action: action) {
@@ -1462,16 +1512,16 @@ struct LandscapeCoverFlowBottomRow: View {
                 .foregroundStyle(isSelected ? Theme.accent : .white)
                 .frame(width: Self.iconSize, height: Self.iconSize)
                 .background(
-                    isSelected
-                        ? .black.opacity(0.55)
-                        : .white.opacity(0.12),
+                    isSelected ? Color.black.opacity(0.28) : Color.clear,
                     in: Circle()
                 )
+                .modifier(FloatingGlassSurface(shape: Circle()))
                 .overlay {
                     if isSelected {
                         Circle().stroke(.white.opacity(0.15), lineWidth: 1)
                     }
                 }
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -1528,10 +1578,17 @@ struct LandscapeSongCoverFlowPage: View {
     private let player = PlayerService.shared
 
     var body: some View {
-        GeometryReader { proxy in
-            content(size: proxy.size, safeAreaLeading: proxy.safeAreaInsets.leading)
+        // The outer reader reads the real side safe area for the
+        // bottom row; the inner one ignores it for the full-screen
+        // flow size. Reading `safeAreaInsets` from the ignoring
+        // reader gives 0, which is what left the row's icons hard
+        // against the screen edges on these pages.
+        GeometryReader { safeAreaProxy in
+            GeometryReader { proxy in
+                content(size: proxy.size, safeAreaLeading: safeAreaProxy.safeAreaInsets.leading)
+            }
+            .ignoresSafeArea()
         }
-        .ignoresSafeArea()
         .landscapeCoverFlowPageChrome()
         .onReceive(player.$currentTrack.map { $0?.id }.removeDuplicates()) { id in
             currentTrackID = id
@@ -1563,16 +1620,18 @@ struct LandscapeSongCoverFlowPage: View {
             .frame(width: flowSize.width, height: flowSize.height)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             // Top bar: one circular back button + centred title, at the
-            // very top (padding 8). With the full-screen size the title
-            // text ends well above the covers, and the back button clears
-            // the side covers too.
+            // very top. With the full-screen size the title text ends
+            // well above the covers, and the back button clears the
+            // side covers too. The button carries the same floating
+            // Liquid Glass as the portrait tab bar and the bottom row.
             HStack {
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(.white.opacity(0.12), in: Circle())
+                        .frame(width: 44, height: 44)
+                        .modifier(FloatingGlassSurface(shape: Circle()))
+                        .contentShape(Circle())
                 }
                 Spacer()
                 Text(title)
@@ -1581,10 +1640,10 @@ struct LandscapeSongCoverFlowPage: View {
                     .lineLimit(1)
                 Spacer()
                 // Balance the back button so the title stays centred.
-                Color.clear.frame(width: 36, height: 36)
+                Color.clear.frame(width: 44, height: 44)
             }
-            .padding(.leading, 36)
-            .padding(.trailing, 16)
+            .padding(.leading, 44)
+            .padding(.trailing, 44)
             .padding(.top, 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             // Caption: the browsed song, just below the centre cover.
@@ -1599,13 +1658,13 @@ struct LandscapeSongCoverFlowPage: View {
                     .lineLimit(1)
             }
             .position(x: size.width / 2, y: coverBottom + 12 + 24)
-            // Single bottom row (shared). Its side padding comes from
-            // the landscape safe area (see the row), so it sits where
-            // Coda's sits; the row owns its own padding, the page only
-            // pins it to the bottom.
+            // Single bottom row (shared), laid out full-screen here;
+            // the row turns that into the same outer margin every
+            // other page gets (see `Container`). The page only pins
+            // it to the bottom.
             LandscapeCoverFlowBottomRow(
                 selected: selectedRowItem,
-                horizontalPadding: max(LandscapeCoverFlowBottomRow.minimumHorizontalPadding, safeAreaLeading)
+                container: .fullScreen(leading: safeAreaLeading)
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }

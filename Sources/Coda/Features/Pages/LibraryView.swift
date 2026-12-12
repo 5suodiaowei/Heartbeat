@@ -58,7 +58,7 @@ struct LibraryView: View {
         Group {
             if isPhone {
                 GeometryReader { geometry in
-                    phoneBody(size: geometry.size, safeAreaLeading: geometry.safeAreaInsets.leading)
+                    phoneBody(size: geometry.size, safeAreaInsets: geometry.safeAreaInsets)
                 }
                     .alert("编辑用户名", isPresented: $showNicknameAlert) {
                         TextField("昵称", text: $nicknameDraft)
@@ -312,12 +312,12 @@ struct LibraryView: View {
     }
 
     @ViewBuilder
-    private func phoneBody(size: CGSize, safeAreaLeading: CGFloat) -> some View {
+    private func phoneBody(size: CGSize, safeAreaInsets: EdgeInsets) -> some View {
         #if os(iOS)
         if isLandscapePlaylistFlow(size: size) {
-            landscapePlaylistFlowPage(size: size, safeAreaLeading: safeAreaLeading)
+            landscapePlaylistFlowPage(size: size, safeAreaLeading: safeAreaInsets.leading)
         } else {
-            phonePageLandscape(size: size, safeAreaLeading: safeAreaLeading)
+            phonePageLandscape(size: size, safeAreaInsets: safeAreaInsets)
         }
         #else
         phonePage
@@ -334,14 +334,14 @@ struct LibraryView: View {
     /// NOT hide the shell's mini-player any more — the shell hides its
     /// accessory from its own orientation reading (see `IOSMainWindow`).
     /// The preference below stays, for iPad / Mac.
-    private func phonePageLandscape(size: CGSize, safeAreaLeading: CGFloat) -> some View {
+    private func phonePageLandscape(size: CGSize, safeAreaInsets: EdgeInsets) -> some View {
         let isLandscapePhone = phoneLayout.isEnabled && size.width >= 600 && size.height <= size.width
         return phonePage
             .safeAreaInset(edge: .bottom) {
                 if isLandscapePhone {
                     LandscapeCoverFlowBottomRow(
                         selected: .account,
-                        horizontalPadding: max(LandscapeCoverFlowBottomRow.minimumHorizontalPadding, safeAreaLeading)
+                        container: .safeArea(leading: safeAreaInsets.leading, bottom: safeAreaInsets.bottom)
                     )
                 }
             }
@@ -432,12 +432,12 @@ struct LibraryView: View {
             .position(x: size.width / 2, y: coverBottom + 12 + 24)
             // Single bottom row (shared). The "我的" tab is the selected
             // one here: red icon, and tapping it stays on this page.
-            // Its side padding comes from the landscape safe area (see
-            // the row); the row owns its own padding, the page only
-            // pins it to the bottom.
+            // Laid out full-screen here; the row turns that into the
+            // same outer margin every other page gets (see
+            // `Container`). The page only pins it to the bottom.
             LandscapeCoverFlowBottomRow(
                 selected: .account,
-                horizontalPadding: max(LandscapeCoverFlowBottomRow.minimumHorizontalPadding, safeAreaLeading)
+                container: .fullScreen(leading: safeAreaLeading)
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }

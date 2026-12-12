@@ -245,13 +245,13 @@ private struct StandardHomeView: View {
     @State private var showSettings = false
     var body: some View {
         GeometryReader { proxy in
-            homeContent(size: proxy.size, safeAreaLeading: proxy.safeAreaInsets.leading)
+            homeContent(size: proxy.size, safeAreaInsets: proxy.safeAreaInsets)
         }
     }
 
     /// The page root, sized so the iPhone-landscape gate can be read
     /// from the real layout size (same gate as the 3D pages).
-    private func homeContent(size: CGSize, safeAreaLeading: CGFloat) -> some View {
+    private func homeContent(size: CGSize, safeAreaInsets: EdgeInsets) -> some View {
         let isLandscapePhone = phoneLayout.isEnabled && size.width >= 600 && size.height <= size.width
         return ScenePreservingScrollView {
             homeBody
@@ -264,7 +264,7 @@ private struct StandardHomeView: View {
                 #if os(iOS)
                 LandscapeCoverFlowBottomRow(
                     selected: .home,
-                    horizontalPadding: max(LandscapeCoverFlowBottomRow.minimumHorizontalPadding, safeAreaLeading)
+                    container: .safeArea(leading: safeAreaInsets.leading, bottom: safeAreaInsets.bottom)
                 )
                 #endif
             }
