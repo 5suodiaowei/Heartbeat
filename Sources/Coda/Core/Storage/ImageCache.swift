@@ -355,6 +355,16 @@ actor ImageCache {
         return entry.image
     }
 
+    /// Register an image another path already decoded from this cache's
+    /// disk files (the splash seed reads them directly, synchronously).
+    /// Without this, the splash prefetch sees an empty memory cache and
+    /// re-decodes the same covers from disk during the splash animation.
+    nonisolated func registerDecodedImage(_ image: PlatformImage, for url: URL) {
+        guard memory.object(forKey: url.absoluteString as NSString) == nil else { return }
+        memory.setObject(Entry(image, fetchedAt: now()), forKey: url.absoluteString as NSString,
+                         cost: Int(image.size.width * image.size.height * 4))
+    }
+
     private static func cacheKey(for url: URL) -> String {
         let digest = Insecure.MD5.hash(data: Data(url.absoluteString.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()

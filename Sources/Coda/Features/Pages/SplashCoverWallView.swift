@@ -90,7 +90,7 @@ struct SplashCoverWallView: View {
                        alignment: .bottom)
             }
         }
-        .task(id: isLoggedIn) { await loadCovers() }
+        .task(id: isLoggedIn) { scheduleCoverRefresh() }
         .sheet(isPresented: $showLoginList) {
             loginList
         }
@@ -141,18 +141,33 @@ struct SplashCoverWallView: View {
 
     // MARK: - 封面数据
 
+    /// 刷新只跑一次、且故意晚 1.5 秒再开始：它纯粹是给下次
+    /// 冷启动备缓存，赶在开屏动画头一秒里拉网络+预热解码，
+    /// 只会和动画抢 CPU 把首帧拖卡。脱离视图生命周期跑，
+    /// 用户提前点「音乐」进主页也不会把这次刷新取消掉。
+    private static var coverRefreshScheduled = false
+    private func scheduleCoverRefresh() {
+        guard !Self.coverRefreshScheduled else { return }
+        Self.coverRefreshScheduled = true
+        let loggedIn = isLoggedIn
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            await Self.loadCovers(loggedIn: loggedIn)
+        }
+    }
+
     /// 第一帧已用同步种子（缓存里图片就绪的封面）显示；这里异步刷新
     /// 只为下次冷启动备好缓存：新 URL 存本地、图片预热进 ImageCache，
     /// 本次开屏绝不换墙。第一帧是什么排版，这次全程就是什么排版。
-    private func loadCovers() async {
-        let key = isLoggedIn ? SplashCoverCache.recentKey : SplashCoverCache.hotKey
-        var fetched = isLoggedIn ? await Self.recentCoverURLs() : await Self.hotCoverURLs()
+    private static func loadCovers(loggedIn: Bool) async {
+        let key = loggedIn ? SplashCoverCache.recentKey : SplashCoverCache.hotKey
+        var fetched = loggedIn ? await recentCoverURLs() : await hotCoverURLs()
         // 封面池扩到 60 张：最近播放去重后常常只剩十几张，
         // 一屏几十格必然同一张重复三四次；不够就混入热门歌单
         // 封面补足（最近播放优先排前面），保证可见范围不重复。
-        if fetched.count < Self.poolTarget {
-            let supplement = isLoggedIn ? await Self.hotCoverURLs()
-                                        : await Self.recentCoverURLs()
+        if fetched.count < poolTarget {
+            let supplement = loggedIn ? await hotCoverURLs()
+                                      : await recentCoverURLs()
             var seen = Set(fetched.map(\.absoluteString))
             fetched += supplement.filter { seen.insert($0.absoluteString).inserted }
         }
@@ -160,7 +175,7 @@ struct SplashCoverWallView: View {
             // 网络拉不到就退回上次缓存的 URL，同样整批预加载后再上墙。
             fetched = SplashCoverCache.urls(forKey: key)
         }
-        guard !Task.isCancelled, !fetched.isEmpty else { return }
+        guard !fetched.isEmpty else { return }
         SplashCoverCache.store(fetched, forKey: key)
         // 本次开屏不换墙，无条件：以前种子少于 45 张时异步整批
         // 加载完就整墙替换，封面集合变了、排列步长又随池子大小
@@ -168,7 +183,7 @@ struct SplashCoverWallView: View {
         // 所以是「有时候」闪）。现在新封面只预热进图片缓存，
         // 下次冷启动种子直接用新的；种子为空时本次全程占位墙，
         // 同样不中途换成真封面。
-        await ImageCache.shared.prefetch(urls: Array(fetched.prefix(Self.poolTarget)))
+        await ImageCache.shared.prefetch(urls: Array(fetched.prefix(poolTarget)))
     }
 
     /// 封面池目标张数（iPhone 一屏墙格约 45 个，60 张足够不重复）。
@@ -235,11 +250,33 @@ private enum SplashCoverCache {
             .filter { seen.insert($0.absoluteString).inserted }
         // 只保留图片同步可用的封面；读不到图片的 URL 不上墙，
         // 免得格子先空着、异步加载回来才出图。
-        return urls.prefix(60).compactMap { url in
-            guard let image = ImageCache.shared.cachedImage(for: url) ?? diskImage(for: url)
-            else { return nil }
-            return SplashReadyCover(url: url, image: image)
+        // 60 张读盘+解码必须并行：以前在主线程一张张串行解，
+        // 冷启动第一帧被堵几百毫秒，开屏动画一上来就卡一下。
+        // 并行解完仍是同步种子，第一帧整墙齐全、不白格、
+        // 之后也不换排版，只是把等待压到几分之一。
+        let candidates = Array(urls.prefix(60))
+        final class DecodedBox {
+            var covers: [SplashReadyCover?]
+            let lock = NSLock()
+            init(count: Int) { covers = Array(repeating: nil, count: count) }
         }
+        let box = DecodedBox(count: candidates.count)
+        DispatchQueue.concurrentPerform(iterations: candidates.count) { index in
+            let url = candidates[index]
+            guard let image = ImageCache.shared.cachedImage(for: url) ?? diskImage(for: url)
+            else { return }
+            box.lock.lock()
+            box.covers[index] = SplashReadyCover(url: url, image: image)
+            box.lock.unlock()
+        }
+        let seed = box.covers.compactMap { $0 }
+        // 种子图登记进 ImageCache 内存缓存：不登记的话，随后的
+        // 预热会以为这 60 张都没缓存、再从磁盘重解一遍，
+        // 和开屏动画抢 CPU，又卡一下。
+        for cover in seed {
+            ImageCache.shared.registerDecodedImage(cover.image, for: cover.url)
+        }
+        return seed
     }()
 
     /// 同步直读 ImageCache 的磁盘文件（文件名是 URL 的 MD5，与
@@ -294,6 +331,10 @@ private struct SplashCoverWall: View {
         /// 滑动到极端位置时的四角。
         let overscanRows: Int
         let overscanCols: Int
+        /// 屏幕四角在墙坐标里的探出量：卡片中心超出这个范围
+        /// 再加一张卡的余量，就完全在屏幕外，不用渲染。
+        let reachX: CGFloat
+        let reachY: CGFloat
     }
 
     private func metrics(for size: CGSize) -> Metrics {
@@ -330,7 +371,9 @@ private struct SplashCoverWall: View {
             cardsPerRow: max(5, Int(ceil(visibleWidth / pitchX)) + 1),
             scale: scale,
             overscanRows: overscanRows,
-            overscanCols: overscanCols)
+            overscanCols: overscanCols,
+            reachX: reachX,
+            reachY: reachY)
     }
 
     @State private var start = Date()
@@ -342,7 +385,10 @@ private struct SplashCoverWall: View {
 
     var body: some View {
         GeometryReader { geo in
-            TimelineView(.animation) { timeline in
+            // 漂移只有 27pt/s、扫光 5.5s 一周期，60fps 足够顺；
+            // 不限帧时 ProMotion 按 120Hz 每帧重建整墙视图，
+            // 冷启动头几帧还要叠加纹理上传，就是那一下掉帧。
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
                 let t = timeline.date.timeIntervalSince(start)
                 wall(size: geo.size, time: t, now: timeline.date)
             }
@@ -396,15 +442,27 @@ private struct SplashCoverWall: View {
                 // 四边各多铺 overscan 行/列，倾斜后四角也被封面
                 // 盖住；位置整体平移同样的量，墙中心不变，
                 // 封面大小/间距/标题按钮位置都不受影响。
+                // 但逻辑上铺满的约 200 张卡只有约三分之一在
+                // 屏幕内：中心超出屏幕探出量+一张卡余量的卡
+                // 完全在屏外，直接不渲染，首帧少光栅化一百多
+                // 张、每帧也少重建一百多个视图。余量有一整张
+                // 卡，漂移/拖拽时卡都是在屏外进出，不会露白、
+                // 不会闪，四角覆盖和以前完全一样。
+                let innerWidth = cycle * 2 + CGFloat(m.overscanCols * 2) * m.pitchX
+                let innerHeight = m.pitchY * CGFloat(m.rowCount + m.overscanRows * 2)
                 ForEach(-m.overscanRows..<(m.rowCount + m.overscanRows), id: \.self) { row in
                     ForEach(-m.overscanCols..<(m.cardsPerRow * 2 + m.overscanCols), id: \.self) { col in
-                        coverCard(row: row, col: col, metrics: m, steps: steps)
-                            .position(x: cardX(row: row, col: col, metrics: m,
-                                               drift: drift, drag: drag, cycle: cycle)
-                                        + CGFloat(m.overscanCols) * m.pitchX
-                                        + m.cardSize / 2,
-                                      y: CGFloat(row + m.overscanRows) * m.pitchY
-                                        + m.cardSize / 2)
+                        let x = cardX(row: row, col: col, metrics: m,
+                                      drift: drift, drag: drag, cycle: cycle)
+                            + CGFloat(m.overscanCols) * m.pitchX
+                            + m.cardSize / 2
+                        let y = CGFloat(row + m.overscanRows) * m.pitchY
+                            + m.cardSize / 2
+                        if abs(x - innerWidth / 2) <= m.reachX + m.cardSize,
+                           abs(y - innerHeight / 2) <= m.reachY + m.cardSize {
+                            coverCard(row: row, col: col, metrics: m, steps: steps)
+                                .position(x: x, y: y)
+                        }
                     }
                 }
             }
@@ -446,20 +504,35 @@ private struct SplashCoverWall: View {
         var best = (1, cardsPerRow)
         var bestRepeatGap = -1
         var bestNeighborGap = -1
-        for stepX in 1..<count {
+        // 这段搜索在冷启动第一帧的主线程上跑（结果有缓存，
+        // 只跑一次），以前每组步长都新建字典+数组，59×59 组
+        // 分配下来就是一记掉帧。现在用定长数组+轮次戳复用，
+        // 零分配；找到「一屏不重复且相邻间隔够大」的步长
+        // 直接收工，不再把所有组合跑完。
+        var seenStamp = [Int](repeating: 0, count: count)
+        var seenRow = [Int](repeating: 0, count: count)
+        var seenCol = [Int](repeating: 0, count: count)
+        var round = 0
+        search: for stepX in 1..<count {
             for stepY in 1..<count {
+                round += 1
                 // 网格内同序号格子的最小切比雪夫距离（无重复记大数）。
-                var seen: [Int: [(Int, Int)]] = [:]
+                // 同序号只记最近一次出现位置：有没有重复判断
+                // 仍然准确（重复必被抓到），重复间隔是近似值，
+                // 只影响池子不够大时选哪组步长。
                 var repeatGap = Int.max
                 for row in 0..<rowCount {
                     for col in 0..<cardsPerRow {
                         let index = (col * stepX + row * stepY) % count
-                        for (seenRow, seenCol) in seen[index] ?? [] {
+                        if seenStamp[index] == round {
                             repeatGap = min(repeatGap,
-                                            max(abs(row - seenRow), abs(col - seenCol)))
+                                            max(abs(row - seenRow[index]),
+                                                abs(col - seenCol[index])))
+                            if repeatGap < bestRepeatGap { break }
                         }
-                        seen[index, default: []].append((row, col))
-                        if repeatGap < bestRepeatGap { break }
+                        seenStamp[index] = round
+                        seenRow[index] = row
+                        seenCol[index] = col
                     }
                     if repeatGap < bestRepeatGap { break }
                 }
@@ -472,6 +545,12 @@ private struct SplashCoverWall: View {
                     bestRepeatGap = repeatGap
                     bestNeighborGap = neighborGap
                     best = (stepX, stepY)
+                    // 一屏不重复已经达成、相邻间隔又达到池子的
+                    // 三分之一，再找下去只是边际优化，不值得
+                    // 占着第一帧。
+                    if bestRepeatGap == Int.max && bestNeighborGap >= count / 3 {
+                        break search
+                    }
                 }
             }
         }
@@ -559,7 +638,9 @@ private struct SplashNeonButton: View {
     private var foreground: Color { colorScheme == .dark ? .white : Color(red: 0.08, green: 0.09, blue: 0.10) }
 
     var body: some View {
-        TimelineView(.animation) { timeline in
+        // 呼吸周期 2.6s，30fps 足够；每帧都有 blur+双 shadow
+        // 离屏渲染，不限帧就是白白和封面墙抢 GPU。
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
             let phase = timeline.date.timeIntervalSinceReferenceDate / 2.6 * 2 * .pi
             let breathe = 0.5 + 0.5 * cos(phase) // 0...1
             Button {
