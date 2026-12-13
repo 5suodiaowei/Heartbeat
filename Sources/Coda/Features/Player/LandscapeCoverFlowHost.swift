@@ -837,6 +837,7 @@ struct LandscapePlaylistCoverFlowHost: View {
     /// id, never by number.
     @State private var lastSelectedPlaylistID: Int?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     init(
         playlists: [PlaylistSummary],
@@ -867,7 +868,7 @@ struct LandscapePlaylistCoverFlowHost: View {
                     Color.clear
                 } else {
                     LandscapePlaylistCoverFlowStage(position: position, playlists: playlists,
-                                                   geometry: geometry, motion: motion, floor: 0,
+                                                   geometry: geometry, motion: motion, floor: LandscapeCoverFlowReflection.floor(colorScheme),
                                                    onTap: tap)
                 }
             }
@@ -1332,6 +1333,11 @@ extension View {
 /// next built in) in a capsule that fills its slot.
 private struct LandscapeMiniPlayerPill: View {
     @EnvironmentObject private var player: PlayerService
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// Black on light pages, white on dark (the 3D pages follow the
+    /// scheme too, so the row stays readable on both).
+    private var foreground: Color { colorScheme == .dark ? .white : .black }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -1347,11 +1353,11 @@ private struct LandscapeMiniPlayerPill: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(player.currentTrack?.name ?? String(localized: "未在播放"))
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(foreground)
                         .lineLimit(1)
                     Text(player.currentTrack?.artistNames ?? "Heartbeat")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(foreground.opacity(0.7))
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1359,13 +1365,13 @@ private struct LandscapeMiniPlayerPill: View {
             .buttonStyle(.plain)
 
             PlayerTransportButton(icon: "backward.fill", label: "上一首", size: 20,
-                                  width: 36, tint: .white, height: 36, disabled: player.isFMMode,
+                                  width: 36, tint: foreground, height: 36, disabled: player.isFMMode,
                                   action: player.previous)
             PlayerPlayPauseButton(isPlaying: player.isPlaying, isLoading: player.showsPlaybackLoading,
-                                  size: 20, width: 36, tint: .white, height: 36,
+                                  size: 20, width: 36, tint: foreground, height: 36,
                                   action: player.togglePlayPause)
             PlayerTransportButton(icon: "forward.fill", label: "下一首", size: 20,
-                                  width: 36, tint: .white, height: 36, action: player.next)
+                                  width: 36, tint: foreground, height: 36, action: player.next)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -1496,6 +1502,11 @@ struct LandscapeCoverFlowBottomRow: View {
 
     @Environment(\.openDestination) private var openDestination
     @Environment(\.switchTab) private var switchTab
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// Unselected icons: black in light mode, white in dark. The
+    /// selected icon keeps the accent red either way.
+    private var iconColor: Color { colorScheme == .dark ? .white : .black }
 
     var body: some View {
         HStack(spacing: Self.groupSpacing) {
@@ -1537,22 +1548,23 @@ struct LandscapeCoverFlowBottomRow: View {
     /// same floating Liquid Glass as the portrait tab bar (and the
     /// centre pill) instead of a flat translucent disc. The selected
     /// icon — the page on screen — is the app's accent red on a
-    /// darker-tinted glass disc; the rest are white.
+    /// darker-tinted glass disc; the rest follow the scheme
+    /// (black in light mode, white in dark).
     private func rowIcon(_ systemName: String, item: Item, action: @escaping () -> Void) -> some View {
         let isSelected = selected == item
         return Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(isSelected ? Theme.accent : .white)
+                .foregroundStyle(isSelected ? Theme.accent : iconColor)
                 .frame(width: Self.iconSize, height: Self.iconSize)
                 .background(
-                    isSelected ? Color.black.opacity(0.28) : Color.clear,
+                    isSelected ? Color.black.opacity(colorScheme == .dark ? 0.28 : 0.08) : Color.clear,
                     in: Circle()
                 )
                 .modifier(FloatingGlassSurface(shape: Circle()))
                 .overlay {
                     if isSelected {
-                        Circle().stroke(.white.opacity(0.15), lineWidth: 1)
+                        Circle().stroke(iconColor.opacity(0.15), lineWidth: 1)
                     }
                 }
                 .contentShape(Circle())
@@ -1597,6 +1609,13 @@ struct LandscapeSongCoverFlowPage: View {
     var selectedRowItem: LandscapeCoverFlowBottomRow.Item? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// Page background / foreground follow the scheme: black page
+    /// with white text in dark mode, white page with black text in
+    /// light.
+    private var pageBackground: Color { colorScheme == .dark ? .black : .white }
+    private var pageForeground: Color { colorScheme == .dark ? .white : .black }
     /// The cover the flow is centred on (browsed, not necessarily
     /// playing). Shown under the flow; nil falls back to the playing song.
     @State private var browsedTrack: Track?
@@ -1646,7 +1665,7 @@ struct LandscapeSongCoverFlowPage: View {
         let geometry = LandscapeCoverFlowGeometry(size: flowSize)
         let coverBottom = geometry.center.y + geometry.side / 2
         return ZStack {
-            Color.black.ignoresSafeArea()
+            pageBackground.ignoresSafeArea()
             // The 3D flow, top 85% of the screen.
             LandscapeCoverFlowHost(
                 tracks: tracks,
@@ -1654,9 +1673,8 @@ struct LandscapeSongCoverFlowPage: View {
                 isPlaying: isPlaying,
                 currentArtworkImage: nil,
                 currentArtworkTrackID: nil,
-                // The page is always black, so the floor shading is
-                // dark too, whatever the system appearance is.
-                floorScheme: .dark,
+                // Floor shading follows the page background.
+                floorScheme: colorScheme,
                 onCenterTap: onPlayTrack,
                 onTogglePlayPause: player.togglePlayPause,
                 onSelectedTrackChange: { track in browsedTrack = track }
@@ -1672,7 +1690,7 @@ struct LandscapeSongCoverFlowPage: View {
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(pageForeground)
                         .frame(width: 44, height: 44)
                         .modifier(FloatingGlassSurface(shape: Circle()))
                         .contentShape(Circle())
@@ -1680,7 +1698,7 @@ struct LandscapeSongCoverFlowPage: View {
                 Spacer()
                 Text(title)
                     .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(pageForeground)
                     .lineLimit(1)
                 Spacer()
                 // Balance the back button so the title stays centred.
@@ -1694,11 +1712,11 @@ struct LandscapeSongCoverFlowPage: View {
             VStack(spacing: 4) {
                 Text(browsedTrack?.name ?? player.currentTrack?.name ?? "")
                     .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(pageForeground)
                     .lineLimit(1)
                 Text(browsedTrack?.artistNames ?? player.currentTrack?.artistNames ?? "")
                     .font(.system(size: 15))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(pageForeground.opacity(0.7))
                     .lineLimit(1)
             }
             .position(x: size.width / 2, y: coverBottom + 12 + 24)

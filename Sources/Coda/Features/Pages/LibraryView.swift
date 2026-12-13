@@ -9,6 +9,7 @@ import UIKit
 struct LibraryView: View {
     @Binding var showLogin: Bool
     @Environment(\.openDestination) private var openDestination
+    @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var account: AccountStore
     // The landscape 3D page only sends playback commands (its play button).
     private let player = PlayerService.shared
@@ -393,8 +394,11 @@ struct LibraryView: View {
         let flowSize = CGSize(width: size.width, height: size.height * 0.85)
         let geometry = LandscapeCoverFlowGeometry(size: flowSize)
         let coverBottom = geometry.center.y + geometry.side / 2
+        // 3D page background follows the scheme: black in dark
+        // mode, white in light; text below follows suit.
+        let pageForeground: Color = colorScheme == .dark ? .white : .black
         return ZStack {
-            Color.black.ignoresSafeArea()
+            (colorScheme == .dark ? Color.black : Color.white).ignoresSafeArea()
             // The 3D flow, top 85% of the screen.
             LandscapePlaylistCoverFlowHost(
                 playlists: playlists,
@@ -410,7 +414,7 @@ struct LibraryView: View {
                 Spacer()
                 Text("音乐库")
                     .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(pageForeground)
                     .lineLimit(1)
                 Spacer()
                 Color.clear.frame(width: 44, height: 44)
@@ -422,11 +426,11 @@ struct LibraryView: View {
             VStack(spacing: 4) {
                 Text(browsed?.name ?? "")
                     .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(pageForeground)
                     .lineLimit(1)
                 Text("\(account.provider.name) · \(browsed?.trackCount ?? 0)首歌")
                     .font(.system(size: 15))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(pageForeground.opacity(0.7))
                     .lineLimit(1)
             }
             .position(x: size.width / 2, y: coverBottom + 12 + 24)

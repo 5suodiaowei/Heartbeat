@@ -16,6 +16,7 @@
 
 #if os(iOS)
 import CryptoKit
+import ImageIO
 import SwiftUI
 
 /// 冷启动开屏页。每次冷启动显示（由 IOSMainWindow 的 @State 控制，
@@ -64,11 +65,9 @@ struct SplashCoverWallView: View {
                     // 高度留 15% 余量盖住安全区，封面一直铺到屏幕上下边缘。
                     .frame(width: geo.size.width, height: geo.size.height * 1.15)
                     .ignoresSafeArea()
-                // 整体均匀轻压一层（不是渐变），保证标题在
-                // 深色/浅色封面上都看得清。
-                background.opacity(0.28)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
+                // 不罩雾层：之前 background 28% 均匀罩在墙上，
+                // 浅色模式就是一层白雾，封面泛白不清晰。标题靠
+                // 自身阴影保证可读，封面恢复原图清晰度/饱和度。
                 VStack(spacing: 0) {
                     Spacer()
                     Text("Heartbeat")
@@ -81,7 +80,13 @@ struct SplashCoverWallView: View {
                     .padding(.top, 20)
                 }
                 // 标题/按钮第一帧就是正常颜色，不做淡入（以前先灰后黑）。
+                // 先 padding 再套定高 frame 并底对齐：封面墙高 1.15 倍
+                // 会把 ZStack 撑大，只给 VStack 加 padding 会被居中
+                // 挤到屏幕底部；定高 frame 把标题组钉回演示位置
+                // （标题约屏高 78%、按钮紧贴其下、底部留白约 13%）。
                 .padding(.bottom, geo.size.height * 0.13)
+                .frame(width: geo.size.width, height: geo.size.height,
+                       alignment: .bottom)
             }
         }
         .task(id: isLoggedIn) { await loadCovers() }
@@ -140,19 +145,38 @@ struct SplashCoverWallView: View {
     private func loadCovers() async {
         let key = isLoggedIn ? SplashCoverCache.recentKey : SplashCoverCache.hotKey
         var fetched = isLoggedIn ? await Self.recentCoverURLs() : await Self.hotCoverURLs()
+        // 封面池扩到 60 张：最近播放去重后常常只剩十几张，
+        // 一屏几十格必然同一张重复三四次；不够就混入热门歌单
+        // 封面补足（最近播放优先排前面），保证可见范围不重复。
+        if fetched.count < Self.poolTarget {
+            let supplement = isLoggedIn ? await Self.hotCoverURLs()
+                                        : await Self.recentCoverURLs()
+            var seen = Set(fetched.map(\.absoluteString))
+            fetched += supplement.filter { seen.insert($0.absoluteString).inserted }
+        }
         if fetched.isEmpty {
             // 网络拉不到就退回上次缓存的 URL，同样整批预加载后再上墙。
             fetched = SplashCoverCache.urls(forKey: key)
         }
         guard !Task.isCancelled, !fetched.isEmpty else { return }
         SplashCoverCache.store(fetched, forKey: key)
-        // 墙上最多用 36 张（排列会打散重复），整批加载完才替换。
-        let wanted = Array(fetched.prefix(36))
+        // 种子封面已经够铺满一屏不重复时，本次开屏不再换墙：
+        // 漂移中途整墙替换（哪怕不淡入）格子里的图会突然变，
+        // 交叉淡入更会透出白底、整墙白闪。新 URL 已存缓存，
+        // 下次冷启动种子直接用新的。
+        guard readyCovers.count < 45 else { return }
+        // 墙上最多用 60 张，整批加载完才替换。
+        let wanted = Array(fetched.prefix(Self.poolTarget))
         guard wanted != readyCovers.map(\.url) else { return }
         let loaded = await Self.preload(wanted)
         guard !Task.isCancelled, !loaded.isEmpty else { return }
-        withAnimation(.easeInOut(duration: 0.35)) { readyCovers = loaded }
+        // 瞬时替换，不做交叉淡入：淡入过程中新旧封面都半透明，
+        // 透出白色背景，屏幕内的格子会先白一会才显示封面。
+        readyCovers = loaded
     }
+
+    /// 封面池目标张数（iPhone 一屏墙格约 45 个，60 张足够不重复）。
+    private static let poolTarget = 60
 
     /// 并发预加载整批封面，只返回加载成功的（保持原顺序）。
     private static func preload(_ urls: [URL]) async -> [SplashReadyCover] {
@@ -184,16 +208,18 @@ struct SplashCoverWallView: View {
         }
     }
 
-    /// 未登录：热门/推荐歌单封面（无需登录）；拉不到退到排行榜封面。
+    /// 热门/推荐歌单封面（无需登录）+ 排行榜封面合并去重，
+    /// 凑够封面池（单是推荐歌单只有 30 张，不够一屏不重复）。
     private static func hotCoverURLs() async -> [URL] {
+        var urls: [URL] = []
         if let playlists = try? await NeteaseAPI.personalizedPlaylists(limit: 30) {
-            let urls = playlists.compactMap { $0.coverURL?.resizedImageURL(400) }
-            if !urls.isEmpty { return urls }
+            urls += playlists.compactMap { $0.coverURL?.resizedImageURL(400) }
         }
         if let toplists = try? await NeteaseAPI.toplists() {
-            return toplists.compactMap { $0.coverImgUrl?.resizedImageURL(400) }
+            urls += toplists.compactMap { $0.coverImgUrl?.resizedImageURL(400) }
         }
-        return []
+        var seen = Set<String>()
+        return urls.filter { seen.insert($0.absoluteString).inserted }
     }
 }
 
@@ -224,13 +250,15 @@ private enum SplashCoverCache {
     static let seed: [SplashReadyCover] = {
         let loggedIn = AccountStore.shared.hasAuthCookie
             || !MusicAccountManager.shared.accounts.isEmpty
-        var urls = SplashCoverCache.urls(forKey: loggedIn ? recentKey : hotKey)
-        if urls.isEmpty {
-            urls = SplashCoverCache.urls(forKey: loggedIn ? hotKey : recentKey)
-        }
+        // 两份缓存合并去重（当前登录态的排前面），种子池同样
+        // 扩到 60 张，第一帧就尽量不重复。
+        var seen = Set<String>()
+        let urls = (SplashCoverCache.urls(forKey: loggedIn ? recentKey : hotKey)
+            + SplashCoverCache.urls(forKey: loggedIn ? hotKey : recentKey))
+            .filter { seen.insert($0.absoluteString).inserted }
         // 只保留图片同步可用的封面；读不到图片的 URL 不上墙，
         // 免得格子先空着、异步加载回来才出图。
-        return urls.prefix(36).compactMap { url in
+        return urls.prefix(60).compactMap { url in
             guard let image = ImageCache.shared.cachedImage(for: url) ?? diskImage(for: url)
             else { return nil }
             return SplashReadyCover(url: url, image: image)
@@ -238,14 +266,27 @@ private enum SplashCoverCache {
     }()
 
     /// 同步直读 ImageCache 的磁盘文件（文件名是 URL 的 MD5，与
-    /// ImageCache.cacheKey 一致）。只为开屏第一帧用，读不到就返回 nil，
-    /// 卡片先显示内置占位、异步加载回来再淡入。
+    /// ImageCache.cacheKey 一致）。必须在这里就把像素解码完：
+    /// PlatformImage(data:) 是懒解码，第一次画到屏幕上才解，
+    /// 格子漂移进屏幕的那一帧就是白的、下一帧才出图。
+    /// 用 ImageIO 缩略图接口立即解码并压到 400px 内（与
+    /// ImageCache.decode 同一做法）。
     private static func diskImage(for url: URL) -> PlatformImage? {
         let digest = Insecure.MD5.hash(data: Data(url.imageSourceURL.absoluteString.utf8))
         let key = digest.map { String(format: "%02x", $0) }.joined()
-        guard let data = try? Data(contentsOf: CodaPaths.imageCache.appendingPathComponent(key))
+        guard let data = try? Data(contentsOf: CodaPaths.imageCache.appendingPathComponent(key)),
+              let source = CGImageSourceCreateWithData(data as CFData, [
+                  kCGImageSourceShouldCache: false,
+              ] as CFDictionary) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: 400,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         else { return nil }
-        return PlatformImage(data: data)
+        return PlatformImage(cgImage: image)
     }
 }
 
@@ -270,22 +311,49 @@ private struct SplashCoverWall: View {
         let rowCount: Int
         let cardsPerRow: Int
         let scale: CGFloat
+        /// 四边额外铺的行/列数：墙倾斜 -9.45° 后，屏幕四角在墙
+        /// 坐标里会探出未倾斜时的范围，不补余量左上/右下就是
+        /// 空的背景三角；漂移时覆盖区间左右滑动，余量还要盖住
+        /// 滑动到极端位置时的四角。
+        let overscanRows: Int
+        let overscanCols: Int
     }
 
     private func metrics(for size: CGSize) -> Metrics {
         let scale: CGFloat = 1.16
         let pitchX = min(132, max(92, size.width / 3.7))
-        let pitchY = pitchX * 1.15
+        // 纵向 pitch 与横向一致：之前 pitchY = pitchX × 1.15，
+        // 纵向缝隙比横向大一截，墙稀稀拉拉全是白色空隙。
+        // 现在横纵缝隙都是 pitch 的约 9%（封面边长的约 10%），
+        // 整墙密实，背景只剩细线。
+        let pitchY = pitchX
         let visibleWidth = size.width / scale
         let visibleHeight = size.height / scale
+        let rowCount = max(6, Int(ceil(visibleHeight / pitchY)) + 1)
+        // 倾斜后屏幕角点在墙坐标里的最远探出量（逆旋转 + 除以
+        // scale）：横向 (W/2·cosθ + H/2·sinθ)/scale，纵向同理
+        // 交换 sin/cos。覆盖区间随漂移滑动一个 cycle，右端最退
+        // 时只到 cycle 处，所以每侧补的列数要让
+        // overscanCols × pitch ≥ 横向探出量 + 缝隙；
+        // iPhone 约 3 列、iPad 约 5 列。纵向行数本身已按屏高
+        // 铺满，再补至少 2 行盖住倾斜探出。
+        let sinT = CGFloat(sin(0.165))
+        let cosT = CGFloat(cos(0.165))
+        let reachX = (size.width / 2 * cosT + size.height / 2 * sinT) / scale
+        let reachY = (size.width / 2 * sinT + size.height / 2 * cosT) / scale
+        let overscanCols = max(3, Int(ceil((reachX + 10) / pitchX)))
+        let overscanRows = max(2, Int(ceil((reachY + 10) / pitchY
+                                           - CGFloat(rowCount) / 2)))
         return Metrics(
             pitchX: pitchX,
             pitchY: pitchY,
             cardSize: pitchX - 10,
             stagger: pitchX * 57 / 150,
-            rowCount: max(6, Int(ceil(visibleHeight / pitchY)) + 1),
+            rowCount: rowCount,
             cardsPerRow: max(5, Int(ceil(visibleWidth / pitchX)) + 1),
-            scale: scale)
+            scale: scale,
+            overscanRows: overscanRows,
+            overscanCols: overscanCols)
     }
 
     @State private var start = Date()
@@ -341,23 +409,30 @@ private struct SplashCoverWall: View {
         let drift = CGFloat(t) * 600 / 22
         let drag = dragOffset(now: now)
         let cycle = m.pitchX * CGFloat(m.cardsPerRow)
-        let steps = Self.arrangementSteps(count: covers.count, cardsPerRow: m.cardsPerRow)
+        let steps = Self.arrangementSteps(count: covers.count, cardsPerRow: m.cardsPerRow,
+                                          rowCount: m.rowCount)
         ZStack {
             // 绝对定位逐张摆放，不用 VStack/HStack：墙的理想尺寸比容器大，
             // 栈布局会把封面纵向压缩成横长方形（真机上脸被拉扁就是这个），
             // 甚至压成细条露出大片空白。绝对定位下每张恒为正方形。
             ZStack {
-                ForEach(0..<m.rowCount, id: \.self) { row in
-                    ForEach(0..<(m.cardsPerRow * 2), id: \.self) { col in
+                // 四边各多铺 overscan 行/列，倾斜后四角也被封面
+                // 盖住；位置整体平移同样的量，墙中心不变，
+                // 封面大小/间距/标题按钮位置都不受影响。
+                ForEach(-m.overscanRows..<(m.rowCount + m.overscanRows), id: \.self) { row in
+                    ForEach(-m.overscanCols..<(m.cardsPerRow * 2 + m.overscanCols), id: \.self) { col in
                         coverCard(row: row, col: col, metrics: m, steps: steps)
                             .position(x: cardX(row: row, col: col, metrics: m,
                                                drift: drift, drag: drag, cycle: cycle)
+                                        + CGFloat(m.overscanCols) * m.pitchX
                                         + m.cardSize / 2,
-                                      y: CGFloat(row) * m.pitchY + m.cardSize / 2)
+                                      y: CGFloat(row + m.overscanRows) * m.pitchY
+                                        + m.cardSize / 2)
                     }
                 }
             }
-            .frame(width: cycle * 2, height: m.pitchY * CGFloat(m.rowCount),
+            .frame(width: cycle * 2 + CGFloat(m.overscanCols * 2) * m.pitchX,
+                   height: m.pitchY * CGFloat(m.rowCount + m.overscanRows * 2),
                    alignment: .topLeading)
             .rotationEffect(.radians(-0.165))
             .scaleEffect(m.scale)
@@ -377,26 +452,48 @@ private struct SplashCoverWall: View {
     }
 
     /// 打散排列步长：封面序号 = (列×stepX + 行×stepY) mod 总数。
-    /// 选让横/竖/斜相邻及行周期接缝处序号距离都尽量大的步长，
-    /// 同一张封面不再相邻重复，重复间隔拉到最远。
+    /// 评分第一优先：一屏网格（cardsPerRow × rowCount）内同一张
+    /// 封面重复的最小间隔——池子够大时选到完全不重复的步长；
+    /// 池子不够时让重复间隔拉到最远、不相邻。第二优先：横/竖/斜
+    /// 相邻及行周期接缝处序号距离尽量大，避免同歌手封面挨着。
     private static var stepCache: [String: (Int, Int)] = [:]
-    private static func arrangementSteps(count: Int, cardsPerRow: Int) -> (Int, Int) {
+    private static func arrangementSteps(count: Int, cardsPerRow: Int,
+                                         rowCount: Int) -> (Int, Int) {
         guard count > 2 else { return (1, 1) }
-        let cacheKey = "\(count)-\(cardsPerRow)"
+        let cacheKey = "\(count)-\(cardsPerRow)-\(rowCount)"
         if let cached = stepCache[cacheKey] { return cached }
         func circularDistance(_ value: Int) -> Int {
             let r = ((value % count) + count) % count
             return min(r, count - r)
         }
-        var best = (1, 1)
-        var bestScore = -1
+        var best = (1, cardsPerRow)
+        var bestRepeatGap = -1
+        var bestNeighborGap = -1
         for stepX in 1..<count {
             for stepY in 1..<count {
-                let score = min(circularDistance(stepX), circularDistance(stepY),
-                                circularDistance(stepX + stepY), circularDistance(stepX - stepY),
-                                circularDistance((cardsPerRow - 1) * stepX))
-                if score > bestScore {
-                    bestScore = score
+                // 网格内同序号格子的最小切比雪夫距离（无重复记大数）。
+                var seen: [Int: [(Int, Int)]] = [:]
+                var repeatGap = Int.max
+                for row in 0..<rowCount {
+                    for col in 0..<cardsPerRow {
+                        let index = (col * stepX + row * stepY) % count
+                        for (seenRow, seenCol) in seen[index] ?? [] {
+                            repeatGap = min(repeatGap,
+                                            max(abs(row - seenRow), abs(col - seenCol)))
+                        }
+                        seen[index, default: []].append((row, col))
+                        if repeatGap < bestRepeatGap { break }
+                    }
+                    if repeatGap < bestRepeatGap { break }
+                }
+                if repeatGap < bestRepeatGap { continue }
+                let neighborGap = min(circularDistance(stepX), circularDistance(stepY),
+                                      circularDistance(stepX + stepY),
+                                      circularDistance(stepX - stepY),
+                                      circularDistance((cardsPerRow - 1) * stepX))
+                if repeatGap > bestRepeatGap || neighborGap > bestNeighborGap {
+                    bestRepeatGap = repeatGap
+                    bestNeighborGap = neighborGap
                     best = (stepX, stepY)
                 }
             }
@@ -408,10 +505,17 @@ private struct SplashCoverWall: View {
     @ViewBuilder
     private func coverCard(row: Int, col: Int, metrics m: Metrics, steps: (Int, Int)) -> some View {
         let size = m.cardSize
+        // overscan 行/列的 row/col 可为负，序号取模要归一到正数。
+        let colIndex = ((col % m.cardsPerRow) + m.cardsPerRow) % m.cardsPerRow
+        let rawIndex = colIndex * steps.0 + row * steps.1
         let index = covers.isEmpty ? 0
-            : ((col % m.cardsPerRow) * steps.0 + row * steps.1) % covers.count
+            : ((rawIndex % covers.count) + covers.count) % covers.count
         let radius = max(10, size * 0.15)
         ZStack {
+            // 不透明白底绝不能当卡片底色：图片光栅化慢一帧时
+            // 露出的就是白格子。垫一层深灰，正常被封面完全盖住，
+            // 万一慢一帧也不是白闪。
+            Color(white: 0.12)
             if covers.isEmpty {
                 // 一张就绪封面都没有（首次安装/缓存被清）：彩色渐变占位，
                 // 第一帧就显示，绝不白屏；新封面整批加载完再整墙替换。
@@ -433,9 +537,11 @@ private struct SplashCoverWall: View {
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(.white.opacity(colorScheme == .dark ? 0.14 : 0.35), lineWidth: 0.5)
+                .strokeBorder(.white.opacity(colorScheme == .dark ? 0.12 : 0.18), lineWidth: 0.5)
         )
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.18), radius: 8, y: 4)
+        // 不给每张卡加 shadow：整墙约 90 张卡随 TimelineView 逐帧
+        // 移动，clip+shadow 每帧都要离屏渲染，掉帧时刚漂移进
+        // 屏幕的格子来不及光栅化、先白一帧才出图。描边足够分层。
     }
 
     /// 扫光：5.5s 一周期，斜向光带扫过整墙（参考实现的 sweep）。
@@ -444,9 +550,10 @@ private struct SplashCoverWall: View {
         let span = size.width + size.height
         let x = -span * 0.6 + CGFloat(phase) * span * 1.2
         return Rectangle()
-            .fill(LinearGradient(colors: [.clear, .white.opacity(colorScheme == .dark ? 0.16 : 0.35), .clear],
+            // 扫光保留但要弱：之前浅色 35% 白光带把整墙洗白。
+            .fill(LinearGradient(colors: [.clear, .white.opacity(colorScheme == .dark ? 0.10 : 0.12), .clear],
                                  startPoint: .leading, endPoint: .trailing))
-            .frame(width: 180, height: size.height * 1.6)
+            .frame(width: 150, height: size.height * 1.6)
             .rotationEffect(.degrees(24))
             .offset(x: x)
             .blendMode(colorScheme == .dark ? .plusLighter : .overlay)
