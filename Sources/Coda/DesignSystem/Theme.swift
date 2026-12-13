@@ -214,20 +214,29 @@ extension View {
     }
 
     /// Native glass on new systems, with the same fallback recipe across devices.
-    func compatGlass(interactive: Bool = false, in shape: some Shape) -> some View {
-        modifier(CompatibleGlassSurface(shape: shape, interactive: interactive))
+    /// `tint` colours the glass itself (native `Glass.tint`); the legacy
+    /// fallback lays the same colour over its material so the surface
+    /// keeps the same weight on older systems.
+    func compatGlass(interactive: Bool = false, tint: Color? = nil,
+                     in shape: some Shape) -> some View {
+        modifier(CompatibleGlassSurface(shape: shape, interactive: interactive,
+                                        tint: tint))
     }
 }
 
 private struct CompatibleGlassSurface<S: Shape>: ViewModifier {
     let shape: S
     let interactive: Bool
+    var tint: Color? = nil
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if reduceTransparency {
-            content.background(Platform.windowBackgroundColor, in: shape)
+            content.background {
+                shape.fill(Platform.windowBackgroundColor)
+                if let tint { shape.fill(tint) }
+            }
         } else {
             nativeOrLegacy(content)
         }
@@ -236,21 +245,29 @@ private struct CompatibleGlassSurface<S: Shape>: ViewModifier {
     @ViewBuilder
     private func nativeOrLegacy(_ content: Content) -> some View {
         #if compiler(<6.2)
-        content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive))
+        content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive,
+                                            tint: tint))
         #elseif os(macOS)
         if #available(macOS 26.0, *) {
-            content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+            var glass: Glass = interactive ? .regular.interactive() : .regular
+            if let tint { glass = glass.tint(tint) }
+            content.glassEffect(glass, in: shape)
         } else {
-            content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive))
+            content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive,
+                                                tint: tint))
         }
         #elseif os(iOS)
         if #available(iOS 26.0, *) {
-            content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+            var glass: Glass = interactive ? .regular.interactive() : .regular
+            if let tint { glass = glass.tint(tint) }
+            content.glassEffect(glass, in: shape)
         } else {
-            content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive))
+            content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive,
+                                                tint: tint))
         }
         #else
-        content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive))
+        content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive,
+                                            tint: tint))
         #endif
     }
 }

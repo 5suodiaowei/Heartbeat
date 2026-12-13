@@ -326,8 +326,13 @@ struct ExpandableBottomChrome: View {
     private static let barCoordinateSpace = "expandableTabBar"
 
     private func glassPiece<S: Shape>(_ shape: S) -> some View {
+        // Interactive, like every segment in the source
+        // (expandable-bottom-tabs sets `isInteractive` on each
+        // segment's glass): the whole bar, the split circles and the
+        // account capsule all deform/refract under the finger instead
+        // of sitting as inert material.
         Color.clear
-            .modifier(FloatingGlassSurface(shape: shape))
+            .modifier(FloatingGlassSurface(shape: shape, interactive: true))
             .allowsHitTesting(false)
     }
 
@@ -352,7 +357,7 @@ struct ExpandableBottomChrome: View {
                       barHeight: barHeight, horizontalInset: horizontalInset,
                       minimize: minimize, centerY: centerY, lift: pillDragLift,
                       opacity: 1 - fade(expansion, 0, 0.35),
-                      fill: colorScheme == .dark ? Color.white.opacity(0.14)
+                      tint: colorScheme == .dark ? Color.white.opacity(0.14)
                                                   : Color.black.opacity(0.09))
     }
 
@@ -684,7 +689,8 @@ struct ExpandableBottomChrome: View {
             : (menuClosing ? fade(p, 0.35, 0.65) : fade(p, 0.15, 0.45)))
         .scaleEffect(lerp(0.94, 1, fade(p, 0, 0.55)), anchor: .bottomTrailing)
         .frame(width: morphWidth, height: morphHeight, alignment: .bottom)
-        .modifier(FloatingGlassSurface(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)))
+        .modifier(FloatingGlassSurface(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
+                                       interactive: true))
         .offset(y: (1 - p) * capsuleDrop)
         // The glass itself is present almost immediately; only the
         // content fades in. On close it stays solid while shrinking
@@ -881,7 +887,7 @@ private struct SelectionPill: View, Animatable {
     var centerY: CGFloat
     var lift: CGFloat
     var opacity: CGFloat
-    var fill: Color
+    var tint: Color
 
     var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
         get { AnimatablePair(AnimatablePair(leading, trailing), lift) }
@@ -899,8 +905,15 @@ private struct SelectionPill: View, Animatable {
         // tab bar's drag: taller and a little wider, glass lifted.
         let restWidth = max(cellWidth * span - 8 + 10 * lift, 0)
         let heightScale = min(max(CGFloat(pow(Double(1 / span), 0.35)), 0.86), 1.08)
-        Capsule(style: .continuous)
-            .fill(fill)
+        // Interactive glass with a light tint, not a flat fill: the
+        // capsule refracts the bar and icons under it and deforms
+        // under the finger, like the source's segments; the tint
+        // keeps it visible against the bar glass at rest. Older
+        // systems get the legacy material with the same tint laid
+        // over it, so the weight does not change.
+        Color.clear
+            .compatGlass(interactive: true, tint: tint,
+                         in: Capsule(style: .continuous))
             .frame(width: lerp(restWidth, barHeight - 8, minimize),
                    height: lerp((barHeight - 8) * heightScale * (1 + 0.22 * lift),
                                 barHeight - 8, minimize))

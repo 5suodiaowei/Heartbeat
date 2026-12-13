@@ -28,11 +28,15 @@ struct LegacyGlassBackground<S: Shape>: View {
     let shape: S
     var light: CGPoint?
     var glow: Double = 0
+    var tint: Color? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let dark = colorScheme == .dark
         surface
+            .overlay {
+                if let tint { shape.fill(tint) }
+            }
             .overlay {
                 shape.fill((dark ? Color.black : .white)
                     .opacity(GlassSurfaceStyle.faceOpacity(dark: dark)))
@@ -101,6 +105,7 @@ struct LegacyGlassBackground<S: Shape>: View {
 struct LegacyGlassSurface<S: Shape>: ViewModifier {
     let shape: S
     let interactive: Bool
+    var tint: Color? = nil
 
     @State private var light: CGPoint?
     @State private var hovering = false
@@ -132,7 +137,8 @@ struct LegacyGlassSurface<S: Shape>: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background {
-                LegacyGlassBackground(shape: shape, light: light, glow: glow)
+                LegacyGlassBackground(shape: shape, light: light, glow: glow,
+                                      tint: tint)
                     .animation(.easeOut(duration: 0.18), value: glow)
             }
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
@@ -265,6 +271,12 @@ private struct PressDeformation: ViewModifier {
 /// belong here so the sidebar, dock, back control and phone capsules stay in sync.
 struct FloatingGlassSurface<S: Shape>: ViewModifier {
     let shape: S
+    /// Interactive glass deforms and refracts under the finger, the
+    /// way the original expandable-bottom-tabs segments do
+    /// (`isInteractive` on every segment). Off by default: large
+    /// chrome that only hosts controls should not squash.
+    var interactive: Bool = false
+    var tint: Color? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     @ViewBuilder
@@ -272,7 +284,7 @@ struct FloatingGlassSurface<S: Shape>: ViewModifier {
         #if os(macOS)
         if #unavailable(macOS 26.0) {
             content
-                .compatGlass(in: shape)
+                .compatGlass(interactive: interactive, tint: tint, in: shape)
                 .clipShape(shape)
                 .background {
                     // Shadow only the outline behind the opaque fallback.
@@ -289,7 +301,7 @@ struct FloatingGlassSurface<S: Shape>: ViewModifier {
     }
 
     private func nativeSurface(_ content: Content) -> some View {
-        content.compatGlass(in: shape)
+        content.compatGlass(interactive: interactive, tint: tint, in: shape)
             .clipShape(shape)
             .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.09), radius: 12, y: 4)
     }
