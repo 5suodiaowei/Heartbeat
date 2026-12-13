@@ -351,7 +351,11 @@ private struct SplashCoverWall: View {
         let pitchY = pitchX
         let visibleWidth = size.width / scale
         let visibleHeight = size.height / scale
-        let rowCount = max(6, Int(ceil(visibleHeight / pitchY)) + 1)
+        // 行数取与屏高最接近的整数行：整墙居中后上下只裁掉
+        // 几 pt，第一排从顶部完整开始、最后一排完整收尾。
+        // 旧公式 ceil+1 多出一整行，上下各露半排。倾斜探出
+        // 的四角由 overscan 行补，不露空。
+        let rowCount = max(3, Int((visibleHeight / pitchY).rounded()))
         // 倾斜后屏幕角点在墙坐标里的最远探出量（逆旋转 + 除以
         // scale）：横向 (W/2·cosθ + H/2·sinθ)/scale，纵向同理
         // 交换 sin/cos。覆盖区间随漂移滑动一个 cycle，右端最退
