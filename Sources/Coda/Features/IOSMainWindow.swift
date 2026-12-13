@@ -862,6 +862,15 @@ public struct IOSMainWindow: View {
                 // 本来就异步加载）。主界面也在同一时刻挂载。
                 try? await Task.sleep(nanoseconds: 900_000_000)
                 mainInterfaceMounted = true
+                // 预热其余 tab 页（错开挂载，多半还在开屏后面）：
+                // 懒挂载让第一次点搜索/资料库时整页同步构建，
+                // 把 tab 胶囊滑动动画的帧吃掉、看起来像直接跳。
+                // 预热后点按切换只剩透明度变化，胶囊滑得动。
+                // 已进主页的话再多等一会，避开刚进来的操作。
+                try? await Task.sleep(nanoseconds: splashDismissed ? 2_500_000_000 : 600_000_000)
+                visitedTabs.insert(.search)
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                visitedTabs.insert(.library)
                 await DownloadManager.shared.start()
                 await account.bootstrap()
                 if settings.autoCheckUpdates {

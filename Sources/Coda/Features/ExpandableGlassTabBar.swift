@@ -57,6 +57,10 @@ struct ExpandableBottomChrome: View {
     /// rebounds as it settles, like the iOS 26 system tab bar.
     @State private var pillLeading: CGFloat
     @State private var pillTrailing: CGFloat
+    /// Tab index the pill is currently travelling to (or resting on).
+    /// A tap starts the pill before the page switches, so the
+    /// selection change a tick later must not restart the springs.
+    @State private var pillTargetIndex: CGFloat
     /// Pill centre in tab units while a drag is scrubbing the tab strip;
     /// nil when no drag is active. The pill edges chase this centre with
     /// asymmetric springs, so the capsule stretches liquidly behind the
@@ -133,6 +137,7 @@ struct ExpandableBottomChrome: View {
         let index = CGFloat(IOSTab.barItems.firstIndex { $0.tab == selection.wrappedValue } ?? 0)
         _pillLeading = State(initialValue: index)
         _pillTrailing = State(initialValue: index + 1)
+        _pillTargetIndex = State(initialValue: index)
     }
 
     var body: some View {
@@ -168,6 +173,11 @@ struct ExpandableBottomChrome: View {
             // and the pill is already following it; only tap-travel
             // needs the pill sprung home here.
             guard pillDragCenter == nil else { return }
+            // A tap already started the pill toward this tab before
+            // switching the page; restarting the springs here would
+            // kill its velocity mid-slide.
+            let index = CGFloat(IOSTab.barItems.firstIndex { $0.tab == tab } ?? 0)
+            guard index != pillTargetIndex else { return }
             movePill(to: tab)
         }
         .onChange(of: isLandscape) { landscape in
@@ -342,8 +352,8 @@ struct ExpandableBottomChrome: View {
                       barHeight: barHeight, horizontalInset: horizontalInset,
                       minimize: minimize, centerY: centerY, lift: pillDragLift,
                       opacity: 1 - fade(expansion, 0, 0.35),
-                      fill: colorScheme == .dark ? Color.white.opacity(0.10)
-                                                  : Color.black.opacity(0.075))
+                      fill: colorScheme == .dark ? Color.white.opacity(0.14)
+                                                  : Color.black.opacity(0.09))
     }
 
     /// Slides the pill to `tab`: the edge in the direction of travel
@@ -351,6 +361,7 @@ struct ExpandableBottomChrome: View {
     /// until both edges settle (with a slight overshoot rebound).
     private func movePill(to tab: IOSTab) {
         let index = CGFloat(IOSTab.barItems.firstIndex { $0.tab == tab } ?? 0)
+        pillTargetIndex = index
         // Split or scroll-shrunk, the pill is hidden or folded into the
         // round button; snap it home so it is already in place when the
         // full bar comes back.
@@ -465,7 +476,25 @@ struct ExpandableBottomChrome: View {
                 } else if selection == item.tab {
                     onReselect(item.tab)
                 } else {
-                    withAnimation(barSpring) { selection = item.tab }
+                    // Start the pill travelling FIRST, in this tap's
+                    // own transaction, then switch the page on the
+                    // next runloop tick. Switching first (the old
+                    // way, pill sprung from onChange) let the page
+                    // swap — worst case a first-visit page mounting
+                    // synchronously — eat the pill's opening frames,
+                    // so the capsule appeared to jump instead of
+                    // sliding. One tick later is visually in sync
+                    // with the capsule, like the system tab bar.
+                    movePill(to: item.tab)
+                    let tab = item.tab
+                    DispatchQueue.main.async {
+                        // A faster second tap may have retargeted
+                        // the pill already; only the latest wins.
+                        let index = CGFloat(IOSTab.barItems.firstIndex { $0.tab == tab } ?? 0)
+                        if pillTargetIndex == index {
+                            selection = tab
+                        }
+                    }
                 }
             } label: {
                 TabLabel(icon: item.icon, title: item.title, index: index,
