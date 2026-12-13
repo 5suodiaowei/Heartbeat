@@ -92,7 +92,9 @@ struct SettingsView: View {
                 Section("主题模式") {
                     Picker(selection: $settings.appearance) {
                         ForEach(AppAppearance.allCases) { mode in
-                            Label(mode.title, systemImage: mode.systemImage)
+                            // Text only: a Label option would also show its
+                            // icon next to the selected value on the right.
+                            Text(mode.title)
                                 .tag(mode)
                         }
                     } label: {

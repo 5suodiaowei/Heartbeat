@@ -42,40 +42,24 @@ struct PlaybackAudioSettingsView: View {
                     .foregroundStyle(.secondary)
 
                 Picker("无线网络播放音质", selection: qualityBinding(forCellular: false)) {
-                    Label {
-                        Text("总是最高")
-                    } icon: {
-                        Image(systemName: "waveform")
-                            .font(.system(size: 9, weight: .semibold))
-                    }
-                    .tag(NetworkQualityChoice.highest)
+                    // Text only: a Label option would also show its icon
+                    // next to the selected value on the right.
+                    Text("总是最高")
+                        .tag(NetworkQualityChoice.highest)
                     ForEach(AudioQuality.allCases) { quality in
-                        Label {
-                            Text(quality.displayName)
-                        } icon: {
-                            Image(systemName: "waveform")
-                                .font(.system(size: 9, weight: .semibold))
-                        }
-                        .tag(NetworkQualityChoice.tier(quality))
+                        Text(quality.displayName)
+                            .tag(NetworkQualityChoice.tier(quality))
                     }
                 }
 
                 Picker("蜂窝网络播放音质", selection: qualityBinding(forCellular: true)) {
-                    Label {
-                        Text("总是最高")
-                    } icon: {
-                        Image(systemName: "waveform")
-                            .font(.system(size: 9, weight: .semibold))
-                    }
-                    .tag(NetworkQualityChoice.highest)
+                    // Text only: a Label option would also show its icon
+                    // next to the selected value on the right.
+                    Text("总是最高")
+                        .tag(NetworkQualityChoice.highest)
                     ForEach(AudioQuality.allCases) { quality in
-                        Label {
-                            Text(quality.displayName)
-                        } icon: {
-                            Image(systemName: "waveform")
-                                .font(.system(size: 9, weight: .semibold))
-                        }
-                        .tag(NetworkQualityChoice.tier(quality))
+                        Text(quality.displayName)
+                            .tag(NetworkQualityChoice.tier(quality))
                     }
                 }
 
