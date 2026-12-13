@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// 开屏封面墙：倾斜漂移的封面墙 + 扫光，铺满整个屏幕、
+// 开屏封面墙：倾斜漂移的封面墙，铺满整个屏幕、
 // 延伸到标题和按钮后面；标题/胶囊按钮叠在墙上面。
 // 动画页没有 App 图标（图标只在静态启动图上）。
 //
@@ -7,7 +7,7 @@
 // (living-posters-carousel, https://stringers.io/motion/,
 //  komako-workshop/stringers, MIT License)。保留其参数：墙倾斜 -9.45°
 // (-0.165 rad)、卡片 pitch 150pt、行间交错 57pt、相邻行反向漂移
-// (600pt / 22s)、扫光周期 5.5s、拖拽惯性衰减 exp(-2.6t)、
+// (600pt / 22s)、拖拽惯性衰减 exp(-2.6t)、
 // 入场弹簧 (response 0.8, damping 0.85) 与按钮按压弹簧
 // (response 0.3, damping 0.45)。原版海报是 Metal 逐像素程序绘制，
 // 这里换成真实歌曲封面（单个 Canvas 绘制 + 现有 ImageCache），背景跟随
@@ -329,7 +329,7 @@ private enum SplashCoverCache {
 
 // MARK: - 封面墙
 
-/// 倾斜漂移的封面墙：相邻行反向缓慢漂移，扫光每 5.5s 扫过，
+/// 倾斜漂移的封面墙：相邻行反向缓慢漂移，
 /// 拖动整墙跟随、松手带惯性（衰减 exp(-2.6t)，同参考实现）。
 @MainActor
 private struct SplashCoverWall: View {
@@ -338,7 +338,7 @@ private struct SplashCoverWall: View {
     let colorScheme: ColorScheme
 
     // 参考实现参数按演示画布等比缩放：演示 pitchX 150、行交错 57、
-    // 倾斜 -0.165 rad、漂移 600pt/22s、扫光周期 5.5s。真机按屏宽
+    // 倾斜 -0.165 rad、漂移 600pt/22s。真机按屏宽
     // 算 pitch：iPhone 五排（原七排 pitch 放大约 1.4 倍，封面跟着
     // 放大填满，每帧少画约三成卡片减掉帧），iPad 封顶同比例放大、
     // 排数同样减少。
@@ -414,7 +414,7 @@ private struct SplashCoverWall: View {
 
     var body: some View {
         GeometryReader { geo in
-            // 漂移只有 27pt/s、扫光 5.5s 一周期，60fps 足够顺；
+            // 漂移只有 27pt/s，60fps 足够顺；
             // 不限帧时 ProMotion 按 120Hz 每帧重建整墙视图，
             // 冷启动头几帧还要叠加纹理上传，就是那一下掉帧。
             TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
@@ -472,7 +472,6 @@ private struct SplashCoverWall: View {
                                           rowCount: m.rowCount)
         let innerWidth = cycle * 2 + CGFloat(m.overscanCols * 2) * m.pitchX
         let innerHeight = m.pitchY * CGFloat(m.rowCount + m.overscanRows * 2)
-        let sweepPhase = (t / 5.5).truncatingRemainder(dividingBy: 1)
         return Canvas(opaque: true) { context, canvasSize in
             // 不透明画布先填背景色（墙后本来就是纯色背景），
             // 省掉整屏 alpha 合成；间隙露出的还是这个颜色。
@@ -504,25 +503,6 @@ private struct SplashCoverWall: View {
                              metrics: m, steps: steps)
                 }
             }
-            // 扫光画进同一 Canvas：5.5s 一周期斜向光带。
-            // 以前是单独视图 + plusLighter/overlay 混合模式，
-            // 每帧逼整屏离屏合成一遍；现在同一次绘制里普通
-            // alpha 填充，位置/宽度/角度/浓度与旧版一致。
-            context.translateBy(x: innerWidth / 2, y: innerHeight / 2)
-            context.scaleBy(x: 1 / m.scale, y: 1 / m.scale)
-            context.rotate(by: .radians(0.165))
-            let span = canvasSize.width + canvasSize.height
-            let sweepX = -span * 0.6 + CGFloat(sweepPhase) * span * 1.2
-            context.translateBy(x: sweepX, y: 0)
-            context.rotate(by: .radians(24 * .pi / 180))
-            let sweepRect = CGRect(x: -75, y: -canvasSize.height * 0.8,
-                                   width: 150, height: canvasSize.height * 1.6)
-            context.fill(Path(sweepRect), with: .linearGradient(
-                Gradient(colors: [.clear,
-                                  .white.opacity(colorScheme == .dark ? 0.10 : 0.12),
-                                  .clear]),
-                startPoint: CGPoint(x: -75, y: 0),
-                endPoint: CGPoint(x: 75, y: 0)))
         } symbols: {
             // 占位墙的音符（无封面时用），尺寸在绘制时缩放。
             Image(systemName: "music.note")
