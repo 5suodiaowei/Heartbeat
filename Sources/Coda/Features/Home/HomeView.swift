@@ -271,7 +271,7 @@ private struct StandardHomeView: View {
         }
         .loadingCrossfade(model.loadingModules)
         .background(Theme.LikedMusic.background(colorScheme))
-        .appRootNavigationTitle(String(localized: "主页"))
+        .appRootNavigationTitle(String(localized: "推荐"))
         #if os(iOS)
         // Phone: no top icon group — 一起听 / 识曲 / 设置 live in the
         // bottom bar's account menu. iPad keeps the toolbar pill.
