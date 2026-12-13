@@ -270,13 +270,9 @@ struct ExpandableBottomChrome: View {
                 // not just its opacity — otherwise the invisible label
                 // keeps pushing the icon above the shrunk circle's centre.
                 VStack(spacing: 3 * (1 - minimize)) {
-                    if item.tab == .library {
-                        LibraryTabIcon()
-                    } else {
-                        Image(systemName: item.icon)
-                            .font(.system(size: 20, weight: .semibold))
-                            .symbolVariant(.fill)
-                    }
+                    Image(systemName: item.icon)
+                        .font(.system(size: 20, weight: .semibold))
+                        .symbolVariant(.fill)
                     Text(item.title)
                         .font(.system(size: 11, weight: .semibold))
                         .frame(height: 13 * (1 - minimize))
@@ -567,30 +563,6 @@ struct ExpandableBottomChrome: View {
         let target: CGFloat = shrink ? 1 : 0
         guard minimize != target else { return }
         withAnimation(barSpring) { minimize = target }
-    }
-}
-
-/// 资料库 tab icon, drawn to match Apple Music's note-in-a-stacked-square
-/// (the closest SF Symbol needs a newer OS than the iOS 16 target):
-/// a rounded square holding a music note, with stack lines on its right.
-private struct LibraryTabIcon: View {
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .stroke(lineWidth: 1.8)
-                .frame(width: 19, height: 19)
-                .offset(x: -2)
-            Image(systemName: "music.note")
-                .font(.system(size: 11, weight: .bold))
-                .offset(x: -2.5)
-            VStack(spacing: 3.5) {
-                Capsule().frame(width: 3.5, height: 1.8)
-                Capsule().frame(width: 3.5, height: 1.8)
-                Capsule().frame(width: 3.5, height: 1.8)
-            }
-            .offset(x: 9.5)
-        }
-        .frame(width: 24, height: 22)
     }
 }
 

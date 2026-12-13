@@ -9,7 +9,7 @@ extension IOSTab {
     static let barItems: [GlassTabBar.Item] = [
         .init(tab: .home, title: "主页", icon: "house"),
         .init(tab: .search, title: "搜索", icon: "magnifyingglass"),
-        .init(tab: .library, title: "资料库", icon: "music.note.list"),
+        .init(tab: .library, title: "资料库", icon: "square.stack"),
     ]
 }
 
