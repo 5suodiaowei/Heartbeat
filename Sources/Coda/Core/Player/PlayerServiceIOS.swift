@@ -572,13 +572,19 @@ final class PlayerService: ObservableObject {
     /// resumes the starting track from that point — used by song recognition,
     /// which plays a match from where the song was heard.
     func play(tracks: [Track], source: PlaySource, startAt track: Track? = nil,
-              context: PlayContext? = nil, startPosition: TimeInterval = 0) {
+              context: PlayContext? = nil, startPosition: TimeInterval = 0,
+              haptic: Bool = true) {
         guard !tracks.isEmpty else { return }
         let provider = MusicProviderContext.shared.current
         guard tracks.allSatisfy({ ($0.platformSong?.source.rawValue ?? "netease") == provider.rawValue }) else {
             ToastCenter.shared.show("请先切换到歌曲所属的音乐平台")
             return
         }
+        // Tapping a song in a list (startAt set) buzzes at the strength
+        // chosen in 设置 → 播放与音频 → 触感反馈; play-all / card play
+        // buttons (startAt nil), auto-advance and CarPlay (haptic: false)
+        // stay silent. Every list entry point funnels through here.
+        if haptic, track != nil { IMusicHaptics.lightImpact() }
         // Only clear once the song is actually changing: the platform-mismatch
         // toast above leaves the room song untouched, so the divergence stands.
         listenTogetherClearDivergence()
@@ -1189,6 +1195,8 @@ final class PlayerService: ObservableObject {
 
     /// Jump to a track in the upcoming list (queue panel click).
     func jumpTo(_ track: Track) {
+        // Queue row tap: same tap-a-song buzz as list rows.
+        IMusicHaptics.lightImpact()
         let formerSongID = currentTrack?.id
         let previousDisplaySongIDs = listenTogetherDisplaySongIDs
         if let nextIdx = playNextList.firstIndex(where: { $0.id == track.id }) {
@@ -1272,6 +1280,7 @@ final class PlayerService: ObservableObject {
         // The jump below always starts a song; a stale row or an FM row
         // changes nothing, so neither clears the divergence.
         listenTogetherClearDivergence()
+        IMusicHaptics.lightImpact()
         startPlaying(selected.track)
         listenTogetherReportTransport(.goTo, formerSongID: formerSongID)
         listenTogetherReportQueueEditIfIDsChanged(from: previousDisplaySongIDs)

@@ -334,7 +334,7 @@ public final class CarPlayConnector: NSObject {
     /// The list already contains the phone's track metadata. Playback resolves
     /// audio through its shared local-first player without loading the list again.
     static func playLoadedTracks(_ tracks: [Track], context: PlayContext, startAt: Track? = nil) {
-        PlayerService.shared.play(tracks: tracks, source: context.source, startAt: startAt, context: context)
+        PlayerService.shared.play(tracks: tracks, source: context.source, startAt: startAt, context: context, haptic: false)
     }
 
     /// Opens the current track's album, falling back to its first artist when the track carries no

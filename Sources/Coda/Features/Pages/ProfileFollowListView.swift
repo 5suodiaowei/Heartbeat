@@ -40,6 +40,7 @@ struct ProfileFollowListView: View {
     /// the main window's openDestination appends to the selected tab's
     /// stack, hidden behind this sheet.
     @State private var path: [Destination] = []
+    @State private var pathDepth = 0
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -126,6 +127,13 @@ struct ProfileFollowListView: View {
         // until the sheet was dismissed, then the page appeared behind
         // it). Same placement as the Settings sheet (LibraryView).
         .environment(\.openDestination, openDestination)
+        // Same tap-into-detail buzz as the main window's stacks.
+        .onChange(of: path) { newPath in
+            #if os(iOS)
+            if newPath.count > pathDepth { IMusicHaptics.lightImpact() }
+            #endif
+            pathDepth = newPath.count
+        }
         .task { await load(reset: true) }
     }
 

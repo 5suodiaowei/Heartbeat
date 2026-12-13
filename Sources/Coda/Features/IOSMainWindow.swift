@@ -792,6 +792,9 @@ public struct IOSMainWindow: View {
     @State private var searchPath: [Destination] = []
     @State private var libraryPath: [Destination] = []
     @State private var iPadPath: [Destination] = []
+    /// Last seen depth of each path above, to tell a push (tap a card/row
+    /// into a detail page) from a pop or a reset.
+    @State private var pathDepths = [0, 0, 0, 0]
 
     public init() {}
 
@@ -811,6 +814,14 @@ public struct IOSMainWindow: View {
         .onChange(of: account.sessionRevision) { _ in
             homePath = []; searchPath = []; libraryPath = []; iPadPath = []
         }
+        // Tapping a playlist / album / artist / chart card or row into its
+        // detail page buzzes at the chosen 触感反馈 strength, wherever the
+        // tap lives: every NavigationLink and openDestination push lands
+        // on one of these paths. Pops and resets only shrink a path.
+        .onChange(of: homePath) { notePathDepth($0, slot: 0) }
+        .onChange(of: searchPath) { notePathDepth($0, slot: 1) }
+        .onChange(of: libraryPath) { notePathDepth($0, slot: 2) }
+        .onChange(of: iPadPath) { notePathDepth($0, slot: 3) }
             .environmentObject(settings)
             .environmentObject(toasts)
             .environmentObject(artworkStore)
@@ -845,6 +856,10 @@ public struct IOSMainWindow: View {
                         withAnimation(.easeOut(duration: 0.35)) { splashDismissed = true }
                     }
                     .environmentObject(account)
+                    // 开屏深浅跟设置里的主题模式走（默认深色），不看系统外观。
+                    // overlay 挂在根视图 .preferredColorScheme 外面，不单独加
+                    // 这一行，开屏读到的就是系统深浅。
+                    .preferredColorScheme(settings.appearance.preferredColorScheme)
                     .transition(.opacity)
                 }
             }
@@ -1137,6 +1152,11 @@ public struct IOSMainWindow: View {
     private func switchTab(_ tab: IOSTab) {
         popToRoot(tab)
         if tab != selectedTab { selectedTab = tab }
+    }
+
+    private func notePathDepth(_ path: [Destination], slot: Int) {
+        if path.count > pathDepths[slot] { IMusicHaptics.lightImpact() }
+        pathDepths[slot] = path.count
     }
 
     private func openDestination(_ destination: Destination) {

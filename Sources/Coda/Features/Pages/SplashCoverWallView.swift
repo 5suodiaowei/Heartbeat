@@ -10,8 +10,9 @@
 // (600pt / 22s)、扫光周期 5.5s、拖拽惯性衰减 exp(-2.6t)、
 // 入场弹簧 (response 0.8, damping 0.85) 与按钮按压弹簧
 // (response 0.3, damping 0.45)。原版海报是 Metal 逐像素程序绘制，
-// 这里换成真实歌曲封面（SwiftUI 视图 + 现有 ImageCache），背景改为
-// 跟随系统深浅色（浅色白、深色黑），按钮改为霓虹呼吸黑白版。
+// 这里换成真实歌曲封面（SwiftUI 视图 + 现有 ImageCache），背景跟随
+// 设置里的主题模式（默认深色；跟随系统时才看系统外观，由
+// IOSMainWindow 给开屏单独挂 .preferredColorScheme），按钮改为霓虹呼吸黑白版。
 // 详见 ThirdPartyNotices/StringersLivingPosters.md。
 
 #if os(iOS)
@@ -139,9 +140,9 @@ struct SplashCoverWallView: View {
 
     // MARK: - 封面数据
 
-    /// 第一帧已用同步种子（缓存里图片就绪的封面）显示；这里异步刷新：
-    /// 新封面整批预加载完、只保留加载成功的，再整墙替换。没加载到的
-    /// 封面不上墙，所以漂移过程中不会出现白格再加载出来。
+    /// 第一帧已用同步种子（缓存里图片就绪的封面）显示；这里异步刷新
+    /// 只为下次冷启动备好缓存：新 URL 存本地、图片预热进 ImageCache，
+    /// 本次开屏绝不换墙。第一帧是什么排版，这次全程就是什么排版。
     private func loadCovers() async {
         let key = isLoggedIn ? SplashCoverCache.recentKey : SplashCoverCache.hotKey
         var fetched = isLoggedIn ? await Self.recentCoverURLs() : await Self.hotCoverURLs()
@@ -160,42 +161,17 @@ struct SplashCoverWallView: View {
         }
         guard !Task.isCancelled, !fetched.isEmpty else { return }
         SplashCoverCache.store(fetched, forKey: key)
-        // 种子封面已经够铺满一屏不重复时，本次开屏不再换墙：
-        // 漂移中途整墙替换（哪怕不淡入）格子里的图会突然变，
-        // 交叉淡入更会透出白底、整墙白闪。新 URL 已存缓存，
-        // 下次冷启动种子直接用新的。
-        guard readyCovers.count < 45 else { return }
-        // 墙上最多用 60 张，整批加载完才替换。
-        let wanted = Array(fetched.prefix(Self.poolTarget))
-        guard wanted != readyCovers.map(\.url) else { return }
-        let loaded = await Self.preload(wanted)
-        guard !Task.isCancelled, !loaded.isEmpty else { return }
-        // 瞬时替换，不做交叉淡入：淡入过程中新旧封面都半透明，
-        // 透出白色背景，屏幕内的格子会先白一会才显示封面。
-        readyCovers = loaded
+        // 本次开屏不换墙，无条件：以前种子少于 45 张时异步整批
+        // 加载完就整墙替换，封面集合变了、排列步长又随池子大小
+        // 变化，墙闪一下变成另外的排版（种子够 45 张时才不换，
+        // 所以是「有时候」闪）。现在新封面只预热进图片缓存，
+        // 下次冷启动种子直接用新的；种子为空时本次全程占位墙，
+        // 同样不中途换成真封面。
+        await ImageCache.shared.prefetch(urls: Array(fetched.prefix(Self.poolTarget)))
     }
 
     /// 封面池目标张数（iPhone 一屏墙格约 45 个，60 张足够不重复）。
     private static let poolTarget = 60
-
-    /// 并发预加载整批封面，只返回加载成功的（保持原顺序）。
-    private static func preload(_ urls: [URL]) async -> [SplashReadyCover] {
-        await withTaskGroup(of: (Int, SplashReadyCover?).self) { group in
-            for (offset, url) in urls.enumerated() {
-                group.addTask {
-                    guard let image = await ImageCache.shared.image(for: url) else {
-                        return (offset, nil)
-                    }
-                    return (offset, SplashReadyCover(url: url, image: image))
-                }
-            }
-            var results: [(Int, SplashReadyCover)] = []
-            for await (offset, cover) in group {
-                if let cover { results.append((offset, cover)) }
-            }
-            return results.sorted { $0.0 < $1.0 }.map(\.1)
-        }
-    }
 
     /// 已登录：最近播放封面（与主页最近播放同一接口）。
     private static func recentCoverURLs() async -> [URL] {
@@ -518,7 +494,8 @@ private struct SplashCoverWall: View {
             Color(white: 0.12)
             if covers.isEmpty {
                 // 一张就绪封面都没有（首次安装/缓存被清）：彩色渐变占位，
-                // 第一帧就显示，绝不白屏；新封面整批加载完再整墙替换。
+                // 第一帧就显示，绝不白屏；本次开屏全程占位，
+                // 异步刷到的真封面只存缓存，下次冷启动再生效。
                 LinearGradient(colors: Self.placeholderColors[index % Self.placeholderColors.count],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
                 Image(systemName: "music.note")

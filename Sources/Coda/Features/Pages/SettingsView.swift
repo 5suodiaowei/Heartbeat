@@ -94,7 +94,7 @@ struct SettingsView: View {
                                 .tag(mode)
                         }
                     } label: {
-                        Label("主题模式", systemImage: "paintpalette.fill")
+                        Label("主题模式", systemImage: "circle.lefthalf.striped.horizontal")
                     }
                     Text("跟随系统会根据设备外观自动切换浅色和深色主题。")
                         .font(Theme.Typography.caption)
