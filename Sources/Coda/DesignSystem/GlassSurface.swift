@@ -29,8 +29,6 @@ struct LegacyGlassBackground<S: Shape>: View {
     var light: CGPoint?
     var glow: Double = 0
     var tint: Color? = nil
-    /// Clear glass: no grey face overlay, only material and edge light.
-    var clear: Bool = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -40,10 +38,8 @@ struct LegacyGlassBackground<S: Shape>: View {
                 if let tint { shape.fill(tint) }
             }
             .overlay {
-                if !clear {
-                    shape.fill((dark ? Color.black : .white)
-                        .opacity(GlassSurfaceStyle.faceOpacity(dark: dark)))
-                }
+                shape.fill((dark ? Color.black : .white)
+                    .opacity(GlassSurfaceStyle.faceOpacity(dark: dark)))
             }
             .overlay {
                 shape.fill(LinearGradient(
@@ -110,7 +106,6 @@ struct LegacyGlassSurface<S: Shape>: ViewModifier {
     let shape: S
     let interactive: Bool
     var tint: Color? = nil
-    var clear: Bool = false
 
     @State private var light: CGPoint?
     @State private var hovering = false
@@ -143,7 +138,7 @@ struct LegacyGlassSurface<S: Shape>: ViewModifier {
         content
             .background {
                 LegacyGlassBackground(shape: shape, light: light, glow: glow,
-                                      tint: tint, clear: clear)
+                                      tint: tint)
                     .animation(.easeOut(duration: 0.18), value: glow)
             }
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
@@ -282,10 +277,6 @@ struct FloatingGlassSurface<S: Shape>: ViewModifier {
     /// chrome that only hosts controls should not squash.
     var interactive: Bool = false
     var tint: Color? = nil
-    /// Pieces inside one glass container share a single shadow cast by
-    /// the caller; per-piece shadows would stack where pieces overlap
-    /// or merge. Standalone chrome keeps its own.
-    var shadow: Bool = true
     @Environment(\.colorScheme) private var colorScheme
 
     @ViewBuilder
@@ -312,10 +303,7 @@ struct FloatingGlassSurface<S: Shape>: ViewModifier {
     private func nativeSurface(_ content: Content) -> some View {
         content.compatGlass(interactive: interactive, tint: tint, in: shape)
             .clipShape(shape)
-            .shadow(color: shadow
-                        ? .black.opacity(colorScheme == .dark ? 0.22 : 0.09)
-                        : .clear,
-                    radius: 12, y: 4)
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.09), radius: 12, y: 4)
     }
 }
 
