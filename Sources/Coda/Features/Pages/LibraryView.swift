@@ -65,6 +65,7 @@ struct LibraryView: View {
             if isPhone {
                 GeometryReader { geometry in
                     phoneBody(size: geometry.size, safeAreaInsets: geometry.safeAreaInsets)
+                        .appRootNavigationTitle(rootNavigationTitle(size: geometry.size))
                 }
                     .alert("编辑用户名", isPresented: $showNicknameAlert) {
                         TextField("昵称", text: $nicknameDraft)
@@ -106,10 +107,10 @@ struct LibraryView: View {
                 #endif
             } else {
                 tabletPage
+                    .appRootNavigationTitle(String(localized: "我的"))
             }
         }
         .textCase(nil)
-        .appRootNavigationTitle(String(localized: "我的"))
         .panelRefresh(key: "ios-library:\(account.sessionRevision):\(account.libraryRevision):\(SidebarResources.playbackRevision)") { force in
             guard account.provider.supports(.profileStatistics), let uid = account.authenticatedAccountID else {
                 profileDetail.reset()
@@ -151,23 +152,19 @@ struct LibraryView: View {
                 EmptyView()
             }
         }
-        // No toolbar pill on the My page (iOS): the 一起听 / 听歌识曲 /
-        // 设置 icons live on Home and Search only. Hanging them here
-        // also leaked them over the landscape 3D flow (and flashed
-        // them during push/pop) whenever the system bar reappeared.
-        #if os(macOS)
+        // The 一起听 / 听歌识曲 / 设置 toolbar pill belongs to the
+        // PORTRAIT My page (and iPad / Mac, as before). Phone
+        // landscape must not carry it: hanging the items on this root
+        // leaked them over the landscape 3D flow and flashed them
+        // during push/pop whenever the system bar reappeared. So the
+        // phone attaches the pill inside `phonePageLandscape`, only
+        // while portrait; the landscape 3D branch never gets it, and
+        // there is nothing to flash over the flow or its sub-pages.
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showSettings = true
-                } label: {
-                    Image(systemName: "gearshape")
-                        .foregroundStyle(Theme.accent)
-                }
-                .accessibilityLabel("设置")
+            if !isPhone {
+                libraryToolbar
             }
         }
-        #endif
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 SettingsView()
@@ -202,6 +199,43 @@ struct LibraryView: View {
                 }
             }
             Button("取消", role: .cancel) { newPlaylistName = "" }
+        }
+    }
+
+    /// 一起听 / 听歌识曲 / 设置, in the original order and placement.
+    /// Attached only where the My page is portrait (phone) or not a
+    /// phone at all (iPad / Mac) — never in phone landscape.
+    @ToolbarContentBuilder
+    private var libraryToolbar: some ToolbarContent {
+        #if os(iOS)
+        if account.provider == .netease {
+            ToolbarItem(placement: .primaryAction) {
+                NavigationLink(value: Destination.listenTogether) {
+                    ListenTogetherIcon(height: 24)
+                }
+                .accessibilityLabel("一起听")
+                .accessibilityHint("和朋友一起听歌")
+            }
+        }
+        if account.provider == .netease {
+            ToolbarItem(placement: .primaryAction) {
+                NavigationLink(value: Destination.songRecognition) {
+                    Image(systemName: "waveform")
+                        .foregroundStyle(Theme.accent)
+                }
+                .accessibilityLabel("听歌识曲")
+                .accessibilityHint("识别正在播放的歌曲")
+            }
+        }
+        #endif
+        ToolbarItem(placement: .primaryAction) {
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .foregroundStyle(Theme.accent)
+            }
+            .accessibilityLabel("设置")
         }
     }
 
@@ -302,6 +336,21 @@ struct LibraryView: View {
         }
     }
 
+    /// Phone landscape draws its own "音乐库" / playlist titles over the
+    /// 3D flow, so the root system title must be empty there — not merely
+    /// hidden with the navigation bar. UIKit can briefly un-hide that
+    /// bar during a push/pop transition, which flashed "我的" over the
+    /// current title before the bar hider reasserted itself. Portrait
+    /// keeps the original "我的" title.
+    private func rootNavigationTitle(size: CGSize) -> String {
+        #if os(iOS)
+        if phoneLayout.isEnabled && size.width >= 600 && size.height <= size.width {
+            return ""
+        }
+        #endif
+        return String(localized: "我的")
+    }
+
     @ViewBuilder
     private func phoneBody(size: CGSize, safeAreaInsets: EdgeInsets) -> some View {
         #if os(iOS)
@@ -338,6 +387,14 @@ struct LibraryView: View {
             }
             .preference(key: LandscapeCoverFlowActiveKey.self, value: isLandscapePhone)
             .toolbar(isLandscapePhone ? .hidden : .automatic, for: .tabBar)
+            // Portrait only: the toolbar pill (see `libraryToolbar`).
+            // In landscape this page carries no toolbar items at all,
+            // so nothing can leak or flash over the 3D flow.
+            .toolbar {
+                if !isLandscapePhone {
+                    libraryToolbar
+                }
+            }
     }
     #endif
 

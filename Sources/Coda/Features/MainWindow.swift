@@ -194,6 +194,7 @@ struct MainWindow: View {
         .environment(\.openLogin, { showLogin = true })
         .environment(\.openDestination, openDestination)
         .environment(\.switchTab, switchTab)
+        .environment(\.currentTab, compactTab.wrappedValue)
         .onPreferenceChange(LandscapeCoverFlowActiveKey.self) { coverFlowActive = $0 }
         #if os(macOS)
         .modifier(PlaybackLifecycle())

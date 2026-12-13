@@ -75,11 +75,20 @@ struct LandscapeCoverFlowGeometry: Equatable {
     let reflectionRatio: CGFloat
 
     /// Coda's sizing: the side from the view, the centre leaving room for
-    /// the caption below the row.
+    /// the caption below the row. The centre sits 16pt lower than Coda's:
+    /// the song page's back button now matches the system navigation
+    /// back button's place (46pt circle, 41pt from the left, 23pt from
+    /// the top, so its bottom edge is at 69pt), and the side covers —
+    /// the ones that pass under that corner while swiping — must clear
+    /// it. On this phone (932×430) a side cover's top moves from ~60pt
+    /// to ~76pt, ~7pt below the button; the caption follows via
+    /// `coverBottom` and still ends ~12pt above the bottom row. Both
+    /// flows (song and playlist) share this geometry, so the covers
+    /// stay in the same place across the push/pop between them.
     init(size: CGSize) {
         let side = max(60, min(size.height * 0.66, size.width * 0.46))
         self.side = side
-        self.center = CGPoint(x: size.width / 2, y: max(side / 2 + 8, size.height * 0.46))
+        self.center = CGPoint(x: size.width / 2, y: max(side / 2 + 8, size.height * 0.46) + 16)
         self.dragStep = side * 0.42
         self.reflectionRatio = 0.42
         let slots = (size.width / 2 / side - Self.firstGap) / Self.step
@@ -1486,9 +1495,11 @@ private struct LandscapeMiniPlayerPill: View {
 ///   own red) on a dark pill; the other icons stay white. Which icon
 ///   that is comes from `selected`: the My page passes `.account`, the
 ///   Cloud / Recents / Downloads pages pass their own section, and the
-///   playlist / album detail pages pass nil — a playlist or album can be
-///   opened from home, search, the library or a profile, so no tab or
-///   section owns them and guessing would paint the wrong icon red.
+///   playlist / album detail pages pass nil — no tab or section item
+///   represents them, so the row falls back to the tab they were
+///   opened from (`\.currentTab`): inside a playlist opened from the
+///   My page the account icon stays red, exactly as on the My page
+///   outside, instead of losing its colour.
 struct LandscapeCoverFlowBottomRow: View {
     /// The row item for the page showing this row, if one represents it.
     enum Item: Hashable {
@@ -1568,6 +1579,9 @@ struct LandscapeCoverFlowBottomRow: View {
 
     @Environment(\.openDestination) private var openDestination
     @Environment(\.switchTab) private var switchTab
+    /// The tab this page was opened from, for pages that pass no
+    /// `selected` of their own (playlist / album details).
+    @Environment(\.currentTab) private var currentTab
     @Environment(\.colorScheme) private var colorScheme
     /// False while another 3D page owns the chrome positions (push/pop
     /// transition): this row must not draw a second copy.
@@ -1576,6 +1590,19 @@ struct LandscapeCoverFlowBottomRow: View {
     /// Unselected icons: black in light mode, white in dark. The
     /// selected icon keeps the accent red either way.
     private var iconColor: Color { colorScheme == .dark ? .white : .black }
+
+    /// The item lit red: the page's own `selected` when it passes one,
+    /// otherwise the tab it was opened from, so entering a playlist
+    /// from the My page keeps the account icon red inside.
+    private var effectiveSelected: Item? {
+        if let selected { return selected }
+        switch currentTab {
+        case .home: return .home
+        case .search: return .search
+        case .library: return .account
+        case nil: return nil
+        }
+    }
 
     var body: some View {
         HStack(spacing: Self.groupSpacing) {
@@ -1610,7 +1637,7 @@ struct LandscapeCoverFlowBottomRow: View {
     /// instead of pushing the same page on top of itself.
     private func sectionIcon(_ systemName: String, item: Item, action: @escaping () -> Void) -> some View {
         rowIcon(systemName, item: item) {
-            guard selected != item else { return }
+            guard effectiveSelected != item else { return }
             action()
         }
     }
@@ -1622,7 +1649,7 @@ struct LandscapeCoverFlowBottomRow: View {
     /// darker-tinted glass disc; the rest follow the scheme
     /// (black in light mode, white in dark).
     private func rowIcon(_ systemName: String, item: Item, action: @escaping () -> Void) -> some View {
-        let isSelected = selected == item
+        let isSelected = effectiveSelected == item
         return Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 20, weight: .semibold))
@@ -1756,33 +1783,43 @@ struct LandscapeSongCoverFlowPage: View {
             )
             .frame(width: flowSize.width, height: flowSize.height)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            // Top bar: one circular back button + centred title, at the
-            // very top. With the full-screen size the title text ends
-            // well above the covers, and the back button clears the
-            // side covers too. The button carries the same floating
-            // Liquid Glass as the portrait tab bar and the bottom row.
+            // Top bar: centred title at the very top (unchanged), plus
+            // one circular back button matched to the system navigation
+            // back button on the search tab's subpages (measured from
+            // the 排行榜 page: 46pt circle, 41pt from the left edge,
+            // 23pt from the top). The button is overlaid separately so
+            // matching that lower position does not drag the title down
+            // with it. It carries the same floating Liquid Glass as the
+            // portrait tab bar and the bottom row, and the flow's
+            // centre is lowered (see `LandscapeCoverFlowGeometry`) so
+            // swiping covers clear the button's bottom edge.
             HStack {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(pageForeground)
-                        .frame(width: 44, height: 44)
-                        .modifier(FloatingGlassSurface(shape: Circle()))
-                        .contentShape(Circle())
-                }
+                Color.clear.frame(width: 44, height: 44)
                 Spacer()
                 Text(title)
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(pageForeground)
                     .lineLimit(1)
                 Spacer()
-                // Balance the back button so the title stays centred.
+                // Balance the title row so the title stays centred.
                 Color.clear.frame(width: 44, height: 44)
             }
             .padding(.leading, 44)
             .padding(.trailing, 44)
             .padding(.top, 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .overlay(alignment: .topLeading) {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(pageForeground)
+                        .frame(width: 46, height: 46)
+                        .modifier(FloatingGlassSurface(shape: Circle()))
+                        .contentShape(Circle())
+                }
+                .padding(.leading, 41)
+                .padding(.top, 23)
+            }
             .opacity(chromeVisible ? 1 : 0)
             .allowsHitTesting(chromeVisible)
             // Caption: the browsed song, just below the centre cover.

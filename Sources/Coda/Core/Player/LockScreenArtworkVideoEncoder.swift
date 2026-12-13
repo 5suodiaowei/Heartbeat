@@ -67,6 +67,15 @@ actor LockScreenArtworkVideoEncoder {
                     AVVideoExpectedSourceFrameRateKey: 2,
                     AVVideoMaxKeyFrameIntervalKey: 2,
                 ],
+                // Tag the video BT.709: untagged, the system can
+                // interpret it as BT.601 limited-range and the
+                // fullscreen cover visibly shifts colour (a flash)
+                // when it replaces the sRGB preview image.
+                AVVideoColorPropertiesKey: [
+                    AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                    AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                    AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+                ],
             ]
         )
         guard writer.canAdd(input) else { throw URLError(.cannotCreateFile) }

@@ -584,7 +584,11 @@ private struct SplashNeonButton: View {
         TimelineView(.animation) { timeline in
             let phase = timeline.date.timeIntervalSinceReferenceDate / 2.6 * 2 * .pi
             let breathe = 0.5 + 0.5 * cos(phase) // 0...1
-            Button(action: action) {
+            Button {
+                // 触感走播放与音频里的档位设置（关=不震，大小按档位）。
+                IMusicHaptics.lightImpact()
+                action()
+            } label: {
                 Text(title)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(foreground)

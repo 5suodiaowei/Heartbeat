@@ -27,6 +27,16 @@ private struct SwitchTabKey: EnvironmentKey {
     static let defaultValue: (IOSTab) -> Void = { _ in }
 }
 
+/// The tab whose navigation stack the reading page lives in, set by the
+/// window that owns the tabs (per stack on iPhone, so a covered tab's
+/// pages still read their own tab). Lets a pushed page that no tab or
+/// section item represents (a playlist or album detail) still light
+/// the bottom row's icon for the tab it was opened from. Nil outside a
+/// tab window.
+private struct CurrentTabKey: EnvironmentKey {
+    static let defaultValue: IOSTab? = nil
+}
+
 extension EnvironmentValues {
     var popDestination: (() -> Void)? {
         get { self[PopDestinationKey.self] }
@@ -46,6 +56,11 @@ extension EnvironmentValues {
     var switchTab: (IOSTab) -> Void {
         get { self[SwitchTabKey.self] }
         set { self[SwitchTabKey.self] = newValue }
+    }
+
+    var currentTab: IOSTab? {
+        get { self[CurrentTabKey.self] }
+        set { self[CurrentTabKey.self] = newValue }
     }
 }
 

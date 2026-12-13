@@ -29,17 +29,35 @@ actor LockScreenArtworkStore {
     /// next song pre-warms is not this one (see `activeFileURL`).
     private var onScreenFileURL: URL?
     private var hasRemovedIncompleteFiles = false
+    /// Recently computed 3:4 previews, keyed by artwork identifier.
+    /// The preview handler and the video encode both need the same
+    /// crop; without this each switch ran the Vision framing +
+    /// 1440×1920 render twice, serially, before the fullscreen
+    /// artwork could appear.
+    private var previewCache: [String: Data] = [:]
+    private var previewCacheOrder: [String] = []
 
     func previewData(from data: Data) async throws -> Data {
-        try await encoder.previewData(from: data)
+        let key = Self.identifier(data: data)
+        if let cached = previewCache[key] { return cached }
+        let preview = try await encoder.previewData(from: data)
+        previewCache[key] = preview
+        previewCacheOrder.removeAll { $0 == key }
+        previewCacheOrder.append(key)
+        while previewCacheOrder.count > 3 {
+            previewCache.removeValue(forKey: previewCacheOrder.removeFirst())
+        }
+        return preview
     }
 
     nonisolated static func identifier(data: Data) -> String {
+        // v4: BT.709 colour tags on the video (v3 files could shift
+        // colour against the sRGB preview and flash on appearance).
         // v3: face/saliency-aware framing replaced the v2 centre crop.
         // The "static" marker keeps the cache key identical to the old
         // videoURL: nil case, so videos cached by earlier builds are
         // still found instead of being orphaned.
-        var identity = Data("3x4-1440x1920-h264-v3".utf8)
+        var identity = Data("3x4-1440x1920-h264-v4".utf8)
         identity.append(data)
         identity.append(Data("static".utf8))
         return SHA256.hash(data: identity)
@@ -74,7 +92,7 @@ actor LockScreenArtworkStore {
                 removeIfPresent(url)
             }
         }
-        let preview = try await encoder.previewData(from: data)
+        let preview = try await previewData(from: data)
         try Task.checkCancellation()
         let key = Self.identifier(data: data)
         let output = directory.appendingPathComponent(key).appendingPathExtension("mp4")

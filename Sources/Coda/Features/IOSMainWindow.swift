@@ -1160,6 +1160,7 @@ public struct IOSMainWindow: View {
         NavigationStack(path: binding(for: tab)) {
             content().appDestinations()
         }
+        .environment(\.currentTab, tab)
     }
 
     @ViewBuilder
