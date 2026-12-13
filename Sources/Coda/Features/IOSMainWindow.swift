@@ -772,6 +772,14 @@ public struct IOSMainWindow: View {
     /// tab bar) is open; the shell hides the mini player while it
     /// is, the way the system menu takes over the bottom chrome.
     @State private var accountMenuOpen = false
+    /// Dummy query for the account placeholder tab's `.searchable`:
+    /// iOS 27 only separates the search-role tab into its circle
+    /// when the tab actually carries a search field (every working
+    /// example pairs role + searchable + searchTabSelection; a bare
+    /// Color.clear placeholder stayed in the bar as a fourth
+    /// "Search" tab on device). Never typed into — selection of
+    /// the tab is intercepted before its content can show.
+    @State private var accountSearchText = ""
 
     /// Whether the iPhone is in landscape, read by THIS shell from the
     /// window's own size — never reported up by a page. The shell's
@@ -1155,18 +1163,36 @@ public struct IOSMainWindow: View {
     }
 
     @available(iOS 26.0, *)
+    private func tabLabel(_ title: String, systemImage: String,
+                          tab: IOSTab) -> some View {
+        Label(title, systemImage: systemImage)
+            .foregroundStyle(selectedTab == tab ? Theme.accent : .primary)
+    }
+
+    @available(iOS 26.0, *)
     private var iOS26TabView: some View {
         TabView(selection: tabSelection) {
-            Tab("推荐", systemImage: "house", value: .home) {
+            // Custom labels with the selected colour baked in:
+            // the TabView .tint alone left 资料库 selected white
+            // on device (iOS 27.2) while 推荐 went red, and the
+            // UITabBarAppearance proxy is ignored by the Liquid
+            // Glass bar, so the label itself carries the red.
+            Tab(value: .home) {
                 tabStack(.home) { HomeView() }
+            } label: {
+                tabLabel("推荐", systemImage: "house", tab: .home)
             }
             // A regular tab: the search field lives in the page, not the bar,
             // and the 精选 playlist shelves sit under it.
-            Tab("搜索", systemImage: "magnifyingglass", value: .search) {
+            Tab(value: .search) {
                 tabStack(.search) { SearchView(query: "").id(account.sessionRevision) }
+            } label: {
+                tabLabel("搜索", systemImage: "magnifyingglass", tab: .search)
             }
-            Tab("资料库", systemImage: "square.stack", value: .library) {
+            Tab(value: .library) {
                 tabStack(.library) { LibraryView(showLogin: $showLogin) }
+            } label: {
+                tabLabel("资料库", systemImage: "square.stack", tab: .library)
             }
             // The avatar's spot: a search-role tab is the one tab
             // iOS 26 separates into its own circle at the trailing
@@ -1176,7 +1202,10 @@ public struct IOSMainWindow: View {
             // exactly over the circle, and selection is intercepted
             // in `tabSelection`, so this content never shows.
             Tab(value: .account, role: .search) {
-                Color.clear
+                NavigationStack {
+                    Color.clear
+                        .searchable(text: $accountSearchText)
+                }
             }
         }
         // Selected tab icon/label in the accent red. The root
