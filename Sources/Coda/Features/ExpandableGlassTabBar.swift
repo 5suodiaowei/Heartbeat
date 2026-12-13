@@ -40,6 +40,12 @@ struct ExpandableBottomChrome: View {
     /// 0 = full bar, 1 = scroll-shrunk (round tab button + wide player).
     @State private var minimize: CGFloat = 0
     @State private var isExpanded = false
+    /// Selection pill edges in tab units (at rest the pill spans
+    /// [index, index + 1]). The two edges spring at different speeds, so
+    /// the pill stretches liquidly while travelling between tabs and
+    /// rebounds as it settles, like the iOS 26 system tab bar.
+    @State private var pillLeading: CGFloat
+    @State private var pillTrailing: CGFloat
     @State private var showSettings = false
     @State private var showEqualizer = false
     @State private var showAddAccount = false
@@ -69,6 +75,30 @@ struct ExpandableBottomChrome: View {
         reduceMotion ? .easeOut(duration: 0.12)
                      : .spring(response: 0.40, dampingFraction: 1.0)
     }
+    /// Pill travel: the edge facing the direction of travel leads with a
+    /// quicker, bouncier spring; the trailing edge follows slower, which
+    /// is what stretches the capsule mid-flight.
+    private var pillLeadSpring: Animation {
+        reduceMotion ? .easeOut(duration: 0.15)
+                     : .spring(response: 0.32, dampingFraction: 0.74)
+    }
+    private var pillTrailSpring: Animation {
+        reduceMotion ? .easeOut(duration: 0.15)
+                     : .spring(response: 0.50, dampingFraction: 0.82)
+    }
+
+    init(selection: Binding<IOSTab>,
+         onReselect: @escaping (IOSTab) -> Void = { _ in },
+         isLandscape: Bool,
+         transitionNamespace: Namespace.ID) {
+        _selection = selection
+        self.onReselect = onReselect
+        self.isLandscape = isLandscape
+        self.transitionNamespace = transitionNamespace
+        let index = CGFloat(IOSTab.barItems.firstIndex { $0.tab == selection.wrappedValue } ?? 0)
+        _pillLeading = State(initialValue: index)
+        _pillTrailing = State(initialValue: index + 1)
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -93,6 +123,9 @@ struct ExpandableBottomChrome: View {
                 setMinimized(shrink)
             }
             .frame(width: 0, height: 0)
+        }
+        .onChange(of: selection) { tab in
+            movePill(to: tab)
         }
         .onChange(of: isLandscape) { landscape in
             if landscape {
@@ -242,14 +275,39 @@ struct ExpandableBottomChrome: View {
     }
 
     private func selectionPill(width: CGFloat, centerY: CGFloat) -> some View {
-        let index = IOSTab.barItems.firstIndex { $0.tab == selection } ?? 0
-        return Capsule(style: .continuous)
-            .fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.075))
-            .frame(width: lerp(tabCellWidth(width: width) - 8, barHeight - 8, minimize),
-                   height: barHeight - 8)
-            .position(x: tabCenterX(index: index, width: width), y: centerY)
-            .opacity(1 - fade(expansion, 0, 0.35))
-            .allowsHitTesting(false)
+        SelectionPill(leading: pillLeading, trailing: pillTrailing,
+                      cellWidth: tabCellWidth(width: width),
+                      barHeight: barHeight, horizontalInset: horizontalInset,
+                      minimize: minimize, centerY: centerY,
+                      opacity: 1 - fade(expansion, 0, 0.35),
+                      fill: colorScheme == .dark ? Color.white.opacity(0.10)
+                                                  : Color.black.opacity(0.075))
+    }
+
+    /// Slides the pill to `tab`: the edge in the direction of travel
+    /// springs first, the other trails behind, stretching the capsule
+    /// until both edges settle (with a slight overshoot rebound).
+    private func movePill(to tab: IOSTab) {
+        let index = CGFloat(IOSTab.barItems.firstIndex { $0.tab == tab } ?? 0)
+        // Split or scroll-shrunk, the pill is hidden or folded into the
+        // round button; snap it home so it is already in place when the
+        // full bar comes back.
+        guard expansion < 0.5, minimize < 0.5 else {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                pillLeading = index
+                pillTrailing = index + 1
+            }
+            return
+        }
+        let movingRight = index + 0.5 >= (pillLeading + pillTrailing) / 2
+        withAnimation(movingRight ? pillTrailSpring : pillLeadSpring) {
+            pillLeading = index
+        }
+        withAnimation(movingRight ? pillLeadSpring : pillTrailSpring) {
+            pillTrailing = index + 1
+        }
     }
 
     private func tabs(width: CGFloat, centerY: CGFloat) -> some View {
@@ -266,24 +324,12 @@ struct ExpandableBottomChrome: View {
                     withAnimation(barSpring) { selection = item.tab }
                 }
             } label: {
-                // The label's layout height collapses with `minimize`,
-                // not just its opacity — otherwise the invisible label
-                // keeps pushing the icon above the shrunk circle's centre.
-                VStack(spacing: 3 * (1 - minimize)) {
-                    Image(systemName: item.icon)
-                        .font(.system(size: 20, weight: .semibold))
-                        .symbolVariant(.fill)
-                    Text(item.title)
-                        .font(.system(size: 11, weight: .semibold))
-                        .frame(height: 13 * (1 - minimize))
-                        .clipped()
-                        .opacity((1 - minimize) * (1 - stripOut))
-                }
-                .foregroundStyle(isSelected
-                                 ? AnyShapeStyle(Theme.accent)
-                                 : AnyShapeStyle(Color.primary.opacity(0.8)))
-                .frame(width: tabCellWidth(width: width), height: barHeight)
-                .contentShape(Rectangle())
+                TabLabel(icon: item.icon, title: item.title, index: index,
+                         pillLeading: pillLeading, pillTrailing: pillTrailing,
+                         minimize: minimize, stripOut: stripOut,
+                         isDark: colorScheme == .dark)
+                    .frame(width: tabCellWidth(width: width), height: barHeight)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -563,6 +609,105 @@ struct ExpandableBottomChrome: View {
         let target: CGFloat = shrink ? 1 : 0
         guard minimize != target else { return }
         withAnimation(barSpring) { minimize = target }
+    }
+}
+
+// MARK: - Liquid selection pill
+
+/// The selected tab's glass capsule. `leading`/`trailing` are the pill's
+/// edges in tab units and are the animatable data, so the body re-runs
+/// every frame of the travel: stretched wide mid-flight the capsule also
+/// squeezes a little flatter, and the settle overshoot makes it briefly
+/// taller — the liquid deform of the system tab bar. Scroll-shrunk, it
+/// folds into the round button exactly as before.
+private struct SelectionPill: View, Animatable {
+    var leading: CGFloat
+    var trailing: CGFloat
+    var cellWidth: CGFloat
+    var barHeight: CGFloat
+    var horizontalInset: CGFloat
+    var minimize: CGFloat
+    var centerY: CGFloat
+    var opacity: CGFloat
+    var fill: Color
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(leading, trailing) }
+        set {
+            leading = newValue.first
+            trailing = newValue.second
+        }
+    }
+
+    var body: some View {
+        let span = max(trailing - leading, 0.2)
+        let restCenterX = horizontalInset + cellWidth * (leading + trailing) / 2
+        let restWidth = max(cellWidth * span - 8, 0)
+        let heightScale = min(max(CGFloat(pow(Double(1 / span), 0.35)), 0.86), 1.08)
+        Capsule(style: .continuous)
+            .fill(fill)
+            .frame(width: lerp(restWidth, barHeight - 8, minimize),
+                   height: lerp((barHeight - 8) * heightScale, barHeight - 8, minimize))
+            .position(x: lerp(restCenterX, horizontalInset + barHeight / 2, minimize),
+                      y: centerY)
+            .opacity(opacity)
+            .allowsHitTesting(false)
+    }
+
+    private func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
+        a + (b - a) * t
+    }
+}
+
+/// One tab's icon + title. Tint follows how much of this tab's cell the
+/// travelling pill currently covers, so icons redden as the capsule
+/// passes over them instead of switching the instant a tab is tapped.
+private struct TabLabel: View, Animatable {
+    var icon: String
+    var title: String
+    var index: Int
+    var pillLeading: CGFloat
+    var pillTrailing: CGFloat
+    var minimize: CGFloat
+    var stripOut: CGFloat
+    var isDark: Bool
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(pillLeading, pillTrailing) }
+        set {
+            pillLeading = newValue.first
+            pillTrailing = newValue.second
+        }
+    }
+
+    var body: some View {
+        // The label's layout height collapses with `minimize`, not just
+        // its opacity — otherwise the invisible label keeps pushing the
+        // icon above the shrunk circle's centre.
+        VStack(spacing: 3 * (1 - minimize)) {
+            Image(systemName: icon)
+                .font(.system(size: 20, weight: .semibold))
+                .symbolVariant(.fill)
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .frame(height: 13 * (1 - minimize))
+                .clipped()
+                .opacity((1 - minimize) * (1 - stripOut))
+        }
+        .foregroundStyle(tint)
+    }
+
+    private var tint: Color {
+        let cellStart = CGFloat(index)
+        let overlap = min(max(min(pillTrailing, cellStart + 1)
+                              - max(pillLeading, cellStart), 0), 1)
+        let t = overlap * overlap * (3 - 2 * overlap)
+        // Unselected is primary at 0.8 (white on dark, black on light);
+        // selected is Theme.accent (#EC4949).
+        let base: CGFloat = isDark ? 1 : 0
+        func mix(_ accent: CGFloat) -> CGFloat { base + (accent - base) * t }
+        return Color(red: mix(0.925), green: mix(0.286), blue: mix(0.286),
+                     opacity: 0.8 + 0.2 * t)
     }
 }
 
