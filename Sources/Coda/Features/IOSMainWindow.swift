@@ -154,6 +154,48 @@ struct LegacyIPadHostingSafeAreaProbe: UIViewRepresentable {
     }
 }
 
+/// Selected-tab red, applied to the real UITabBar instance.
+/// SwiftUI `.tint` alone left the item colours stuck at their
+/// first-render values on device (iOS 27.2: 推荐 stayed red
+/// while unselected, 资料库 stayed white while selected), and
+/// `UITabBar.appearance()` is ignored by the Liquid Glass bar.
+/// Setting `tintColor` on the instance itself is honoured, so
+/// walk to the tab bar controller and set it there, re-asserting
+/// on every selection change.
+private struct TabBarTintApplier: UIViewRepresentable {
+    var selection: IOSTab
+
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ view: Probe, context: Context) { view.apply() }
+
+    final class Probe: UIView {
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            accessibilityElementsHidden = true
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            apply()
+        }
+        func apply() {
+            DispatchQueue.main.async { [weak self] in
+                guard let root = self?.window?.rootViewController else { return }
+                Self.apply(to: root)
+            }
+        }
+        private static func apply(to controller: UIViewController) {
+            if let tabController = controller as? UITabBarController {
+                let accent = UIColor(red: 0.925, green: 0.286, blue: 0.286, alpha: 1)
+                tabController.tabBar.tintColor = accent
+            }
+            for child in controller.children { apply(to: child) }
+            if let presented = controller.presentedViewController { apply(to: presented) }
+        }
+    }
+}
+
 /// Observe the keyboard in this window's coordinates, independently of
 /// SwiftUI's keyboard-safe-area propagation through NavigationStack on iOS 16.
 private struct LegacyIPadKeyboardObserver: UIViewRepresentable {
@@ -1141,8 +1183,11 @@ public struct IOSMainWindow: View {
             }
         }
         // Selected tab icon/label in the accent red; unselected
-        // items keep the system colour.
+        // items keep the system colour. The applier sets the
+        // same red on the UITabBar instance — tint alone left
+        // the colours stuck at first render on device.
         .tint(Theme.accent)
+        .background(TabBarTintApplier(selection: selectedTab))
     }
     #endif
 
