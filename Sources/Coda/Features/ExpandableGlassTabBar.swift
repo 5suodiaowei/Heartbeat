@@ -60,6 +60,13 @@ struct ExpandableBottomChrome: View {
     private let chromeGap: CGFloat = 8
     private let bottomMargin: CGFloat = 6
 
+    /// Height the page content must clear at the bottom so its last row
+    /// rests fully above the mini player instead of sliding under the
+    /// chrome: bottom margin + tab bar + gap + mini player + breathing
+    /// room. The shell feeds this to the pages as a bottom safe-area
+    /// inset (the chrome itself is an overlay and reserves no layout).
+    static let contentBottomInset: CGFloat = 6 + 62 + 8 + 52 + 16
+
     // Bar spring converted from the source (damping 20 / mass 0.9 /
     // stiffness 260). The menu springs instead mimic the system menu:
     // a quick grow out of the button with a slight liquid overshoot on
