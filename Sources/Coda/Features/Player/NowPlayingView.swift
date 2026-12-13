@@ -693,6 +693,7 @@ struct NowPlayingView: View {
     private func portraitArtworkLink(size: CGFloat, expanded: Bool) -> some View {
         if let album = player.currentTrack?.album, album.id != 0 {
             Button {
+                ButtonHaptics.tap()
                 openTrackDestination(.album(album.id))
             } label: {
                 Color.clear
@@ -1124,6 +1125,7 @@ struct NowPlayingView: View {
 
     private var skylineEntryButton: some View {
         Button {
+            ButtonHaptics.tap()
             showsSkylineLyrics = true
         } label: {
             Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -1362,7 +1364,7 @@ struct NowPlayingView: View {
     private func iPadPanelButton(_ icon: String, label: String, selected: Bool,
                                  customIcon: Image? = nil,
                                  action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button(action: { ButtonHaptics.tap(); action() }) {
             Group {
                 if let customIcon {
                     customIcon.resizable()
@@ -1522,6 +1524,7 @@ struct NowPlayingView: View {
         Group {
             if let album = player.currentTrack?.album, album.id != 0, !album.name.isEmpty {
                 Button {
+                    ButtonHaptics.tap()
                     openTrackDestination(.album(album.id))
                 } label: {
                     artworkSurface(size: size, cornerRadius: cornerRadius)
@@ -1586,6 +1589,7 @@ struct NowPlayingView: View {
                     Text("歌词加载失败")
                         .foregroundStyle(.white.opacity(0.6))
                     Button("重新加载") {
+                        ButtonHaptics.tap()
                         Task { await player.loadCurrentLyricsIfNeeded() }
                     }
                     .buttonStyle(.bordered)
@@ -1803,6 +1807,7 @@ private struct NowPlayingTrackInfoRow: View {
 
     private var addToPlaylistButton: some View {
         Button {
+            ButtonHaptics.tap()
             if let onAddToPlaylist { onAddToPlaylist() }
             else { showAddToPlaylist = true }
         } label: {
@@ -1864,7 +1869,7 @@ struct NowPlayingTrackMoreMenu: View {
 
     var body: some View {
         #if os(macOS)
-        Button { showsMorePopover.toggle() } label: {
+        Button { ButtonHaptics.tap(); showsMorePopover.toggle() } label: {
             moreButtonLabel
         }
         .buttonStyle(.pressable)
@@ -1872,14 +1877,17 @@ struct NowPlayingTrackMoreMenu: View {
             VStack(alignment: .leading, spacing: 8) {
                 if showsPlaybackPanels {
                     Button {
+                        ButtonHaptics.tap()
                         player.activePanel = player.activePanel == .lyrics ? nil : .lyrics
                         showsMorePopover = false
                     } label: { Label("歌词", systemImage: "quote.bubble") }
                     Button {
+                        ButtonHaptics.tap()
                         settings.showDesktopLyrics.toggle()
                         showsMorePopover = false
                     } label: { Label("桌面歌词", systemImage: "inset.filled.bottomthird.square") }
                     Button {
+                        ButtonHaptics.tap()
                         player.activePanel = player.activePanel == .queue ? nil : .queue
                         showsMorePopover = false
                     } label: { Label("播放列表", systemImage: "list.bullet") }
@@ -1900,6 +1908,9 @@ struct NowPlayingTrackMoreMenu: View {
         .accessibilityIdentifier(accessibilityID)
         #else
         Menu {
+            #if os(iOS)
+            MenuOpenHapticView()
+            #endif
             menuContents
             if let onMenuOpenChange {
                 // Same zero-size lifetime observer as the quality menu:
@@ -1957,12 +1968,14 @@ struct NowPlayingTrackMoreMenu: View {
         }
         if let onShowAddToPlaylistSheet {
             Button {
+                ButtonHaptics.tap()
                 onShowAddToPlaylistSheet()
             } label: {
                 Label("添加到歌单", systemImage: "text.badge.plus")
             }
         }
         Button {
+            ButtonHaptics.tap()
             onShowComments?()
         } label: {
             Label("歌曲评论", systemImage: "text.bubble")
@@ -1974,18 +1987,22 @@ struct NowPlayingTrackMoreMenu: View {
         Divider()
         if track.album.id != 0 {
             let album = track.album
-            Button { onOpenDestination?(.album(album.id)) } label: {
+            Button { ButtonHaptics.tap(); onOpenDestination?(.album(album.id)) } label: {
                 Label("前往专辑：" + album.name, systemImage: "music.note.list")
             }
         }
         Menu {
+            #if os(iOS)
+            MenuOpenHapticView()
+            #endif
             ForEach(track.artists.filter { $0.id != 0 }) { artist in
-                Button(artist.name) { onOpenDestination?(.artist(artist.id, artist.name)) }
+                Button(artist.name) { ButtonHaptics.tap(); onOpenDestination?(.artist(artist.id, artist.name)) }
             }
         } label: { Label("前往歌手", systemImage: "music.mic") }
         Divider()
         if let url = track.musicShareURL {
             ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") }
+            .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
         }
         TrackDownloadActions(track: track, showsIcons: true)
     }
@@ -1997,6 +2014,7 @@ struct NowPlayingTrackMoreMenu: View {
             Divider()
         }
         Button {
+            ButtonHaptics.tap()
             Platform.copyToPasteboard(string: track.musicShareURL?.absoluteString ?? "")
             ToastCenter.shared.show(String(localized: "链接已复制"))
             #if os(macOS)
@@ -2024,26 +2042,27 @@ struct NowPlayingTrackMoreMenu: View {
     @ViewBuilder
     private var playbackControls: some View {
         if player.isFMMode {
-            Button { player.fmTrash() } label: {
+            Button { ButtonHaptics.tap(); player.fmTrash() } label: {
                 Label("不喜欢，换一首", systemImage: "trash")
             }
         } else {
             #if os(macOS)
-            Button { player.cycleQueueOrder() } label: {
+            Button { ButtonHaptics.tap(); player.cycleQueueOrder() } label: {
                 Label(player.queueOrder.controlHelp, systemImage: player.queueOrder.symbolName)
             }
             #else
-            Toggle(isOn: Binding(get: { player.shuffleEnabled }, set: { _ in player.toggleShuffle() })) {
+            Toggle(isOn: Binding(get: { player.shuffleEnabled }, set: { _ in ButtonHaptics.tap(); player.toggleShuffle() })) {
                 Label("随机播放", systemImage: "shuffle")
             }
             #endif
-            Button { player.cycleRepeatMode() } label: {
+            Button { ButtonHaptics.tap(); player.cycleRepeatMode() } label: {
                 Label(player.repeatMode == .one ? "单曲循环" : (player.repeatMode == .off ? "循环关闭" : "列表循环"),
                       systemImage: player.repeatMode == .one ? "repeat.1" : "repeat")
             }
         }
         #if os(iOS)
         Button {
+            ButtonHaptics.tap()
             player.activePanel = player.activePanel == .queue ? nil : .queue
         } label: {
             Label("播放列表", systemImage: "list.bullet")
@@ -2088,7 +2107,7 @@ struct NowPlayingTrackMoreMenu: View {
 
     #if os(macOS)
     private func timingButton(_ title: LocalizedStringKey, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button(action: { ButtonHaptics.tap(); action() }) {
             VStack(spacing: 7) {
                 Image(systemName: symbol)
                     .font(.system(size: 21, weight: .medium))
@@ -2113,6 +2132,7 @@ struct NowPlayingTrackMoreMenu: View {
     private var lyricsTimingButtons: some View {
         ControlGroup {
             Button {
+                ButtonHaptics.tap()
                 player.adjustLyricsTiming(by: -2)
             } label: {
                 lyricsTimingLabel("-0.2s", image: "LyricsTimingEarlier")
@@ -2120,6 +2140,7 @@ struct NowPlayingTrackMoreMenu: View {
             .accessibilityLabel("歌词快了，延后零点二秒")
 
             Button {
+                ButtonHaptics.tap()
                 player.setLyricsTiming(steps: 0)
             } label: {
                 lyricsTimingLabel("还原", image: "LyricsTimingReset")
@@ -2127,6 +2148,7 @@ struct NowPlayingTrackMoreMenu: View {
             .accessibilityLabel("还原歌词时间")
 
             Button {
+                ButtonHaptics.tap()
                 player.adjustLyricsTiming(by: 2)
             } label: {
                 lyricsTimingLabel("+0.2s", image: "LyricsTimingLater")
@@ -2327,8 +2349,12 @@ private struct LyricsSourceMenu: View {
 
     var body: some View {
         Menu {
+            #if os(iOS)
+            MenuOpenHapticView()
+            #endif
             ForEach(LyricsSource.allCases) { source in
                 Button {
+                    ButtonHaptics.tap()
                     Task { await player.selectLyricsSource(source) }
                 } label: {
                     if source == player.lyricsSource {

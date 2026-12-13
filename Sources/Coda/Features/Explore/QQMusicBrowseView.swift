@@ -42,7 +42,7 @@ struct QQMusicBrowseView: View {
                     if case .songRelated = kind { Text("相关歌单").font(.headline) }
                     CardGrid {
                         ForEach(playlists) { item in
-                            Button { openDestination(.playlist(item.id)) } label: {
+                            Button { ButtonHaptics.tap(); openDestination(.playlist(item.id)) } label: {
                                 CoverCardBody(coverURL: item.coverURL.flatMap(URL.init(string:)), title: item.name, subtitle: nil)
                             }
                             .buttonStyle(.interactiveCard)

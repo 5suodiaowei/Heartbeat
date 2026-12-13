@@ -122,7 +122,7 @@ struct ErrorStateView: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-            Button("重试", action: retry)
+            Button("重试", action: { ButtonHaptics.tap(); retry() })
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.accent)
                 .padding(.top, Theme.Spacing.small)
@@ -152,7 +152,7 @@ struct HomeLoginPrompt: View {
                 .font(Theme.Typography.secondary)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Button(expired ? String(localized: "重新登录") : String(localized: "登录\(account.provider.name)"), action: openLogin)
+            Button(expired ? String(localized: "重新登录") : String(localized: "登录\(account.provider.name)"), action: { ButtonHaptics.tap(); openLogin() })
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.accent)
                 .padding(.top, Theme.Spacing.small)

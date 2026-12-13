@@ -45,6 +45,7 @@ struct CheckForUpdatesButton: View {
 
     var body: some View {
         Button("检查更新…") {
+            ButtonHaptics.tap()
             updater.checkForUpdates()
         }
         .disabled(!updater.canCheckForUpdates)

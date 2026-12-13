@@ -157,7 +157,7 @@ struct ImageCropView: View {
                 }
                 VStack {
                     HStack {
-                        Button("取消") { onCancel() }
+                        Button("取消") { ButtonHaptics.tap(); onCancel() }
                             .foregroundStyle(.white)
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
@@ -167,6 +167,7 @@ struct ImageCropView: View {
                             .foregroundStyle(.white)
                         Spacer()
                         Button("使用") {
+                            ButtonHaptics.tap()
                             if let cropped = croppedImage(frame: frame, size: size, fit: fit, scale: effScale, offset: effOffset) {
                                 onConfirm(cropped)
                             }

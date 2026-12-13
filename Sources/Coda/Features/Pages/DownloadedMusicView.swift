@@ -127,6 +127,7 @@ struct DownloadedMusicView: View {
             if !trackLayout.usesPanel || isSelecting {
                 ToolbarItem(placement: .primaryAction) {
                     Button(isSelecting ? String(localized: "完成") : String(localized: "选择")) {
+                        ButtonHaptics.tap()
                         selectedIDs = []
                         isSelecting.toggle()
                     }
@@ -146,8 +147,8 @@ struct DownloadedMusicView: View {
             pendingRemoval = []
         }
         .alert("移除所选的 \(pendingRemoval.count) 首下载？", isPresented: $confirmRemoval) {
-            Button("移除下载", role: .destructive) { removeSelection() }
-            Button("取消", role: .cancel) {}
+            Button("移除下载", role: .destructive) { ButtonHaptics.tap(); removeSelection() }
+            Button("取消", role: .cancel) {ButtonHaptics.tap() }
         } message: { Text("歌曲仍会保留在歌单中。") }
     }
 
@@ -161,11 +162,13 @@ struct DownloadedMusicView: View {
             let ids = Set(tracks.map(\.id))
             let allSelected = !ids.isEmpty && ids.isSubset(of: selectedIDs)
             Button(allSelected ? String(localized: "取消全选") : String(localized: "全选")) {
+                ButtonHaptics.tap()
                 selectedIDs = allSelected ? [] : ids
             }
             .keyboardShortcut("a", modifiers: .command)
             .accessibilityIdentifier("select-all-downloads")
             Button("移除下载", role: .destructive) {
+                ButtonHaptics.tap()
                 pendingRemoval = selectedIDs.intersection(ids)
                 removalScope = downloads.accountScope
                 confirmRemoval = true
@@ -236,7 +239,10 @@ struct DownloadedMusicView: View {
 
     private var downloadQueueButton: some View {
         Menu {
-            Button { openDestination(.downloadTasks) } label: {
+            #if os(iOS)
+            MenuOpenHapticView()
+            #endif
+            Button { ButtonHaptics.tap(); openDestination(.downloadTasks) } label: {
                 Label("下载任务 (\(pendingCount))", systemImage: "arrow.down.circle")
             }
         } label: { MusicLibraryMoreLabel() }
@@ -246,6 +252,7 @@ struct DownloadedMusicView: View {
 
     private func playAllButton(tracks: [Track]) -> some View {
         Button {
+            ButtonHaptics.tap()
             player.play(tracks: tracks, source: .none)
         } label: {
             Label("播放全部", systemImage: "play.fill")
@@ -289,13 +296,17 @@ struct DownloadTasksView: View {
                         }
                     }
                     Menu {
+                        #if os(iOS)
+                        MenuOpenHapticView()
+                        #endif
                         Button("重试失败任务") {
+                            ButtonHaptics.tap()
                             let count = downloads.pendingJobs.filter { [.failed, .unavailable].contains($0.status) }.count
                             MeteredDownloadCenter.shared.request(bulk: true, count: count, network: downloads.network) { metered in
                                 Task { await downloads.resumeAll(failedOnly: true, allowsMetered: metered) }
                             }
                         }
-                        Button("取消未完成任务", role: .destructive) { confirmCancelAll = true }
+                        Button("取消未完成任务", role: .destructive) { ButtonHaptics.tap(); confirmCancelAll = true }
                     } label: {
                         Image(systemName: "ellipsis")
                             .font(Theme.Typography.body.weight(.semibold))
@@ -330,14 +341,15 @@ struct DownloadTasksView: View {
         .task { await downloads.start() }
         .alert("取消未完成的下载？", isPresented: $confirmCancelAll) {
             Button("取消下载", role: .destructive) {
+                ButtonHaptics.tap()
                 Task { await downloads.cancelAll() }
             }
-            Button("保留任务", role: .cancel) {}
+            Button("保留任务", role: .cancel) {ButtonHaptics.tap() }
         } message: { Text("已完成的下载会保留。") }
     }
 
     private func taskButton(_ title: LocalizedStringKey, icon: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button(action: { ButtonHaptics.tap(); action() }) {
             Label(title, systemImage: icon)
                 .font(Theme.Typography.body.weight(.medium))
                 .padding(.horizontal, Theme.Spacing.component).padding(.vertical, Theme.Spacing.small)
@@ -397,7 +409,7 @@ private struct DownloadTaskRow: View {
                     }
                 }.font(Theme.Typography.caption).foregroundStyle(.secondary)
                 if waitsForWiFi {
-                    Button("使用当前网络下载") { Task { await manager.resume(job.id, allowsMetered: true) } }
+                    Button("使用当前网络下载") { ButtonHaptics.tap(); Task { await manager.resume(job.id, allowsMetered: true) } }
                         .font(Theme.Typography.caption).buttonStyle(.plain).foregroundStyle(Theme.accent)
                 }
             }
@@ -410,7 +422,7 @@ private struct DownloadTaskRow: View {
     }
 
     private func control(_ icon: String, title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button(action: { ButtonHaptics.tap(); action() }) {
             Image(systemName: icon).font(.callout.weight(.medium))
                 #if os(macOS)
                 .frame(width: 28, height: 28)
@@ -440,20 +452,20 @@ struct TrackDownloadActions: View {
 
     @ViewBuilder private var downloadBody: some View {
         if let job, job.status == .complete {
-            Button(role: .destructive) { Task { await downloads.deleteLocalAudio(trackID: track.id) } } label: {
+            Button(role: .destructive) { ButtonHaptics.tap(); Task { await downloads.deleteLocalAudio(trackID: track.id) } } label: {
                 actionLabel("移除下载", systemImage: "trash")
             }
         } else if let job, [.queued, .resolving, .downloading, .verifying, .waitingNetwork].contains(job.status) {
             if job.status != .verifying {
-                Button { Task { await downloads.pause(job.id) } } label: { actionLabel("暂停下载", systemImage: "pause") }
+                Button { ButtonHaptics.tap(); Task { await downloads.pause(job.id) } } label: { actionLabel("暂停下载", systemImage: "pause") }
             }
-            Button(role: .destructive) { Task { await downloads.cancel(job.id) } } label: {
+            Button(role: .destructive) { ButtonHaptics.tap(); Task { await downloads.cancel(job.id) } } label: {
                 actionLabel("取消下载", systemImage: "xmark")
             }
         } else if let job, job.status.canResume {
-            Button { resume(job) } label: { actionLabel("继续下载", systemImage: "play") }
+            Button { ButtonHaptics.tap(); resume(job) } label: { actionLabel("继续下载", systemImage: "play") }
         } else {
-            Button { enqueue() } label: { actionLabel("下载", systemImage: "arrow.down.circle") }
+            Button { ButtonHaptics.tap(); enqueue() } label: { actionLabel("下载", systemImage: "arrow.down.circle") }
         }
     }
 
@@ -539,7 +551,7 @@ struct DownloadCollectionButton: View {
     }
 
     private var actionButton: some View {
-        Button(action: activate) {
+        Button(action: { ButtonHaptics.tap(); activate() }) {
             if menuPresentation {
                 Label(title, systemImage: isActive ? "stop.circle" : (isComplete ? "checkmark.circle" : "arrow.down.circle"))
             } else {
@@ -558,8 +570,8 @@ struct DownloadCollectionButton: View {
         .help(title)
         .disabled(isSubmitting || isRemoving || (!isActive && !canResume && (!enabled || tracks.isEmpty)))
         .alert(removalTitle, isPresented: $confirmRemoval) {
-            Button("移除下载", role: .destructive) { removeDownloads() }
-            Button("取消", role: .cancel) {}
+            Button("移除下载", role: .destructive) { ButtonHaptics.tap(); removeDownloads() }
+            Button("取消", role: .cancel) {ButtonHaptics.tap() }
         } message: {
             Text("其他歌单中的相同歌曲也会移除下载。")
         }
@@ -576,6 +588,7 @@ struct DownloadCollectionButton: View {
     private var auxiliaryActions: some View {
         if collectionJobs.contains(where: { [.queued, .resolving, .downloading, .waitingNetwork].contains($0.status) }) {
             Button("暂停下载") {
+                ButtonHaptics.tap()
                 Task { [scope = downloads.accountScope] in
                     guard downloads.accountScope == scope else { return }
                     await downloads.pauseCollection(owner)
@@ -584,6 +597,7 @@ struct DownloadCollectionButton: View {
         }
         if canResume && !menuPresentation {
             Button("继续下载") {
+                ButtonHaptics.tap()
                 let count = collectionJobs.filter { $0.status.canResume }.count
                 MeteredDownloadCenter.shared.request(bulk: true, count: count, network: downloads.network) { metered in
                     Task { [scope = downloads.accountScope] in
@@ -595,6 +609,7 @@ struct DownloadCollectionButton: View {
         }
         if canResume || (isActive && !menuPresentation) {
             Button("停止下载") {
+                ButtonHaptics.tap()
                 Task { [scope = downloads.accountScope] in
                     guard downloads.accountScope == scope else { return }
                     await downloads.cancelCollection(owner)
@@ -602,7 +617,7 @@ struct DownloadCollectionButton: View {
             }
         }
         if !downloadedIDs.isEmpty && (!menuPresentation || !isComplete) {
-            Button(removalAction, role: .destructive) { requestRemoval() }
+            Button(removalAction, role: .destructive) { ButtonHaptics.tap(); requestRemoval() }
         }
     }
 

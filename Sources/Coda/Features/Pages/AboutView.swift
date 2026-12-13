@@ -41,9 +41,11 @@ struct AboutSections<LicensesRoute: Hashable>: View {
             NavigationLink(value: licensesRoute) {
                 Label("开源许可与致谢", systemImage: "doc.text")
             }
+            .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
             .pageFormNavigationRow()
 
             Button {
+                ButtonHaptics.tap()
                 showsDisclaimer = true
             } label: {
                 Label("查看完整免责声明", systemImage: "exclamationmark.shield")
@@ -72,7 +74,9 @@ private struct AboutUpdateRows: View {
         Toggle(isOn: $settings.autoCheckUpdates) {
             Label("启动时自动检查更新", systemImage: "clock.arrow.circlepath")
         }
+        .onChange(of: settings.autoCheckUpdates) { _ in ButtonHaptics.tap() }
         Button {
+            ButtonHaptics.tap()
             #if os(iOS)
             IOSUpdater.shared.check(interactive: true)
             #else
@@ -169,6 +173,7 @@ private struct AboutLinkRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
         .accessibilityHint(Text(url.absoluteString))
     }
 }
@@ -224,6 +229,7 @@ struct OpenSourceLicensesView: View {
 
     private func documentRow(_ doc: BundledLegalDocument, title: LocalizedStringKey, license: LocalizedStringKey) -> some View {
         Button {
+            ButtonHaptics.tap()
             if doc.bundleURL != nil {
                 document = doc
             } else if let url = info.fileURL(doc.rawValue) {
@@ -255,6 +261,7 @@ private struct ProjectRow: View {
         if let url = entry.url {
             Link(destination: url) { content(showsArrow: true) }
                 .buttonStyle(.plain)
+                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
         } else {
             content(showsArrow: false)
         }
@@ -300,7 +307,7 @@ private struct LegalDocumentSheet: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button("完成") { ButtonHaptics.tap(); dismiss() }
                 }
             }
         }

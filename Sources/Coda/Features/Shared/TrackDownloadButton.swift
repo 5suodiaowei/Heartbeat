@@ -34,7 +34,7 @@ struct TrackDownloadButton: View {
         return String(localized: "下载")
     }
     var body: some View {
-        Button(action: activate) {
+        Button(action: { ButtonHaptics.tap(); activate() }) {
             TrackDownloadButtonIcon(isActive: isActive || isSubmitting, isComplete: isDownloaded && status == nil,
                                     showsFraction: isActive, progress: state.progress)
                 .foregroundStyle(isDownloaded && status == nil && !isSubmitting ? Color.secondary : Theme.accent)
@@ -52,22 +52,23 @@ struct TrackDownloadButton: View {
         .accessibilityIdentifier("track-download-\(track.id)")
         .help(title)
         .alert("要移除此下载吗？", isPresented: $confirmRemoval) {
-            Button("移除下载", role: .destructive) { removeDownload() }
-            Button("取消", role: .cancel) {}
+            Button("移除下载", role: .destructive) { ButtonHaptics.tap(); removeDownload() }
+            Button("取消", role: .cancel) {ButtonHaptics.tap() }
         }
         .onChange(of: state.accountScope) { _ in confirmRemoval = false }
         .contextMenu {
             if let jobID = state.jobID, let status {
                 if [.queued, .resolving, .downloading, .waitingNetwork].contains(status) {
-                    Button("暂停下载") { Task { await downloads.pause(jobID) } }
+                    Button("暂停下载") { ButtonHaptics.tap(); Task { await downloads.pause(jobID) } }
                 } else if canResume {
                     Button("继续下载") {
+                        ButtonHaptics.tap()
                         MeteredDownloadCenter.shared.request(bulk: false, count: 1, network: downloads.network) { metered in
                             Task { await downloads.resume(jobID, allowsMetered: metered) }
                         }
                     }
                 }
-                Button("停止下载") { Task { await downloads.cancel(jobID) } }
+                Button("停止下载") { ButtonHaptics.tap(); Task { await downloads.cancel(jobID) } }
             }
         }
     }

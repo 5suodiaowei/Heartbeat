@@ -273,6 +273,7 @@ struct ToplistsView: View {
                         CoverCardBody(coverURL: toplist.coverImgUrl?.resizedImageURL(1024),
                                       title: toplist.name, subtitle: toplist.updateFrequency)
                     }
+                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                     .buttonStyle(.plain)
                 }
             }

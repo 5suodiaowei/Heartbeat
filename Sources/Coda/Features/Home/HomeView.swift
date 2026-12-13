@@ -273,36 +273,41 @@ private struct StandardHomeView: View {
         .background(Theme.LikedMusic.background(colorScheme))
         .appRootNavigationTitle(String(localized: "主页"))
         #if os(iOS)
+        // Phone: no top icon group — 一起听 / 识曲 / 设置 live in the
+        // bottom bar's account menu. iPad keeps the toolbar pill.
         .toolbar {
-            // 三个按钮同属 .primaryAction，按声明顺序从左到右排：一起听 → 识曲 → 设置。
-            // 不要把按钮放回 .topBarTrailing：不同 placement 之间的相对顺序不由声明顺序决定。
-            if account.provider == .netease {
-                ToolbarItem(placement: .primaryAction) {
-                    NavigationLink(value: Destination.listenTogether) {
-                        ListenTogetherIcon(height: 24)
+            if UIDevice.current.userInterfaceIdiom != .phone {
+                if account.provider == .netease {
+                    ToolbarItem(placement: .primaryAction) {
+                        NavigationLink(value: Destination.listenTogether) {
+                            ListenTogetherIcon(height: 24)
+                        }
+                        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
+                        .accessibilityLabel("一起听")
+                        .accessibilityHint("和朋友一起听歌")
                     }
-                    .accessibilityLabel("一起听")
-                    .accessibilityHint("和朋友一起听歌")
                 }
-            }
-            if account.provider == .netease {
+                if account.provider == .netease {
+                    ToolbarItem(placement: .primaryAction) {
+                        NavigationLink(value: Destination.songRecognition) {
+                            Image(systemName: "waveform")
+                                .foregroundStyle(Theme.accent)
+                        }
+                        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
+                        .accessibilityLabel("听歌识曲")
+                        .accessibilityHint("识别正在播放的歌曲")
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
-                    NavigationLink(value: Destination.songRecognition) {
-                        Image(systemName: "waveform")
+                    Button {
+                        ButtonHaptics.tap()
+                        showSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
                             .foregroundStyle(Theme.accent)
                     }
-                    .accessibilityLabel("听歌识曲")
-                    .accessibilityHint("识别正在播放的歌曲")
+                    .accessibilityLabel("设置")
                 }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showSettings = true
-                } label: {
-                    Image(systemName: "gearshape")
-                        .foregroundStyle(Theme.accent)
-                }
-                .accessibilityLabel("设置")
             }
         }
         .sheet(isPresented: $showSettings) {
@@ -312,6 +317,7 @@ private struct StandardHomeView: View {
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("完成") {
+                                ButtonHaptics.tap()
                                 showSettings = false
                             }
                         }
@@ -430,6 +436,7 @@ private struct StandardHomeView: View {
                                 playPlaylist(playlist.id)
                             }
                         }
+                        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                         .buttonStyle(.plain)
                     }
                 }
@@ -454,6 +461,7 @@ private struct StandardHomeView: View {
                                 playPlaylist(radar.id)
                             }
                         }
+                        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                         .buttonStyle(.plain)
                     }
                 }
@@ -466,6 +474,7 @@ private struct StandardHomeView: View {
                         NavigationLink(value: Destination.playlist(toplist.id)) {
                             toplistCard(toplist)
                         }
+                        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                         .buttonStyle(.plain)
                     }
                 }
@@ -515,7 +524,7 @@ private struct StandardHomeView: View {
                               action: { openDestination(.daily) })
                 Spacer(minLength: Theme.Spacing.small)
                 if account.provider == .qq {
-                    Button { player.startFM(qqScene: .guessYouLike) } label: {
+                    Button { ButtonHaptics.tap(); player.startFM(qqScene: .guessYouLike) } label: {
                         Label("猜你喜欢", systemImage: "music.note")
                             .font(Theme.Typography.secondary.weight(.medium))
                     }
@@ -524,7 +533,7 @@ private struct StandardHomeView: View {
                     .controlSize(.small)
                 }
                 if account.provider.supports(.personalFM) {
-                    Button { player.startFM() } label: {
+                    Button { ButtonHaptics.tap(); player.startFM() } label: {
                         Label("私人漫游", systemImage: "wave.3.right")
                             .font(Theme.Typography.secondary.weight(.medium))
                     }
@@ -574,6 +583,7 @@ private struct StandardHomeView: View {
                      itemCount: records.count, resetKey: records.first?.id) { visibleCount in
             ForEach(records.prefix(visibleCount)) { record in
                 Button {
+                    ButtonHaptics.tap()
                     player.play(tracks: records.map(\.song), source: .none,
                                 startAt: record.song, context: .recents)
                 } label: {
@@ -654,6 +664,7 @@ private struct StandardHomeView: View {
                 }
             }
         }
+        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
         .buttonStyle(.interactiveCard)
     }
 
@@ -671,6 +682,7 @@ private struct StandardHomeView: View {
             }
             .frame(width: 140)
         }
+        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
         .buttonStyle(.interactiveCard)
     }
 
@@ -797,6 +809,7 @@ struct HomeToplistsSection: View {
                 .frame(minHeight: HomeLayout.headerHeight)
                 .contentShape(Rectangle())
             }
+            .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
             .buttonStyle(.plain)
             .accessibilityHint("查看全部排行榜")
             .padding(.horizontal, contentInset)
@@ -880,7 +893,7 @@ private struct HomeToplistPreview: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // The chart header is laid out exactly like a song row.
-            Button(action: onOpen) {
+            Button(action: { ButtonHaptics.tap(); onOpen() }) {
                 HStack(spacing: Theme.Spacing.control) {
                     CachedAsyncImage(url: chart.coverImgUrl?.resizedImageURL(160), animated: false)
                         .frame(width: artworkSize, height: artworkSize)
@@ -929,7 +942,7 @@ private struct HomeToplistPreview: View, Equatable {
             } else if failed {
                 VStack(spacing: Theme.Spacing.control) {
                     Text("榜单歌曲加载失败").foregroundStyle(.secondary)
-                    Button("重试", action: onRetry).frame(minHeight: 44)
+                    Button("重试", action: { ButtonHaptics.tap(); onRetry() }).frame(minHeight: 44)
                 }
                 .frame(maxWidth: .infinity, minHeight: contentMinHeight)
             } else if tracks != nil {

@@ -91,7 +91,7 @@ struct DisclaimerView: View {
         #endif
         .interactiveDismissDisabled(isGate)
         .alert("需要同意免责声明", isPresented: $showsDeclineNotice) {
-            Button("返回阅读", role: .cancel) {}
+            Button("返回阅读", role: .cancel) {ButtonHaptics.tap() }
         } message: {
             Text("同意后才能使用 Heartbeat。如不同意，请关闭并删除本应用。")
         }
@@ -101,7 +101,7 @@ struct DisclaimerView: View {
     private var footer: some View {
         if let onAgree {
             VStack(spacing: 10) {
-                Button(action: onAgree) {
+                Button(action: { ButtonHaptics.tap(); onAgree() }) {
                     Text("同意并继续")
                         .font(.body.weight(.semibold))
                         .frame(maxWidth: .infinity)
@@ -110,6 +110,7 @@ struct DisclaimerView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.accent)
                 Button("不同意") {
+                    ButtonHaptics.tap()
                     if let onDecline { onDecline() } else { showsDeclineNotice = true }
                 }
                 .buttonStyle(.plain)
@@ -118,6 +119,7 @@ struct DisclaimerView: View {
             }
         } else {
             Button {
+                ButtonHaptics.tap()
                 dismiss()
             } label: {
                 Text("关闭")

@@ -20,7 +20,7 @@ struct ListeningModeTile: View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.panel)
         let iconTint = isSelected ? Color.white : Theme.LikedMusic.accent(colorScheme)
 
-        Button(action: action) {
+        Button(action: { ButtonHaptics.tap(); action() }) {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {

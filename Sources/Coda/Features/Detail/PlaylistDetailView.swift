@@ -150,8 +150,8 @@ struct PlaylistDetailView: View {
             playlistBody(size: geometry.size)
         }
         .confirmationDialog("删除歌单？", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("删除歌单", role: .destructive) { deletePlaylist() }
-            Button("取消", role: .cancel) {}
+            Button("删除歌单", role: .destructive) { ButtonHaptics.tap(); deletePlaylist() }
+            Button("取消", role: .cancel) {ButtonHaptics.tap() }
         } message: { Text("歌单将从当前音乐账户中删除。") }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if isSelecting && !selectedIDs.isEmpty {
@@ -165,8 +165,8 @@ struct PlaylistDetailView: View {
             AddToPlaylistSheet(tracks: selectedTracks)
         }
         .confirmationDialog("从歌单中删除所选的 \(selectedIDs.count) 首？", isPresented: $confirmBatchDelete, titleVisibility: .visible) {
-            Button("删除", role: .destructive) { deleteSelectedTracks() }
-            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) { ButtonHaptics.tap(); deleteSelectedTracks() }
+            Button("取消", role: .cancel) {ButtonHaptics.tap() }
         } message: { Text("所选歌曲将从当前歌单中删除。") }
         .onChange(of: model.tracks.map(\.id)) { ids in
             selectedIDs.formIntersection(ids)
@@ -178,8 +178,8 @@ struct PlaylistDetailView: View {
         }
         .alert("改歌单名", isPresented: $showRename) {
             TextField("歌单名称", text: $playlistName)
-            Button("保存") { renamePlaylist() }
-            Button("取消", role: .cancel) {}
+            Button("保存") { ButtonHaptics.tap(); renamePlaylist() }
+            Button("取消", role: .cancel) {ButtonHaptics.tap() }
         }
         #if os(iOS)
         .photosPicker(isPresented: $showCoverLibrary, selection: $coverPickerItem, matching: .images)
@@ -335,6 +335,7 @@ struct PlaylistDetailView: View {
                 Text("正在读取照片…")
                     .foregroundStyle(.white.opacity(0.8))
                 Button("取消") {
+                    ButtonHaptics.tap()
                     coverLoadTask?.cancel()
                     coverLoadTask = nil
                     showCoverCrop = false
@@ -432,6 +433,7 @@ struct PlaylistDetailView: View {
                 HStack(spacing: Theme.Spacing.tight) {
                     PlaylistSearchField(text: $model.filter, isFocused: $searchFocused)
                     Button("取消") {
+                        ButtonHaptics.tap()
                         model.filter = ""
                         searchFocused = false
                         withAnimation(AppAnimation.standard) { showSearch = false }
@@ -450,7 +452,7 @@ struct PlaylistDetailView: View {
                     Text("找到 \(filteredTracks.count) 首匹配歌曲")
                     if !isSearchActive {
                         Spacer()
-                        Button("清空搜索") { model.filter = "" }
+                        Button("清空搜索") { ButtonHaptics.tap(); model.filter = "" }
                     }
                 }
                 .font(Theme.Typography.secondary)
@@ -559,17 +561,21 @@ struct PlaylistDetailView: View {
     }
     private func playlistMoreMenu(_ detail: PlaylistDetail) -> some View {
         Menu {
+                #if os(iOS)
+                MenuOpenHapticView()
+                #endif
                 if let description = detail.description, !description.isEmpty {
-                    Button { showFullDescription = true } label: {
+                    Button { ButtonHaptics.tap(); showFullDescription = true } label: {
                         Label("歌单简介", systemImage: "text.alignleft")
                     }
                 }
                 if isLikedPlaylist {
-                    Button(action: startHeartbeat) { Label("心动", image: "HeartPulse") }
+                    Button(action: { ButtonHaptics.tap(); startHeartbeat() }) { Label("心动", image: "HeartPulse") }
                         .disabled(playable.isEmpty)
                 }
             if isOwnPlaylist, !isLikedPlaylist, account.provider.supportsPlaylistRename {
                 Button {
+                    ButtonHaptics.tap()
                     playlistName = detail.name
                     showRename = true
                 } label: {
@@ -578,12 +584,13 @@ struct PlaylistDetailView: View {
                 .disabled(isRenaming || isDeleting)
             }
             if isOwnPlaylist, !isLikedPlaylist, account.provider.supports(.playlistDeletion) {
-                Button(role: .destructive) { confirmDelete = true } label: {
+                Button(role: .destructive) { ButtonHaptics.tap(); confirmDelete = true } label: {
                     Label("删除歌单", systemImage: "trash")
                 }
                 .disabled(isDeleting)
             }
             Button {
+                ButtonHaptics.tap()
                 withAnimation(AppAnimation.spring) {
                     selectedIDs = []
                     isSelecting = true
@@ -593,11 +600,15 @@ struct PlaylistDetailView: View {
             }
             .disabled(playable.isEmpty)
             Menu {
+                #if os(iOS)
+                MenuOpenHapticView()
+                #endif
                 Picker("排序方式", selection: $model.sortOrder) {
                     ForEach(PlaylistTrackSort.allCases, id: \.self) { order in
                         Text(LocalizedStringKey(order.rawValue)).tag(order)
                     }
                 }
+                .onChange(of: model.sortOrder) { _ in ButtonHaptics.tap() }
                 .pickerStyle(.inline)
                 .labelsHidden()
             } label: { Label("排序方式", systemImage: "arrow.up.arrow.down") }
@@ -642,6 +653,7 @@ struct PlaylistDetailView: View {
         let allSelected = !ids.isEmpty && ids.isSubset(of: selectedIDs)
         return HStack(spacing: Theme.Spacing.control) {
             Button {
+                ButtonHaptics.tap()
                 withAnimation(AppAnimation.spring) {
                     selectedIDs = allSelected ? [] : ids
                 }
@@ -661,6 +673,7 @@ struct PlaylistDetailView: View {
                 .foregroundStyle(.secondary)
             Spacer()
             Button(String(localized: "完成")) {
+                ButtonHaptics.tap()
                 withAnimation(AppAnimation.spring) {
                     selectedIDs = []
                     isSelecting = false
@@ -706,7 +719,7 @@ struct PlaylistDetailView: View {
 
     private func batchToolbarButton(_ title: LocalizedStringKey, systemImage: String,
                                     destructive: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button(action: { ButtonHaptics.tap(); action() }) {
             VStack(spacing: 4) {
                 Image(systemName: systemImage)
                     .font(.system(size: 20))

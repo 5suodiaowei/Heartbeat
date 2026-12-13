@@ -35,9 +35,9 @@ struct MeteredDownloadAlert: ViewModifier {
         content.alert(title, isPresented: Binding(get: { enabled && center.prompt != nil }, set: {
             if enabled && !$0 { center.prompt = nil }
         }), presenting: enabled ? center.prompt : nil) { prompt in
-            Button("继续下载") { center.prompt = nil; prompt.run(true) }
-            Button("等待 Wi-Fi") { center.prompt = nil; prompt.run(false) }
-            Button("取消", role: .cancel) { center.prompt = nil }
+            Button("继续下载") { ButtonHaptics.tap(); center.prompt = nil; prompt.run(true) }
+            Button("等待 Wi-Fi") { ButtonHaptics.tap(); center.prompt = nil; prompt.run(false) }
+            Button("取消", role: .cancel) { ButtonHaptics.tap(); center.prompt = nil }
         } message: { prompt in
             Text("下载 \(prompt.count) 首歌曲可能消耗较多流量")
         }

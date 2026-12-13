@@ -62,6 +62,7 @@ struct SongRecognitionView: View {
             if showsRestartButton {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
+                        ButtonHaptics.tap()
                         startRecognition()
                     } label: {
                         Label(String(localized: "重新识别"), systemImage: "arrow.clockwise")
@@ -100,6 +101,7 @@ struct SongRecognitionView: View {
                         Text(source.title).tag(source)
                     }
                 }
+                .onChange(of: prefs.audioSource) { _ in ButtonHaptics.tap() }
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 360)
             }
@@ -109,10 +111,12 @@ struct SongRecognitionView: View {
                     Text(duration.isContinuous ? duration.title : "\(duration.title) · \(duration.detail)").tag(duration)
                 }
             }
+            .onChange(of: prefs.duration) { _ in ButtonHaptics.tap() }
             .pickerStyle(.segmented)
             .frame(maxWidth: 360)
 
             Button {
+                ButtonHaptics.tap()
                 startRecognition()
             } label: {
                 Label(String(localized: "开始识别"), systemImage: prefs.audioSource.systemImage)
@@ -150,6 +154,7 @@ struct SongRecognitionView: View {
             }
 
             Button(String(localized: "取消"), role: .cancel) {
+                ButtonHaptics.tap()
                 recognition.cancel()
             }
             .buttonStyle(.bordered)
@@ -175,6 +180,7 @@ struct SongRecognitionView: View {
                     }
 
                     Button(String(localized: "停止识别"), role: .cancel) {
+                        ButtonHaptics.tap()
                         recognition.stopContinuousRecognition()
                     }
                     .buttonStyle(.bordered)
@@ -227,6 +233,7 @@ struct SongRecognitionView: View {
         _ result: SongRecognitionResult
     ) -> some View {
         Button {
+            ButtonHaptics.tap()
             play(result)
         } label: {
             HStack(spacing: 12) {
@@ -291,6 +298,7 @@ struct SongRecognitionView: View {
             }
 
             Button {
+                ButtonHaptics.tap()
                 startRecognition()
             } label: {
                 Label(String(localized: "再试一次"), systemImage: "arrow.clockwise")
@@ -327,6 +335,7 @@ struct SongRecognitionView: View {
                    string: UIApplication.openSettingsURLString
                ) {
                 Button {
+                    ButtonHaptics.tap()
                     openURL(settingsURL)
                 } label: {
                     Label(String(localized: "打开系统设置"), systemImage: "gear")
@@ -334,6 +343,7 @@ struct SongRecognitionView: View {
                 .buttonStyle(.borderedProminent)
 
                 Button {
+                    ButtonHaptics.tap()
                     startRecognition()
                 } label: {
                     Label(String(localized: "重试"), systemImage: "arrow.clockwise")
@@ -341,6 +351,7 @@ struct SongRecognitionView: View {
                 .buttonStyle(.bordered)
             } else {
                 Button {
+                    ButtonHaptics.tap()
                     startRecognition()
                 } label: {
                     Label(String(localized: "重试"), systemImage: "arrow.clockwise")
@@ -368,6 +379,7 @@ struct SongRecognitionView: View {
                 .multilineTextAlignment(.center)
 
             Button(String(localized: "取消"), role: .cancel) {
+                ButtonHaptics.tap()
                 recognition.cancel()
             }
             .buttonStyle(.bordered)

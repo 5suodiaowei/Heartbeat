@@ -11,6 +11,7 @@ struct ListenTogetherNowPlayingBadge: View {
     var body: some View {
         if let room = listenTogether.room {
             Button {
+                ButtonHaptics.tap()
                 showsMembers = true
             } label: {
                 Label {

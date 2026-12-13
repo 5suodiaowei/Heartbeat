@@ -265,7 +265,7 @@ struct HomeSongRecommendationLists: View {
                         .font(Theme.Typography.secondary).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                     if error != nil {
-                        Button("重试") { Task { await model.load(context: context, currentTrack: player.currentTrack) } }
+                        Button("重试") { ButtonHaptics.tap(); Task { await model.load(context: context, currentTrack: player.currentTrack) } }
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 216)

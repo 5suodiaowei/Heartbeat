@@ -30,6 +30,7 @@ struct PlatformLoginSheet: View {
                 Picker("扫码方式", selection: $qqChannel) {
                     ForEach(QQMusicLoginChannel.allCases) { Text($0.name).tag($0) }
                 }
+                .onChange(of: qqChannel) { _ in ButtonHaptics.tap() }
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
                 .disabled(isSaving)
@@ -46,10 +47,10 @@ struct PlatformLoginSheet: View {
                     .padding(.horizontal, Theme.Layout.contentInset)
             }
             #endif
-            Button("刷新二维码") { refresh = UUID() }
+            Button("刷新二维码") { ButtonHaptics.tap(); refresh = UUID() }
                 .buttonStyle(.plain).font(Theme.Typography.caption).foregroundStyle(Theme.accent)
                 .disabled(isSaving)
-            Button("取消") { dismiss() }
+            Button("取消") { ButtonHaptics.tap(); dismiss() }
                 .buttonStyle(.plain).font(Theme.Typography.caption).foregroundStyle(.secondary)
                 .padding(.bottom, Theme.Spacing.section).disabled(isSaving)
         }

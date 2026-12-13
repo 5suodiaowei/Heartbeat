@@ -128,14 +128,17 @@ struct ListenTogetherClipboardInvitationModifier: ViewModifier {
                 switch alert {
                 case .invitation(let invitation):
                     Button(String(localized: "查看邀请")) {
+                        ButtonHaptics.tap()
                         presentedInvitation = invitation
                         activeAlert = nil
                     }
                     Button(String(localized: "忽略"), role: .cancel) {
+                        ButtonHaptics.tap()
                         activeAlert = nil
                     }
                 case .pasteboardDenied:
                     Button(String(localized: "知道了"), role: .cancel) {
+                        ButtonHaptics.tap()
                         activeAlert = nil
                     }
                 }
@@ -230,6 +233,7 @@ private struct ListenTogetherInvitationSheetContent: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(String(localized: "关闭")) {
+                            ButtonHaptics.tap()
                             dismiss()
                         }
                     }

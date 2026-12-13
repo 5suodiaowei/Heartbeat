@@ -32,6 +32,7 @@ struct ListenTogetherAppCoordinationModifier: ViewModifier {
                 isPresented: noticePresented
             ) {
                 Button(String(localized: "好"), role: .cancel) {
+                    ButtonHaptics.tap()
                     listenTogether.dismissNotice()
                 }
             } message: {
@@ -45,11 +46,13 @@ struct ListenTogetherAppCoordinationModifier: ViewModifier {
                 isPresented: pendingRoomPresented
             ) {
                 Button(String(localized: "加入")) {
+                    ButtonHaptics.tap()
                     Task {
                         await listenTogether.joinPendingRoom()
                     }
                 }
                 Button(String(localized: "暂不加入"), role: .cancel) {
+                    ButtonHaptics.tap()
                     listenTogether.dismissPendingRoom()
                 }
             } message: {

@@ -72,6 +72,7 @@ struct RecentsView: View {
                     Spacer()
 
                     Button {
+                        ButtonHaptics.tap()
                         player.play(tracks: records.map(\.song), source: .none, context: .recents)
                     } label: {
                         Label("播放全部", systemImage: "play.fill")
@@ -94,7 +95,7 @@ struct RecentsView: View {
                 } else if loadFailed && records.isEmpty {
                     VStack(spacing: Theme.Spacing.control) {
                         EmptyStateView(icon: "wifi.exclamationmark", title: "最近播放加载失败")
-                        Button("重试") { Task { await load() } }
+                        Button("重试") { ButtonHaptics.tap(); Task { await load() } }
                             .buttonStyle(.borderedProminent)
                     }
                     .frame(maxWidth: .infinity, minHeight: 300)
@@ -231,7 +232,7 @@ struct CloudView: View {
                     }
                     Spacer()
                     if canChangeCloud {
-                    Button { showsFileImporter = true } label: {
+                    Button { ButtonHaptics.tap(); showsFileImporter = true } label: {
                         Label(isUploading ? "正在上传…" : "上传", systemImage: "square.and.arrow.up")
                             .font(Theme.Typography.body.weight(.semibold))
                             .padding(.horizontal, Theme.Spacing.component)
@@ -242,6 +243,7 @@ struct CloudView: View {
                     .accessibilityIdentifier("cloud-upload")
                     }
                     Button {
+                        ButtonHaptics.tap()
                         player.play(tracks: tracks, source: .cloud, context: .cloud)
                     } label: {
                         Label("播放全部", systemImage: "play.fill")
@@ -310,13 +312,13 @@ struct CloudView: View {
             }
         }
         .alert("从云盘中删除？", isPresented: $showsDeleteConfirmation, presenting: pendingDeletion) { track in
-            Button("删除", role: .destructive) { Task { await delete(track) } }
-            Button("取消", role: .cancel) { pendingDeletion = nil }
+            Button("删除", role: .destructive) { ButtonHaptics.tap(); Task { await delete(track) } }
+            Button("取消", role: .cancel) { ButtonHaptics.tap(); pendingDeletion = nil }
         } message: { track in
             Text("将从云盘中删除「\(track.name)」，此操作无法撤销。")
         }
         .alert("云盘操作失败", isPresented: Binding(get: { operationError != nil }, set: { if !$0 { operationError = nil } })) {
-            Button("好", role: .cancel) { operationError = nil }
+            Button("好", role: .cancel) { ButtonHaptics.tap(); operationError = nil }
         } message: { Text(operationError ?? "") }
         .overlay(alignment: .bottom) {
             if isUploading {

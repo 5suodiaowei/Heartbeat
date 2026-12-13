@@ -46,12 +46,14 @@ struct NeteaseLoginSheet: View {
                 Text("扫码登录").tag(LoginMode.qr)
                 Text("手机号登录").tag(LoginMode.phone)
             }
+            .onChange(of: loginMode) { _ in ButtonHaptics.tap() }
             .pickerStyle(.segmented)
             .padding(.horizontal, Theme.Layout.contentInset)
 
             if loginMode == .qr { qrSection } else { phoneSection }
 
             Button("取消") {
+                ButtonHaptics.tap()
                 dismiss()
             }
             .buttonStyle(.plain)
@@ -101,6 +103,7 @@ struct NeteaseLoginSheet: View {
                             Text("二维码已失效")
                                 .font(Theme.Typography.caption.weight(.medium))
                             Button("刷新") {
+                                ButtonHaptics.tap()
                                 startLogin()
                             }
                             .buttonStyle(.borderedProminent)
@@ -190,6 +193,7 @@ struct NeteaseLoginSheet: View {
                         .padding(.vertical, 10)
                         .background(.quaternary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     Button(smsCountdown > 0 ? "\(smsCountdown)s后重发" : "获取验证码") {
+                        ButtonHaptics.tap()
                         Task { await sendCode() }
                     }
                     .buttonStyle(.bordered)
@@ -205,6 +209,7 @@ struct NeteaseLoginSheet: View {
                 }
 
                 Button {
+                    ButtonHaptics.tap()
                     Task { await loginWithPhone() }
                 } label: {
                     if phoneBusy {

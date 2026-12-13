@@ -38,7 +38,7 @@ struct SongCommentsColumn: View {
             get: { model.actionError != nil },
             set: { if !$0 { model.actionError = nil } }
         )) {
-            Button("好", role: .cancel) { model.actionError = nil }
+            Button("好", role: .cancel) { ButtonHaptics.tap(); model.actionError = nil }
         } message: {
             Text(model.actionError ?? "")
         }
@@ -47,11 +47,12 @@ struct SongCommentsColumn: View {
         ), titleVisibility: .visible) {
             if let comment = deleting {
                 Button("删除评论", role: .destructive) {
+                    ButtonHaptics.tap()
                     Task { await model.delete(comment) }
                     deleting = nil
                 }
             }
-            Button("取消", role: .cancel) { deleting = nil }
+            Button("取消", role: .cancel) { ButtonHaptics.tap(); deleting = nil }
         }
     }
 
@@ -65,7 +66,7 @@ struct SongCommentsColumn: View {
                 Spacer(minLength: 0)
                 Picker("评论排序", selection: Binding(
                     get: { model.sort },
-                    set: { sort in Task { await model.select(sort) } }
+                    set: { sort in ButtonHaptics.tap(); Task { await model.select(sort) } }
                 )) {
                     Text("热门").tag(SongCommentSort.hot)
                     Text("最新").tag(SongCommentSort.latest)
@@ -115,10 +116,10 @@ struct SongCommentsColumn: View {
                     } else if let error = model.errorMessage {
                         VStack(spacing: Theme.Spacing.component) {
                             Text(error).foregroundStyle(.white.opacity(0.65))
-                            Button("重新加载") { Task { await model.reload() } }
+                            Button("重新加载") { ButtonHaptics.tap(); Task { await model.reload() } }
                                 .buttonStyle(.bordered)
                             if account.authenticatedAccountID == nil {
-                                Button("登录网易云音乐", action: openLogin)
+                                Button("登录网易云音乐", action: { ButtonHaptics.tap(); openLogin() })
                             }
                         }
                         .multilineTextAlignment(.center)
@@ -133,7 +134,7 @@ struct SongCommentsColumn: View {
                 if let error = model.refreshError {
                     VStack(spacing: Theme.Spacing.small) {
                         Text(error).font(Theme.Typography.caption).foregroundStyle(.white.opacity(0.6))
-                        Button("重新刷新") { Task { await model.reload() } }
+                        Button("重新刷新") { ButtonHaptics.tap(); Task { await model.reload() } }
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -146,6 +147,7 @@ struct SongCommentsColumn: View {
                             Text(error).font(Theme.Typography.caption).foregroundStyle(.white.opacity(0.6))
                         }
                         Button {
+                            ButtonHaptics.tap()
                             Task { await model.loadMore() }
                         } label: {
                             if model.isLoadingMore { ProgressView().tint(.white) }
@@ -181,6 +183,7 @@ struct SongCommentsColumn: View {
                     }
                     Spacer(minLength: 4)
                     Button {
+                        ButtonHaptics.tap()
                         if requiresLogin() { return }
                         Task { await model.toggleLike(comment) }
                     } label: {
@@ -213,6 +216,7 @@ struct SongCommentsColumn: View {
                         .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
                 }
                 Button("回复") {
+                    ButtonHaptics.tap()
                     if requiresLogin() { return }
                     model.replyingTo = comment
                     isComposing = true
@@ -225,13 +229,14 @@ struct SongCommentsColumn: View {
         }
         .contextMenu {
             Button("回复") {
+                ButtonHaptics.tap()
                 if requiresLogin() { return }
                 model.replyingTo = comment
                 isComposing = true
             }
             .disabled(account.provider != .netease)
             if account.authenticatedAccountID == comment.user.userId {
-                Button("删除评论", role: .destructive) { deleting = comment }
+                Button("删除评论", role: .destructive) { ButtonHaptics.tap(); deleting = comment }
             }
         }
     }
@@ -239,7 +244,7 @@ struct SongCommentsColumn: View {
     @ViewBuilder
     private var composer: some View {
         if account.authenticatedAccountID == nil {
-            Button(action: openLogin) {
+            Button(action: { ButtonHaptics.tap(); openLogin() }) {
                 Text("登录后参与评论")
                     .font(Theme.Typography.body.weight(.medium))
                     .frame(maxWidth: .infinity, minHeight: 48)
@@ -255,7 +260,7 @@ struct SongCommentsColumn: View {
                             .foregroundStyle(.white.opacity(0.65))
                             .lineLimit(1)
                         Spacer()
-                        Button { model.replyingTo = nil } label: {
+                        Button { ButtonHaptics.tap(); model.replyingTo = nil } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.white.opacity(0.6))
                                 .frame(width: 32, height: 32)
@@ -272,6 +277,7 @@ struct SongCommentsColumn: View {
                         .padding(Theme.Spacing.control)
                         .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
                     Button {
+                        ButtonHaptics.tap()
                         Task {
                             if await model.send() {
                                 isComposing = false

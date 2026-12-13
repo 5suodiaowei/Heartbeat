@@ -117,38 +117,14 @@ private struct AppRootNavigationTitle: ViewModifier {
 }
 
 #if os(iOS)
-/// iOS 26+: replace the system bar's hard-edged glass with a progressive
-/// blur that follows the scroll: clear at the scroll edge, fading in over
-/// the first stretch of scrolling, full material at the top fading to clear
-/// below the bar — so covers sliding under the bar dissolve instead of
-/// being cut by a line. The system bar background is hidden; the title and
-/// toolbar items still draw above this overlay. Pre-iOS 26 keeps the legacy
-/// glass untouched.
+/// No top blur band: the system bar background stays hidden and content
+/// scrolls straight under the title. (The progressive frosted overlay
+/// that used to fade in on scroll was removed at the user's request,
+/// together with the top icon group.)
 private struct ProgressiveTopBarBlur: ViewModifier {
-    @Environment(\.topBarBlurProgress) private var blurProgress
-
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content
-                .toolbarBackground(.hidden, for: .navigationBar)
-                .overlay(alignment: .top) {
-                    Rectangle()
-                        .fill(.ultraThinMaterial)
-                        .mask {
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .black, location: 0),
-                                    .init(color: .black, location: 0.35),
-                                    .init(color: .clear, location: 1),
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        }
-                        .frame(height: 260)
-                        .opacity(blurProgress)
-                        .allowsHitTesting(false)
-                }
+            content.toolbarBackground(.hidden, for: .navigationBar)
         } else {
             content
         }
@@ -283,45 +259,27 @@ private final class NavigationGlassController: UIViewController {
         // appearance will apply its own environment without recoloring another tab.
         guard isViewLoaded, view.window != nil,
               let bar = navigationController?.navigationBar else { return }
+        // No frosted band behind the title: fully transparent bar,
+        // content scrolls straight to the top. Reduce Transparency
+        // still gets a solid page-coloured background.
         let appearance = UINavigationBarAppearance()
         appearance.configureWithTransparentBackground()
         if reduceTransparency {
             appearance.backgroundColor = pageBackground ?? .systemBackground
-        } else {
-            appearance.backgroundEffect = UIBlurEffect(style: dark
-                ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight)
-            appearance.backgroundColor = (dark ? UIColor.black : .white)
-                .withAlphaComponent(GlassSurfaceStyle.faceOpacity(dark: dark))
-            appearance.backgroundImage = faceHighlight()
-            appearance.shadowColor = UIColor.white.withAlphaComponent(
-                GlassSurfaceStyle.highlightOpacity(dark: dark) * 0.35)
         }
+        appearance.shadowColor = .clear
         bar.standardAppearance = appearance
-        // At the scroll edge, match the page without a material tint or seam.
         let scrollEdge = UINavigationBarAppearance()
-        scrollEdge.configureWithOpaqueBackground()
-        scrollEdge.backgroundColor = pageBackground ?? .systemBackground
+        scrollEdge.configureWithTransparentBackground()
+        if reduceTransparency {
+            scrollEdge.backgroundColor = pageBackground ?? .systemBackground
+        }
         scrollEdge.shadowColor = .clear
         bar.scrollEdgeAppearance = scrollEdge
         bar.compactAppearance = appearance
         bar.compactScrollEdgeAppearance = scrollEdge
     }
 
-    private func faceHighlight() -> UIImage {
-        let size = CGSize(width: 2, height: 128)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        return UIGraphicsImageRenderer(size: size, format: format).image { renderer in
-            let colors = [UIColor.white.withAlphaComponent(dark ? 0.07 : 0.18).cgColor,
-                          UIColor.white.withAlphaComponent(0.01).cgColor,
-                          UIColor.black.withAlphaComponent(dark ? 0.06 : 0.02).cgColor]
-            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                         colors: colors as CFArray, locations: [0, 0.5, 1]) {
-                renderer.cgContext.drawLinearGradient(gradient, start: .zero,
-                    end: CGPoint(x: 0, y: size.height), options: [])
-            }
-        }.resizableImage(withCapInsets: .zero, resizingMode: .stretch)
-    }
 }
 
 #endif

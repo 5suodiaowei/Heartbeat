@@ -160,6 +160,7 @@ struct PlaylistDetailHero<Actions: View>: View {
                     }
                     .contentShape(Rectangle())
                     .onTapGesture {
+                        if onTitleTap != nil { ButtonHaptics.tap() }
                         onTitleTap?()
                     }
                 }
@@ -207,7 +208,7 @@ struct PlaylistDetailHero<Actions: View>: View {
                                     .foregroundStyle(.secondary)
                             }
                             if let action = segment.action {
-                                Button(action: action) {
+                                Button(action: { ButtonHaptics.tap(); action() }) {
                                     Text(segment.text)
                                         .font(Theme.Typography.secondary.weight(.medium))
                                         .foregroundStyle(.secondary)
@@ -266,7 +267,12 @@ struct PlaylistDetailHero<Actions: View>: View {
         if let artworkMenuContent {
             artwork
                 .overlay {
-                    Menu { artworkMenuContent() } label: {
+                    Menu {
+                        #if os(iOS)
+                        MenuOpenHapticView()
+                        #endif
+                        artworkMenuContent()
+                    } label: {
                         Color.clear
                     }
                     .accessibilityLabel(artworkMenuAccessibilityLabel ?? String(localized: "更多操作"))
@@ -279,7 +285,7 @@ struct PlaylistDetailHero<Actions: View>: View {
                 .accessibilityHidden(onArtworkTap == nil)
                 .accessibilityLabel(artworkMenuAccessibilityLabel ?? String(localized: "更多操作"))
                 .accessibilityAddTraits(.isButton)
-                .onTapGesture { onArtworkTap?() }
+                .onTapGesture { if onArtworkTap != nil { ButtonHaptics.tap() }; onArtworkTap?() }
         }
     }
 
@@ -373,7 +379,7 @@ struct PlaylistPrimaryActions<More: View>: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: Theme.Spacing.control) {
             if showsSaveButton {
-                Button(action: onToggleSaved) {
+                Button(action: { ButtonHaptics.tap(); onToggleSaved() }) {
                     Group {
                         if let leadingIcon {
                             Image(systemName: leadingIcon)
@@ -394,7 +400,7 @@ struct PlaylistPrimaryActions<More: View>: View {
                 .accessibilityIdentifier(saveAccessibilityIdentifier)
             }
 
-            Button(action: onPlayAll) {
+            Button(action: { ButtonHaptics.tap(); onPlayAll() }) {
                 Group {
                     if let primaryIcon {
                         Label(primaryTitle, systemImage: primaryIcon)

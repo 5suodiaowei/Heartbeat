@@ -48,6 +48,7 @@ struct ListenTogetherSyncStatusView: View {
                 Spacer()
 
                 Button {
+                    ButtonHaptics.tap()
                     refresh()
                 } label: {
                     if isRefreshing {

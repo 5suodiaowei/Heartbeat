@@ -11,6 +11,7 @@ struct SyncedLoginButtons: View {
             ForEach(sync.logins) { record in
                 if let login = record.payload {
                     Button {
+                        ButtonHaptics.tap()
                         signIn(with: record)
                     } label: {
                         HStack {

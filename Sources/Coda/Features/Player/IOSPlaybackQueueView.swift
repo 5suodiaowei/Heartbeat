@@ -86,6 +86,7 @@ struct IOSInlinePlaybackQueueView: View {
 
     private func inlineRow(_ track: Track, upcomingIndex: Int) -> some View {
         Button {
+            ButtonHaptics.tap()
             player.jumpToUpcoming(at: upcomingIndex, matching: track.id)
         } label: {
             HStack(spacing: Theme.Spacing.control) {
@@ -108,6 +109,7 @@ struct IOSInlinePlaybackQueueView: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button(role: .destructive) {
+                ButtonHaptics.tap()
                 player.removeUpcoming(at: upcomingIndex, matching: track.id)
             } label: {
                 Label("从待播清单移除", systemImage: "minus.circle")

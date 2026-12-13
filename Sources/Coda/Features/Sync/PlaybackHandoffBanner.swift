@@ -40,6 +40,7 @@ struct PlaybackHandoffBanner: View {
                 Spacer(minLength: 8)
 
                 Button {
+                    ButtonHaptics.tap()
                     Task {
                         do { try await sync.resume(record) }
                         catch is CancellationError { }
@@ -61,6 +62,7 @@ struct PlaybackHandoffBanner: View {
                 .disabled(sync.resumingDeviceID == record.id)
 
                 Button {
+                    ButtonHaptics.tap()
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                         dismissedRecordID = record.id
                     }

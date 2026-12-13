@@ -74,6 +74,7 @@ struct SidebarView: View {
                             sectionTitle(LocalizedStringKey(account.provider.playlistSectionTitle))
                             Spacer()
                             Button {
+                                ButtonHaptics.tap()
                                 showNewPlaylist = true
                             } label: {
                                 Image(systemName: "plus")
@@ -145,6 +146,7 @@ struct SidebarView: View {
         .alert("新建歌单", isPresented: $showNewPlaylist) {
             TextField("歌单名称", text: $newPlaylistName)
             Button("创建") {
+                ButtonHaptics.tap()
                 let name = newPlaylistName.trimmingCharacters(in: .whitespaces)
                 newPlaylistName = ""
                 guard !name.isEmpty else { return }
@@ -158,14 +160,14 @@ struct SidebarView: View {
                     }
                 }
             }
-            Button("取消", role: .cancel) { newPlaylistName = "" }
+            Button("取消", role: .cancel) { ButtonHaptics.tap(); newPlaylistName = "" }
         }
     }
 
     /// Platforms follow accounts: switching the account switches the platform.
     /// A popover rather than a Menu, so entries can show avatars and status dots.
     private var platformMenu: some View {
-        Button { showAccountSwitcher = true } label: {
+        Button { ButtonHaptics.tap(); showAccountSwitcher = true } label: {
             ZStack(alignment: .leading) {
                 identityRow(currentIdentity, showsSpinner: accountManager.isSwitching, showsChevron: true)
                     .id(libraryOwner)
@@ -214,6 +216,7 @@ struct SidebarView: View {
 
     private func switcherRow(_ identity: SidebarIdentity, isCurrent: Bool, action: @escaping () -> Void) -> some View {
         Button {
+            ButtonHaptics.tap()
             showAccountSwitcher = false
             guard !isCurrent else { return }
             action()
@@ -361,6 +364,7 @@ struct SidebarView: View {
 
     private var settingsButton: some View {
         Button {
+            ButtonHaptics.tap()
             selection = .settings
             if !reduceMotion { gearTurns += 1 }
         } label: { settingsIcon }
@@ -410,6 +414,7 @@ struct SidebarView: View {
         }
         .contextMenu {
             Button("播放") {
+                ButtonHaptics.tap()
                 Task {
                     if let detail = try? await NeteaseAPI.playlistDetail(id: playlist.id) {
                         await playPlaylist(detail)
@@ -419,6 +424,7 @@ struct SidebarView: View {
             Divider()
             if playlist.creator?.userId == account.profile?.userId, account.provider.supports(.playlistDeletion), !playlist.isLikedSongsList {
                 Button("删除歌单", role: .destructive) {
+                    ButtonHaptics.tap()
                     Task {
                         do {
                             try await NeteaseAPI.deletePlaylist(id: playlist.id)
@@ -429,6 +435,7 @@ struct SidebarView: View {
                 }
             } else if playlist.creator?.userId != account.profile?.userId, account.provider.supports(.playlistSubscriptions) {
                 Button("取消收藏") {
+                    ButtonHaptics.tap()
                     #if os(iOS)
                     IMusicHaptics.lightImpact()
                     #endif
@@ -499,6 +506,7 @@ private struct SidebarRow<Icon: View>: View {
 
     var body: some View {
         Button {
+            ButtonHaptics.tap()
             bounceIcon()
             action()
         } label: {
@@ -649,7 +657,7 @@ struct AccountDetailsView: View {
                 VStack(spacing: Theme.Spacing.section) {
                     Label("登录后查看账户信息", systemImage: "person.crop.circle")
                         .foregroundStyle(.secondary)
-                    Button("登录\(account.provider.name)", action: openLogin)
+                    Button("登录\(account.provider.name)", action: { ButtonHaptics.tap(); openLogin() })
                         .buttonStyle(.borderedProminent)
                     if account.provider.supports(.accountSync) { SyncedLoginButtons() }
                 }
@@ -712,6 +720,7 @@ struct AccountDetailsView: View {
             }
             if detailFailed {
                 Button("账户统计加载失败，点此重试") {
+                    ButtonHaptics.tap()
                     Task { await loadDetail() }
                 }
                 .font(Theme.Typography.caption)
@@ -741,21 +750,25 @@ struct AccountDetailsView: View {
             saveAccessibilityIdentifier: "accountCloud"
         ) {
             Menu {
+                #if os(iOS)
+                MenuOpenHapticView()
+                #endif
                 if hasProfile && account.provider.supports(.recentPlays) {
-                    Button { openDestination(.recents) } label: {
+                    Button { ButtonHaptics.tap(); openDestination(.recents) } label: {
                         Label("最近播放", systemImage: "clock.fill")
                     }
                 }
                 if hasProfile && (account.provider.supports(.collectionAlbums) || account.provider.supports(.collectionArtists)) {
-                    Button { openDestination(.collections) } label: {
+                    Button { ButtonHaptics.tap(); openDestination(.collections) } label: {
                         Label("我的收藏", systemImage: "star")
                     }
                 }
                 if account.provider.supports(.downloads) {
-                    Button { openDestination(.downloaded) } label: { Label("下载", systemImage: "arrow.down.circle.fill") }
+                    Button { ButtonHaptics.tap(); openDestination(.downloaded) } label: { Label("下载", systemImage: "arrow.down.circle.fill") }
                 }
                 if account.isLoggedIn {
                     Button("退出登录", role: .destructive) {
+                        ButtonHaptics.tap()
                         Task {
                             do { try await account.logout() }
                             catch { ToastCenter.shared.show(error.localizedDescription) }
@@ -820,6 +833,7 @@ struct AccountDetailsView: View {
                 Text("月").tag(3)
                 Text("年").tag(4)
             }
+            .onChange(of: qqRankPeriod) { _ in ButtonHaptics.tap() }
             .pickerStyle(.segmented)
             .frame(width: 180)
         } else {
@@ -827,6 +841,7 @@ struct AccountDetailsView: View {
                 Text("最近一周").tag(true)
                 Text("全部时间").tag(false)
             }
+            .onChange(of: week) { _ in ButtonHaptics.tap() }
             .pickerStyle(.segmented)
             .frame(width: 180)
         }
@@ -875,6 +890,7 @@ struct AccountDetailsView: View {
                 ProfileDetailCoverShelf(itemCount: playlists.count, resetKey: playlists.first?.id) { visibleCount in
                     ForEach(playlists.prefix(visibleCount)) { playlist in
                         Button {
+                            ButtonHaptics.tap()
                             openDestination(.playlist(playlist.id))
                         } label: {
                             PlaylistCoverCard(playlist: playlist,
@@ -891,6 +907,7 @@ struct AccountDetailsView: View {
         collectionSection("收藏的专辑", section: .albums, count: account.likedAlbums.count, emptyMessage: "还没有收藏专辑") { visibleCount in
             ForEach(account.likedAlbums.prefix(visibleCount)) { album in
                 Button {
+                    ButtonHaptics.tap()
                     openDestination(.album(album.id))
                 } label: {
                     CoverCardBody(
@@ -908,6 +925,7 @@ struct AccountDetailsView: View {
         collectionSection("收藏的歌手", section: .artists, count: account.likedArtists.count, emptyMessage: "还没有收藏歌手") { visibleCount in
             ForEach(account.likedArtists.prefix(visibleCount)) { artist in
                 Button {
+                    ButtonHaptics.tap()
                     openDestination(.artist(artist.id, artist.name))
                 } label: {
                     ProfileDetailArtistCardBody(artist: artist)

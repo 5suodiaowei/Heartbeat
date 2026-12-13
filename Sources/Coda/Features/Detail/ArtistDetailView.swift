@@ -90,6 +90,7 @@ struct ArtistDetailView: View {
                         NavigationLink(value: Destination.artist(sim.id, sim.name)) {
                             ProfileDetailArtistCardBody(artist: sim)
                         }
+                        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                         .buttonStyle(.interactiveCard)
                     }
                 }
@@ -216,6 +217,9 @@ struct ArtistDetailView: View {
             horizontalPadding: horizontalPadding
         ) {
             Menu {
+                #if os(iOS)
+                MenuOpenHapticView()
+                #endif
                 DownloadCollectionButton(tracks: hotSongs, owner: "artist:\(artistID)",
                                          name: "\(artist.name) · 热门单曲", menuPresentation: true)
             } label: { PlaylistMoreLabel() }
@@ -232,6 +236,7 @@ struct ArtistDetailView: View {
                 reservesTitleSpace: true
             )
         }
+        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
         .buttonStyle(.interactiveCard)
         // Pin every card's top guide to its frame top: the shelf's
         // HStack is top-aligned, but the first card sat ~8pt low and
@@ -309,14 +314,18 @@ struct ArtistSectionView: View {
                             ForEach(artists) { artist in
                                 NavigationLink(value: Destination.artist(artist.id, artist.name)) {
                                     ProfileDetailArtistCardBody(artist: artist)
-                                }.buttonStyle(.interactiveCard)
+                                }
+                                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
+                                .buttonStyle(.interactiveCard)
                             }
                         } else {
                             ForEach(albums) { album in
                                 NavigationLink(value: Destination.album(album.id)) {
                                     CoverCardBody(coverURL: album.picUrl?.resizedImageURL(1024),
                                                   title: album.name, subtitle: album.publishYear)
-                                }.buttonStyle(.interactiveCard)
+                                }
+                                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
+                                .buttonStyle(.interactiveCard)
                             }
                         }
                     }.padding(.horizontal, Theme.Layout.contentInset)
@@ -330,7 +339,7 @@ struct ArtistSectionView: View {
                 } else if let error {
                     ErrorStateView(message: error) { Task { await loadMore() } }
                 } else if hasMore {
-                    Button("加载更多") { Task { await loadMore() } }
+                    Button("加载更多") { ButtonHaptics.tap(); Task { await loadMore() } }
                         .frame(maxWidth: .infinity, minHeight: 44)
                 } else if songs.isEmpty && albums.isEmpty && artists.isEmpty {
                     Text("暂无内容").foregroundStyle(.secondary)

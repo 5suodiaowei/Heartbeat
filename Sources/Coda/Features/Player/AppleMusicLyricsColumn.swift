@@ -931,7 +931,7 @@ private struct AppleMusicLyricRow: View, Equatable {
     }
 
     var body: some View {
-        Button(action: seek) {
+        Button(action: { ButtonHaptics.tap(); seek() }) {
             VStack(alignment: .leading, spacing: 0) {
                 romanization
                 // Keep the typesetting constant and animate a transform instead

@@ -16,6 +16,7 @@ struct SongCacheControls: View {
                 Text("8 GB").tag(Int64(8) << 30)
                 Text("不限").tag(Int64(0))
             }
+            .onChange(of: settings.audioCacheLimit) { _ in ButtonHaptics.tap() }
             .labelsHidden()
             .fixedSize()
         } label: {
@@ -25,6 +26,7 @@ struct SongCacheControls: View {
         Toggle(isOn: $settings.enableAudioCache) {
             Label("歌曲缓存", systemImage: "slider.horizontal.3")
         }
+        .onChange(of: settings.enableAudioCache) { _ in ButtonHaptics.tap() }
         if settings.enableAudioCache {
             Picker(selection: cacheLimitSelection) {
                 if let automaticLimitMB {
@@ -47,6 +49,7 @@ struct SongCacheControls: View {
     private var cacheLimitSelection: Binding<Int> {
         Binding(get: { settings.audioCacheAutomatic ? 0 : settings.audioCacheSizeMB },
                 set: { value in
+                    ButtonHaptics.tap()
                     if value == 0 { settings.audioCacheAutomatic = true }
                     else { settings.audioCacheAutomatic = false; settings.audioCacheSizeMB = value }
                 })
@@ -97,6 +100,7 @@ struct StorageSpaceDetailView: View {
         .toolbar {
             ToolbarItem(placement: refreshToolbarPlacement) {
                 Button {
+                    ButtonHaptics.tap()
                     Task { await model.reload() }
                 } label: {
                     if model.isLoading {
@@ -124,6 +128,7 @@ struct StorageSpaceDetailView: View {
             )
         ) {
             Button("确定", role: .cancel) {
+                ButtonHaptics.tap()
                 model.errorMessage = nil
             }
         } message: {
@@ -214,7 +219,7 @@ struct StorageSpaceDetailView: View {
 
     private var storageItemsSection: some View {
         Section("存储项目") {
-            Button(action: onManageDownloads) {
+            Button(action: { ButtonHaptics.tap(); onManageDownloads() }) {
                 HStack {
                     storageUsageRow(
                         title: "下载与自动缓存",
@@ -346,6 +351,7 @@ struct StorageSpaceDetailView: View {
     private var destructiveSection: some View {
         Section {
             Button(role: .destructive) {
+                ButtonHaptics.tap()
                 model.confirmation = .allDownloads
             } label: {
                 operationLabel(
@@ -369,9 +375,10 @@ struct StorageSpaceDetailView: View {
                     StorageCleanupAction.allDownloads.confirmButtonTitle,
                     role: .destructive
                 ) {
+                    ButtonHaptics.tap()
                     Task { await model.perform(.allDownloads) }
                 }
-                Button("取消", role: .cancel) {}
+                Button("取消", role: .cancel) {ButtonHaptics.tap() }
             } message: {
                 Text(StorageCleanupAction.allDownloads.confirmationMessage)
             }
@@ -415,6 +422,7 @@ struct StorageSpaceDetailView: View {
         byteCount: Int64?
     ) -> some View {
         Button {
+            ButtonHaptics.tap()
             model.confirmation = action
         } label: {
             operationLabel(
@@ -435,9 +443,10 @@ struct StorageSpaceDetailView: View {
                 action.confirmButtonTitle,
                 role: .destructive
             ) {
+                ButtonHaptics.tap()
                 Task { await model.perform(action) }
             }
-            Button("取消", role: .cancel) {}
+            Button("取消", role: .cancel) {ButtonHaptics.tap() }
         } message: {
             Text(action.confirmationMessage)
         }

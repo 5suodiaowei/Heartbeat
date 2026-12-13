@@ -72,8 +72,8 @@ struct LibraryView: View {
                             .onChange(of: nicknameDraft) { value in
                                 if value.count > 30 { nicknameDraft = String(value.prefix(30)) }
                             }
-                        Button("保存") { Task { await saveNickname() } }
-                        Button("取消", role: .cancel) {}
+                        Button("保存") { ButtonHaptics.tap(); Task { await saveNickname() } }
+                        Button("取消", role: .cancel) {ButtonHaptics.tap() }
                     } message: {
                         Text("最多 30 个字符，保存后网易云上的名字也会同步更新。")
                     }
@@ -172,6 +172,7 @@ struct LibraryView: View {
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("完成") {
+                                ButtonHaptics.tap()
                                 showSettings = false
                             }
                         }
@@ -185,6 +186,7 @@ struct LibraryView: View {
         .alert("新建歌单", isPresented: $showNewPlaylist) {
             TextField("歌单名称", text: $newPlaylistName)
             Button("创建") {
+                ButtonHaptics.tap()
                 let name = newPlaylistName.trimmingCharacters(in: .whitespaces)
                 newPlaylistName = ""
                 guard !name.isEmpty else { return }
@@ -198,7 +200,7 @@ struct LibraryView: View {
                     }
                 }
             }
-            Button("取消", role: .cancel) { newPlaylistName = "" }
+            Button("取消", role: .cancel) { ButtonHaptics.tap(); newPlaylistName = "" }
         }
     }
 
@@ -213,6 +215,7 @@ struct LibraryView: View {
                 NavigationLink(value: Destination.listenTogether) {
                     ListenTogetherIcon(height: 24)
                 }
+                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                 .accessibilityLabel("一起听")
                 .accessibilityHint("和朋友一起听歌")
             }
@@ -223,6 +226,7 @@ struct LibraryView: View {
                     Image(systemName: "waveform")
                         .foregroundStyle(Theme.accent)
                 }
+                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                 .accessibilityLabel("听歌识曲")
                 .accessibilityHint("识别正在播放的歌曲")
             }
@@ -230,6 +234,7 @@ struct LibraryView: View {
         #endif
         ToolbarItem(placement: .primaryAction) {
             Button {
+                ButtonHaptics.tap()
                 showSettings = true
             } label: {
                 Image(systemName: "gearshape")
@@ -259,12 +264,12 @@ struct LibraryView: View {
                     profileActions
                 }
             } else {
-                PlaylistDetailHero(artworkURL: nil, title: String(localized: "我的"),
+                PlaylistDetailHero(artworkURL: nil, title: String(localized: "资料库"),
                                         subtitle: String(localized: "登录\(account.provider.name)"), avatarURL: nil,
                                         metadataText: String(localized: "同步我喜欢的音乐、歌单与收藏"),
                                         circularArtwork: true, showsAvatar: false) {
                     VStack(spacing: 16) {
-                        Button("登录\(account.provider.name)") { showLogin = true }
+                        Button("登录\(account.provider.name)") { ButtonHaptics.tap(); showLogin = true }
                         profileActions
                     }
                 }
@@ -275,7 +280,7 @@ struct LibraryView: View {
                         openDestination(.librarySection(.createdPlaylists))
                     })
                     Spacer()
-                    Button { showNewPlaylist = true } label: {
+                    Button { ButtonHaptics.tap(); showNewPlaylist = true } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 13, weight: .semibold))
                             .frame(width: 44, height: 44)
@@ -309,6 +314,7 @@ struct LibraryView: View {
                                 CoverCardBody(coverURL: album.picUrl?.resizedImageURL(1024),
                                               title: album.name, subtitle: album.artistName)
                             }
+                            .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                             .buttonStyle(.interactiveCard)
                         }
                     }
@@ -326,6 +332,7 @@ struct LibraryView: View {
                             NavigationLink(value: Destination.artist(artist.id, artist.name)) {
                                 ProfileDetailArtistCardBody(artist: artist)
                             }
+                            .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                             .buttonStyle(.interactiveCard)
                         }
                     }
@@ -348,7 +355,7 @@ struct LibraryView: View {
             return ""
         }
         #endif
-        return String(localized: "我的")
+        return String(localized: "资料库")
     }
 
     @ViewBuilder
@@ -387,14 +394,9 @@ struct LibraryView: View {
             }
             .preference(key: LandscapeCoverFlowActiveKey.self, value: isLandscapePhone)
             .toolbar(isLandscapePhone ? .hidden : .automatic, for: .tabBar)
-            // Portrait only: the toolbar pill (see `libraryToolbar`).
-            // In landscape this page carries no toolbar items at all,
-            // so nothing can leak or flash over the 3D flow.
-            .toolbar {
-                if !isLandscapePhone {
-                    libraryToolbar
-                }
-            }
+            // No toolbar pill on the phone any more: 一起听 / 识曲 / 设置
+            // live in the bottom bar's account menu. iPad / Mac keep
+            // `libraryToolbar` above.
     }
     #endif
 
@@ -630,6 +632,7 @@ struct LibraryView: View {
                 Text("正在读取照片…")
                     .foregroundStyle(.white.opacity(0.8))
                 Button("取消") {
+                    ButtonHaptics.tap()
                     avatarLoadTask?.cancel()
                     avatarLoadTask = nil
                     showAvatarCrop = false
@@ -693,7 +696,12 @@ struct LibraryView: View {
             saveAccessibilityLabel: String(localized: "云盘"),
             saveAccessibilityIdentifier: "profileCloud"
         ) {
-            Menu { profileMoreActions } label: { PlaylistMoreLabel() }
+            Menu {
+                #if os(iOS)
+                MenuOpenHapticView()
+                #endif
+                profileMoreActions
+            } label: { PlaylistMoreLabel() }
                 .accessibilityLabel("更多操作")
         }
     }
@@ -717,6 +725,7 @@ struct LibraryView: View {
                         .listRowBackground(Color.clear)
                 } else {
                     Button {
+                        ButtonHaptics.tap()
                         showLogin = true
                     } label: {
                         HStack(spacing: 12) {
@@ -748,6 +757,7 @@ struct LibraryView: View {
                             Label("我喜欢的音乐", systemImage: "heart.fill")
                                 .foregroundStyle(Theme.accent)
                         }
+                        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                     }
                 }
             }
@@ -767,6 +777,7 @@ struct LibraryView: View {
                     })
                             Spacer()
                             Button {
+                                ButtonHaptics.tap()
                                 showNewPlaylist = true
                             } label: {
                                 Image(systemName: "plus")
@@ -804,6 +815,7 @@ struct LibraryView: View {
                                         CoverCardBody(coverURL: album.picUrl?.resizedImageURL(1024),
                                                       title: album.name, subtitle: album.artistName)
                                     }
+                                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                                     .buttonStyle(.interactiveCard)
                                 }
                             }
@@ -825,6 +837,7 @@ struct LibraryView: View {
                                     NavigationLink(value: Destination.artist(artist.id, artist.name)) {
                                         ProfileDetailArtistCardBody(artist: artist)
                                     }
+                                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                                     .buttonStyle(.interactiveCard)
                                 }
                             }
@@ -878,6 +891,7 @@ struct LibraryView: View {
                 NavigationLink(value: Destination.playlist(playlist.id)) {
                     PlaylistCoverCard(playlist: playlist, subtitle: "\(playlist.trackCount) 首")
                 }
+                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                 .buttonStyle(.interactiveCard)
             }
         }
@@ -904,6 +918,7 @@ struct LibraryView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if profileDetail.error != nil {
                     Button("账户统计加载失败，点此重试") {
+                        ButtonHaptics.tap()
                         Task {
                             await profileDetail.load(lifetime: 1800, force: true) {
                                 try await NeteaseAPI.userDetail(uid: profile.userId)
@@ -927,17 +942,17 @@ struct LibraryView: View {
     @ViewBuilder
     private var profileMoreActions: some View {
         if (account.provider.supports(.collectionAlbums) || account.provider.supports(.collectionArtists)), !isPhone {
-            Button { openPhoneShortcut(.collections) } label: {
+            Button { ButtonHaptics.tap(); openPhoneShortcut(.collections) } label: {
                 Label("我的收藏", systemImage: "star")
             }
         }
         if account.provider.supports(.playRanking), isPhone {
-            Button { openPhoneShortcut(.playRanking) } label: {
+            Button { ButtonHaptics.tap(); openPhoneShortcut(.playRanking) } label: {
                 Label("播放排行", image: "ProfilePlayRanking")
             }
         }
         if account.provider.supports(.downloads) {
-        Button { openPhoneShortcut(.downloaded, requiresLogin: false) } label: {
+        Button { ButtonHaptics.tap(); openPhoneShortcut(.downloaded, requiresLogin: false) } label: {
             if isPhone {
                 Label("我的下载", image: "ProfileDownloads")
             } else {
@@ -947,6 +962,7 @@ struct LibraryView: View {
         }
         if account.isLoggedIn {
             Button(role: .destructive) {
+                ButtonHaptics.tap()
                 Task {
                     do { try await account.logout() }
                     catch { ToastCenter.shared.show(error.localizedDescription) }

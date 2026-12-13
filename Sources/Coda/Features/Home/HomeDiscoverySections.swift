@@ -43,6 +43,7 @@ struct HomeDiscoverySections: View {
                     HStack(spacing: Theme.Spacing.control) {
                         Text("推荐加载失败，请重试").foregroundStyle(.secondary)
                         Button("重试") {
+                            ButtonHaptics.tap()
                             Task { await model.load(loggedIn: account.isLoggedIn, force: true) }
                         }
                     }
@@ -92,6 +93,7 @@ struct HomeDiscoverySections: View {
                 Task { await play(playlist) }
             }
         }
+        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
         .buttonStyle(.interactiveCard)
     }
 

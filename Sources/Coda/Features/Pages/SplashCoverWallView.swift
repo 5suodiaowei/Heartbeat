@@ -105,6 +105,7 @@ struct SplashCoverWallView: View {
         NavigationStack {
             List(MusicProvider.allCases) { provider in
                 Button {
+                    ButtonHaptics.tap()
                     showLoginList = false
                     // 等列表 sheet 关完再开登录 sheet，避免两个 sheet 打架。
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
@@ -131,7 +132,7 @@ struct SplashCoverWallView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { showLoginList = false }
+                    Button("取消") { ButtonHaptics.tap(); showLoginList = false }
                 }
             }
         }

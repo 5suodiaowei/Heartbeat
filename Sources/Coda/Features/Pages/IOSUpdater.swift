@@ -221,7 +221,7 @@ struct IOSUpdaterSheet: View {
                     .font(Theme.Typography.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                 primaryButton("自动安装（TrollStore）") { updater.installViaTrollStore(release) }
-                Button("下载 IPA 手动侧载") { updater.download(release) }
+                Button("下载 IPA 手动侧载") { ButtonHaptics.tap(); updater.download(release) }
                     .buttonStyle(.plain)
                     .font(Theme.Typography.body.weight(.medium))
                     .foregroundStyle(Theme.accent)
@@ -266,7 +266,7 @@ struct IOSUpdaterSheet: View {
     }
 
     private func primaryButton(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button(action: { ButtonHaptics.tap(); action() }) {
             Text(title)
                 .font(Theme.Typography.body.weight(.semibold)).foregroundStyle(.white)
                 .frame(maxWidth: .infinity).padding(.vertical, Theme.Spacing.control)
@@ -277,6 +277,7 @@ struct IOSUpdaterSheet: View {
 
     private var laterButton: some View {
         Button("稍后") {
+            ButtonHaptics.tap()
             IOSUpdater.shared.showSheet = false
             dismiss()
         }
@@ -284,7 +285,7 @@ struct IOSUpdaterSheet: View {
     }
 
     private var doneButton: some View {
-        Button("完成") { dismiss() }.buttonStyle(.pressable)
+        Button("完成") { ButtonHaptics.tap(); dismiss() }.buttonStyle(.pressable)
     }
 }
 

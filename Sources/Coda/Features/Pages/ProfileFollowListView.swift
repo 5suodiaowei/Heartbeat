@@ -58,7 +58,7 @@ struct ProfileFollowListView: View {
                         Text(errorMessage)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
-                        Button("重试") { Task { await load(reset: true) } }
+                        Button("重试") { ButtonHaptics.tap(); Task { await load(reset: true) } }
                             .buttonStyle(.bordered)
                     }
                     .padding()
@@ -78,9 +78,11 @@ struct ProfileFollowListView: View {
                                 NavigationLink(value: Destination.user(userID)) {
                                     followRow(user)
                                 }
+                                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                             } else if user.userID == 0 {
                                 // Cancelled NetEase account: no profile page exists.
                                 Button {
+                                    ButtonHaptics.tap()
                                     ToastCenter.shared.show(String(localized: "该账号已注销"))
                                 } label: {
                                     followRow(user)
@@ -105,7 +107,7 @@ struct ProfileFollowListView: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button("完成") { ButtonHaptics.tap(); dismiss() }
                 }
             }
             .overlay(alignment: .bottom) {
@@ -127,10 +129,10 @@ struct ProfileFollowListView: View {
         // until the sheet was dismissed, then the page appeared behind
         // it). Same placement as the Settings sheet (LibraryView).
         .environment(\.openDestination, openDestination)
-        // Same tap-into-detail buzz as the main window's stacks.
+        // Same tap-into-detail / back-button buzz as the main window's stacks.
         .onChange(of: path) { newPath in
             #if os(iOS)
-            if newPath.count > pathDepth { IMusicHaptics.lightImpact() }
+            if newPath.count != pathDepth { IMusicHaptics.lightImpact() }
             #endif
             pathDepth = newPath.count
         }

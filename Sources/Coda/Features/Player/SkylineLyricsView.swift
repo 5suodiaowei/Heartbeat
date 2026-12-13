@@ -205,7 +205,7 @@ struct SkylineLyricsView: View {
                 HStack {
                     Spacer()
 
-                    Button(action: onExit) {
+                    Button(action: { ButtonHaptics.tap(); onExit() }) {
                         Image(systemName: "arrow.down.right.and.arrow.up.left")
                             .font(.title3.weight(.semibold))
                             .frame(width: 44, height: 44)

@@ -15,6 +15,7 @@ struct TemporarySettingsSection: View {
     var body: some View {
         Section {
             Button {
+                ButtonHaptics.tap()
                 showOnboarding()
             } label: {
                 Label("显示首次启动向导（含免责声明）", systemImage: "sparkles")

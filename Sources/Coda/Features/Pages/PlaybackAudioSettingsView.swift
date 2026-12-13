@@ -19,12 +19,14 @@ struct PlaybackAudioSettingsView: View {
                         Text(mode.title).tag(mode)
                     }
                 }
+                .onChange(of: settings.volumeControlMode) { _ in ButtonHaptics.tap() }
 
                 Picker("触感反馈", selection: $settings.hapticStrength) {
                     ForEach(HapticStrength.allCases) { strength in
                         Text(strength.title).tag(strength)
                     }
                 }
+                .onChange(of: settings.hapticStrength) { _ in ButtonHaptics.tap() }
                 .onChange(of: settings.hapticStrength) { _ in
                     // Preview the new strength on the spot (silent when off).
                     IMusicHaptics.lightImpact()
@@ -34,6 +36,7 @@ struct PlaybackAudioSettingsView: View {
                     .foregroundStyle(.secondary)
 
                 Toggle("歌词逐字跳动", isOn: $settings.lyricsWordJumpEnabled)
+                .onChange(of: settings.lyricsWordJumpEnabled) { _ in ButtonHaptics.tap() }
                 Text("关闭后歌词将整句提亮。")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.secondary)
@@ -77,6 +80,7 @@ struct PlaybackAudioSettingsView: View {
                 }
 
                 Toggle("允许与其他应用同时播放", isOn: $settings.allowMixWithOtherApps)
+                .onChange(of: settings.allowMixWithOtherApps) { _ in ButtonHaptics.tap() }
                 Text("开启后，打开其他应用的音频不会打断正在播放的歌曲。")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.secondary)
@@ -89,6 +93,7 @@ struct PlaybackAudioSettingsView: View {
             if #available(iOS 26.0, *) {
                 Section {
                     Toggle("锁屏全屏封面", isOn: $settings.lockScreenFullScreenArtworkEnabled)
+                    .onChange(of: settings.lockScreenFullScreenArtworkEnabled) { _ in ButtonHaptics.tap() }
                         .onChange(of: settings.lockScreenFullScreenArtworkEnabled) {
                             NowPlayingManager.shared.applyLockScreenArtworkPreference()
                         }
@@ -105,6 +110,7 @@ struct PlaybackAudioSettingsView: View {
                 } label: {
                     LabeledContent("均衡器", value: equalizer.summary)
                 }
+                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
             } header: {
                 Text("音频处理")
             } footer: {
@@ -133,6 +139,7 @@ struct PlaybackAudioSettingsView: View {
                 return .tier(isCellular ? settings.cellularQuality : settings.audioQuality)
             },
             set: { choice in
+                ButtonHaptics.tap()
                 switch choice {
                 case .highest:
                     PlayerService.shared.setAlwaysHighest(true, forCellular: isCellular)

@@ -10,10 +10,10 @@ struct OfflinePlaybackAlert: ViewModifier {
             if enabled && !$0 { player.offlineIssue = nil }
         }), presenting: enabled ? player.offlineIssue : nil) { issue in
             if issue.kind == .missingTrack {
-                Button("播放下一首离线歌曲") { player.playNextAvailableOffline() }
+                Button("播放下一首离线歌曲") { ButtonHaptics.tap(); player.playNextAvailableOffline() }
             }
-            Button("查看已下载") { player.offlineIssue = nil; onDownloads() }
-            Button("取消", role: .cancel) { player.offlineIssue = nil }
+            Button("查看已下载") { ButtonHaptics.tap(); player.offlineIssue = nil; onDownloads() }
+            Button("取消", role: .cancel) { ButtonHaptics.tap(); player.offlineIssue = nil }
         } message: { issue in
             if let name = issue.trackName {
                 Text("《\(name)》尚未下载。连接网络后可重试，或播放队列里已下载的歌曲。")

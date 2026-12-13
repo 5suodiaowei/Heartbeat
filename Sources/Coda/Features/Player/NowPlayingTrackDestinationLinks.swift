@@ -21,6 +21,7 @@ struct NowPlayingTrackDestinationLinks: View {
                         Text(" / ")
                     }
                     Button {
+                        ButtonHaptics.tap()
                         onOpenDestination(.artist(artist.id, artist.name))
                     } label: {
                         Text(artist.name)

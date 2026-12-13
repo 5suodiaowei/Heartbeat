@@ -16,6 +16,7 @@ struct ShortcutSettingsView: View {
             Picker("作用范围", selection: Binding(
                 get: { scope },
                 set: { newScope in
+                    ButtonHaptics.tap()
                     recordingAction = nil
                     scope = newScope
                 }
@@ -47,6 +48,7 @@ struct ShortcutSettingsView: View {
                 
                 Section {
                     Button("恢复默认") {
+                        ButtonHaptics.tap()
                         do {
                             try manager.resetToDefaults()
                         } catch { ToastCenter.shared.show(error.localizedDescription) }
@@ -73,6 +75,7 @@ struct ShortcutRow: View {
             Label(action.displayName, systemImage: action.systemImage)
             Spacer()
             Button {
+                ButtonHaptics.tap()
                 isRecording = true
                 isFocused = true
             } label: {
@@ -94,7 +97,7 @@ struct ShortcutRow: View {
             .accessibilityAction(named: Text("清除快捷键"), clearShortcut)
             .contextMenu {
                 if !isRecording, !shortcut.key.isEmpty {
-                    Button("清除快捷键", action: clearShortcut)
+                    Button("清除快捷键", action: { ButtonHaptics.tap(); clearShortcut() })
                 }
             }
 

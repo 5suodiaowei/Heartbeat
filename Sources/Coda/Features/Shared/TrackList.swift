@@ -172,6 +172,7 @@ struct TrackRow: View {
             if style == .full && !isCompact {
                 if track.album.id != 0, !track.album.name.isEmpty {
                     Button {
+                        ButtonHaptics.tap()
                         openDestination(.album(track.album.id))
                     } label: {
                         Text(track.album.name)
@@ -253,7 +254,7 @@ struct TrackRow: View {
     @ViewBuilder
     private var artwork: some View {
         #if os(iOS)
-        Button(action: onPlay) {
+        Button(action: { ButtonHaptics.tap(); onPlay() }) {
             artworkImage
         }
         .buttonStyle(.plain)
@@ -262,6 +263,7 @@ struct TrackRow: View {
         #else
         if track.album.id != 0, !track.album.name.isEmpty {
             Button {
+                ButtonHaptics.tap()
                 openDestination(.album(track.album.id))
             } label: {
                 artworkImage
@@ -311,6 +313,7 @@ struct TrackRow: View {
                         Text(" / ")
                     }
                     Button {
+                        ButtonHaptics.tap()
                         openDestination(.artist(artist.id, artist.name))
                     } label: {
                         Text(artist.name)
@@ -341,7 +344,7 @@ struct TrackRow: View {
             if isCurrent && !highlightsTopRanks {
                 PlayingIndicator(animating: playback.snapshot.isPlaying && !playback.snapshot.showNowPlaying)
             } else if isHovering, isPlayable, !highlightsTopRanks {
-                Button(action: onPlay) {
+                Button(action: { ButtonHaptics.tap(); onPlay() }) {
                     Image(systemName: "play.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.primary)
@@ -425,6 +428,9 @@ struct TrackRow: View {
             // Visible per-row "…" button: same menu as the long-press/right-click
             // context menu, so the actions are discoverable without a gesture.
             Menu {
+                #if os(iOS)
+                MenuOpenHapticView()
+                #endif
                 contextMenuItems
             } label: {
                 Image(systemName: "ellipsis")
@@ -480,23 +486,26 @@ struct TrackRow: View {
 
     @ViewBuilder
     private var contextMenuItems: some View {
-        Button("播放") { onPlay() }
+        Button("播放") { ButtonHaptics.tap(); onPlay() }
         TrackDownloadActions(track: track)
         Button("下一首播放") {
+            ButtonHaptics.tap()
             player.addToPlayNext(track)
         }
         Divider()
         if account.provider == .qq {
-            Button("歌曲相关内容") { openDestination(.qqBrowse(.songRelated(track.id))) }
+            Button("歌曲相关内容") { ButtonHaptics.tap(); openDestination(.qqBrowse(.songRelated(track.id))) }
         }
         let liked = account.isLiked(track.id)
         if account.provider.supportsFavoriteChanges {
         Button(liked ? String(localized: "从「我喜欢」中移除") : String(localized: "添加到「我喜欢」")) {
+            ButtonHaptics.tap()
             Task { await account.toggleLike(trackID: track.id) }
         }
         }
         if account.provider.supports(.playlistTrackAddition) {
         Button("收藏到歌单…") {
+            ButtonHaptics.tap()
             #if os(macOS)
             AddToPlaylistPresenter.shared.track = track
             #else
@@ -505,10 +514,11 @@ struct TrackRow: View {
         }
         }
         if let onDeleteFromCloud {
-            Button("从云盘中删除", role: .destructive) { onDeleteFromCloud(track) }
+            Button("从云盘中删除", role: .destructive) { ButtonHaptics.tap(); onDeleteFromCloud(track) }
         }
         if let pid = removableFromPlaylistID {
             Button("从歌单中删除", role: .destructive) {
+                ButtonHaptics.tap()
                 Task {
                     do {
                         try await NeteaseAPI.playlistTracks(op: "del", playlistID: pid, trackIDs: [track.id])
@@ -523,6 +533,7 @@ struct TrackRow: View {
         #if os(macOS)
         if !account.isLiked(track.id), let onRecommendationReduced {
             Button(String(localized: "减少推荐"), role: .destructive) {
+                ButtonHaptics.tap()
                 guard !isReducingRecommendation else { return }
                 let trackID = track.id
                 reducingRecommendationIDs.insert(trackID)
@@ -543,16 +554,19 @@ struct TrackRow: View {
         Divider()
         if track.album.id != 0 {
             Button("查看专辑") {
+                ButtonHaptics.tap()
                 openDestination(.album(track.album.id))
             }
         }
         ForEach(track.artists.filter { $0.id != 0 && !$0.name.isEmpty }.prefix(3)) { artist in
             Button("查看歌手：\(artist.name)") {
+                ButtonHaptics.tap()
                 openDestination(.artist(artist.id, artist.name))
             }
         }
         Divider()
         Button("复制链接") {
+            ButtonHaptics.tap()
             Platform.copyToPasteboard(string: "https://music.163.com/#/song?id=\(track.id)")
             ToastCenter.shared.show(String(localized: "链接已复制"))
         }
@@ -560,6 +574,7 @@ struct TrackRow: View {
             ShareLink(item: url) {
                 Text("分享")
             }
+            .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
         }
     }
 }
@@ -876,6 +891,7 @@ struct TrackListView: View {
             if let selection {
                 let selected = selection.wrappedValue.contains(track.id)
                 Button {
+                    ButtonHaptics.tap()
                     if selected { selection.wrappedValue.remove(track.id) }
                     else { selection.wrappedValue.insert(track.id) }
                 } label: {

@@ -70,7 +70,7 @@ struct AlbumDetailView: View {
         .toolbar {
             if errorMessage != nil, downloads.network.connected, album != nil || savedCollectionID != nil {
                 ToolbarItem(placement: .primaryAction) {
-                    Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
+                    Button { ButtonHaptics.tap(); Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
                         .accessibilityLabel("重试")
                         .help("重试")
                 }
@@ -152,6 +152,7 @@ struct AlbumDetailView: View {
                                                   title: item.name,
                                                   subtitle: Formatters.date(fromMS: item.publishTime))
                                 }
+                                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                                 .buttonStyle(.interactiveCard)
                             }
                         }
@@ -237,13 +238,16 @@ struct AlbumDetailView: View {
                 saveAccessibilityIdentifier: "albumSubscribe"
             ) {
                 Menu {
+                    #if os(iOS)
+                    MenuOpenHapticView()
+                    #endif
                     if let artist = album.artist {
                         NavigationLink(value: Destination.artist(artist.id, artist.name)) {
                             Label("查看歌手", systemImage: "person.fill")
                         }
                     }
                     if let description = album.description, !description.isEmpty {
-                        Button { showFullDescription = true } label: {
+                        Button { ButtonHaptics.tap(); showFullDescription = true } label: {
                             Label("专辑简介", systemImage: "text.alignleft")
                         }
                     }
@@ -265,7 +269,7 @@ struct AlbumDetailView: View {
                 #endif
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("完成") { showFullDescription = false }
+                        Button("完成") { ButtonHaptics.tap(); showFullDescription = false }
                     }
                 }
             }

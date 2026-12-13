@@ -62,6 +62,7 @@ struct ListenTogetherMembersView: View {
 
                 ToolbarItem(placement: .confirmationAction) {
                     Button(String(localized: "完成")) {
+                        ButtonHaptics.tap()
                         dismiss()
                     }
                 }
@@ -85,11 +86,12 @@ struct ListenTogetherMembersView: View {
                     systemImage: "square.and.arrow.up"
                 )
             }
+            .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
         } else {
             Button(
                 String(localized: "邀请好友"),
                 systemImage: "square.and.arrow.up"
-            ) {}
+            ) {ButtonHaptics.tap() }
             .disabled(true)
             .accessibilityHint(String(localized: "请先播放可分享的歌曲，再邀请朋友。"))
         }

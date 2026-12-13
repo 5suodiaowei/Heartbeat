@@ -34,6 +34,7 @@ struct CollectionsView: View {
                                 Text(LocalizedStringKey(tab.rawValue)).tag(tab)
                             }
                         }
+                        .onChange(of: tab) { _ in ButtonHaptics.tap() }
                         .pickerStyle(.segmented)
                         .labelsHidden()
                         .frame(maxWidth: 240)
@@ -61,6 +62,7 @@ struct CollectionsView: View {
                                             subtitle: album.artistName
                                         )
                                     }
+                                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                                     .buttonStyle(.interactiveCard)
                                     .accessibilityIdentifier("collectionAlbum-\(album.id)")
                                 }
@@ -77,6 +79,7 @@ struct CollectionsView: View {
                                     NavigationLink(value: Destination.artist(artist.id, artist.name)) {
                                         ProfileDetailArtistCardBody(artist: artist)
                                     }
+                                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                                     .buttonStyle(.interactiveCard)
                                     .accessibilityIdentifier("collectionArtist-\(artist.id)")
                                 }
@@ -154,20 +157,26 @@ struct LibrarySectionView: View {
                             ForEach(playlists) { playlist in
                                 NavigationLink(value: Destination.playlist(playlist.id)) {
                                     PlaylistCoverCard(playlist: playlist, subtitle: "\(playlist.trackCount) 首")
-                                }.buttonStyle(.interactiveCard)
+                                }
+                                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
+                                .buttonStyle(.interactiveCard)
                             }
                         case .albums:
                             ForEach(account.likedAlbums) { album in
                                 NavigationLink(value: Destination.album(album.id)) {
                                     CoverCardBody(coverURL: album.picUrl?.resizedImageURL(1024),
                                                   title: album.name, subtitle: album.artistName)
-                                }.buttonStyle(.interactiveCard)
+                                }
+                                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
+                                .buttonStyle(.interactiveCard)
                             }
                         case .artists:
                             ForEach(account.likedArtists) { artist in
                                 NavigationLink(value: Destination.artist(artist.id, artist.name)) {
                                     ProfileDetailArtistCardBody(artist: artist)
-                                }.buttonStyle(.interactiveCard)
+                                }
+                                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
+                                .buttonStyle(.interactiveCard)
                             }
                         }
                     }

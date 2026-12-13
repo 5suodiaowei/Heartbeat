@@ -812,12 +812,22 @@ public struct IOSMainWindow: View {
             .environmentObject(listenTogether)
             .environmentObject(account)
         .onChange(of: account.sessionRevision) { _ in
+            // Zero the depths first so the reset itself doesn't tick
+            // like a back-button pop in notePathDepth.
+            pathDepths = [0, 0, 0, 0]
             homePath = []; searchPath = []; libraryPath = []; iPadPath = []
         }
         // Tapping a playlist / album / artist / chart card or row into its
         // detail page buzzes at the chosen 触感反馈 strength, wherever the
         // tap lives: every NavigationLink and openDestination push lands
-        // on one of these paths. Pops and resets only shrink a path.
+        // on one of these paths. Pops (the system back button, swipe-back)
+        // shrink a path and tick the same way; coalescing in
+        // IMusicHaptics keeps a tap that both ticks itself and moves a
+        // path (card tap, tab re-select pop-to-root) to a single tick.
+        // Tab switches tick here too, covering the iOS 26 system TabView
+        // whose items are not Buttons (the GlassTabBar buttons tick
+        // themselves and coalesce with this).
+        .onChange(of: selectedTab) { _ in IMusicHaptics.lightImpact() }
         .onChange(of: homePath) { notePathDepth($0, slot: 0) }
         .onChange(of: searchPath) { notePathDepth($0, slot: 1) }
         .onChange(of: libraryPath) { notePathDepth($0, slot: 2) }
@@ -1046,58 +1056,14 @@ public struct IOSMainWindow: View {
         .modifier(ToastOverlay())
     }
 
-    @ViewBuilder
+    /// Portrait iPhone always uses the custom expandable glass chrome
+    /// (avatar split + account menu + scroll shrink), on iOS 26 too —
+    /// the system TabView cannot morph into the account capsule, so its
+    /// tab bar, minimize behaviour and bottom accessory are replaced by
+    /// `ExpandableBottomChrome` on every version.
     private func tabInterface(isLandscapePhone: Bool) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            iOS26TabInterface(isLandscapePhone: isLandscapePhone)
-        } else {
-            customTabInterface(isLandscapePhone: isLandscapePhone)
-        }
-        #else
         customTabInterface(isLandscapePhone: isLandscapePhone)
-        #endif
     }
-
-    #if compiler(>=6.2)
-    @available(iOS 26.0, *)
-    private func iOS26TabInterface(isLandscapePhone: Bool) -> some View {
-        iOS26TabView
-            // The tab bar shrinks away while scrolling down a
-            // list and comes back on scroll up.
-            .tabBarMinimizeBehavior(.onScrollDown)
-            // Landscape owns the bottom of the screen: the accessory
-            // mini-player goes, from the shell's own orientation
-            // reading. The landscape row (drawn by the page) is the
-            // only bottom chrome. Rotating back to portrait restores
-            // it at once. (The tab bar itself is hidden per page by a
-            // stateless `.toolbar` modifier — that already worked and
-            // stays where it was; only the accessory, the stateful
-            // part, moved to the shell.)
-            .modifier(MiniPlayerAccessoryModifier(
-                transitionNamespace: nowPlayingTransition,
-                colorScheme: resolvedColorScheme,
-                isHidden: isLandscapePhone
-            ))
-    }
-
-    @available(iOS 26.0, *)
-    private var iOS26TabView: some View {
-        TabView(selection: $selectedTab) {
-            Tab("推荐", systemImage: "house", value: .home) {
-                tabStack(.home) { HomeView() }
-            }
-            // A regular tab: the search field lives in the page, not the bar,
-            // and the 精选 playlist shelves sit under it.
-            Tab("探索", systemImage: "magnifyingglass", value: .search) {
-                tabStack(.search) { SearchView(query: "").id(account.sessionRevision) }
-            }
-            Tab("我的", systemImage: "person.crop.circle", value: .library) {
-                tabStack(.library) { LibraryView(showLogin: $showLogin) }
-            }
-        }
-    }
-    #endif
 
     private func customTabInterface(isLandscapePhone: Bool) -> some View {
         ZStack(alignment: .bottom) {
@@ -1107,8 +1073,12 @@ public struct IOSMainWindow: View {
                 page(.library) { tabStack(.library) { LibraryView(showLogin: $showLogin) } }
             }
 
-            legacyBottomBar
-                .padding(.bottom, 6)
+            ExpandableBottomChrome(
+                selection: $selectedTab,
+                onReselect: popToRoot,
+                isLandscape: isLandscapePhone,
+                transitionNamespace: nowPlayingTransition
+            )
                 // Landscape owns the bottom of the screen: hide the
                 // shell's mini-player + tab bar with it (the landscape
                 // page's own bottom row is the only mini-player).
@@ -1118,19 +1088,6 @@ public struct IOSMainWindow: View {
                 .opacity(isLandscapePhone ? 0 : 1)
                 .allowsHitTesting(!isLandscapePhone)
         }
-    }
-
-    /// The mini player sits above a tab bar that always stays expanded.
-    private var legacyBottomBar: some View {
-        VStack(spacing: Theme.Layout.FloatingChrome.barSpacing) {
-            IOSMiniPlayerBar(presentation: .legacyOverlay)
-                .frame(height: Theme.Layout.FloatingChrome.miniPlayerHeight)
-                .nowPlayingTransitionSource(in: nowPlayingTransition)
-
-            GlassTabBar(items: IOSTab.barItems, selection: $selectedTab, onReselect: popToRoot)
-                .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
-        }
-        .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
     }
 
     private func popToRoot(_ tab: IOSTab) {
@@ -1155,7 +1112,7 @@ public struct IOSMainWindow: View {
     }
 
     private func notePathDepth(_ path: [Destination], slot: Int) {
-        if path.count > pathDepths[slot] { IMusicHaptics.lightImpact() }
+        if path.count != pathDepths[slot] { IMusicHaptics.lightImpact() }
         pathDepths[slot] = path.count
     }
 
@@ -1223,71 +1180,6 @@ private struct NowPlayingLoginPresenter: ViewModifier {
             }
     }
 }
-
-// MARK: - Mini player bar for iOS
-
-#if compiler(>=6.2)
-@available(iOS 26.0, *)
-private struct MiniPlayerAccessoryModifier: ViewModifier {
-    let transitionNamespace: Namespace.ID
-    let colorScheme: ColorScheme
-    /// The phone is in landscape: the landscape page draws its own
-    /// bottom row with its own mini-player, so the accessory must go.
-    /// Set by the shell from its own orientation reading — never by a
-    /// page reporting back (see `IOSMainWindow`).
-    var isHidden = false
-
-    /// Always attached so the TabView keeps its identity: adding the
-    /// accessory later would rebuild every tab on first playback.
-    /// Hiding is done with the iOS 26.2 `tabViewBottomAccessory(isEnabled:)`
-    /// flag, not by emptying the content: since iOS 26.1 the system draws
-    /// the accessory's glass pill even around an empty view, so the old
-    /// `if !isHidden` form left an empty dark bar above the tab bar (and
-    /// below the landscape bottom row) on every 3D page. `isEnabled`
-    /// removes the pill itself, and flipping it keeps the selected tab.
-    /// iOS 26.0–26.1 keep the old form: on 26.0 empty content still hides
-    /// the pill; on 26.1 the empty pill can remain (the SDK that first
-    /// ships the flag is Xcode 26.2's, so the gate is 26.2).
-    func body(content: Content) -> some View {
-        if #available(iOS 26.2, *) {
-            content.tabViewBottomAccessory(isEnabled: !isHidden) {
-                IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace)
-                    .environment(\.colorScheme, colorScheme)
-                    // Recreate the accessory when the flag flips, so a
-                    // hide/show cycle cannot leave it laid out in the
-                    // old geometry (on the way back to portrait it came
-                    // back half-hidden behind the tab bar).
-                    .id(isHidden)
-            }
-        } else {
-            content.tabViewBottomAccessory {
-                if !isHidden {
-                    IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace)
-                        .environment(\.colorScheme, colorScheme)
-                }
-            }
-        }
-    }
-}
-
-@available(iOS 26.0, *)
-private struct IOSMiniPlayerAccessory: View {
-    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
-    let transitionNamespace: Namespace.ID
-
-    var body: some View {
-        IOSMiniPlayerBar(presentation: presentation)
-            .nowPlayingTransitionSource(in: transitionNamespace)
-    }
-
-    private var presentation: IOSMiniPlayerBar.Presentation {
-        let placementIsInline = placement.map { $0 == .inline }
-        return NowPlayingPresentationMetrics.shouldUseInlineMiniPlayerLayout(
-            placementIsInline: placementIsInline
-        ) ? .inlineAccessory : .bottomAccessory
-    }
-}
-#endif
 
 extension View {
     @ViewBuilder

@@ -84,7 +84,7 @@ struct SectionHeader: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.small) {
             if let action {
-                Button(action: action) {
+                Button(action: { ButtonHaptics.tap(); action() }) {
                     HStack(spacing: Theme.Spacing.tight) {
                         Text(title)
                             .font(Theme.Typography.sectionTitle.weight(.semibold))
@@ -156,7 +156,7 @@ struct PlayOverlayButton: View {
 
     var body: some View {
         #if os(macOS)
-        Button(action: action) {
+        Button(action: { ButtonHaptics.tap(); action() }) {
             Image(systemName: "play.fill")
                 .font(.system(size: size * 0.38, weight: .bold))
                 .foregroundStyle(.white)

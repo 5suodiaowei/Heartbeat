@@ -7,9 +7,9 @@ enum IOSTab: Hashable {
 extension IOSTab {
     /// Bottom navigation order shared by iPhone and compact windows.
     static let barItems: [GlassTabBar.Item] = [
-        .init(tab: .home, title: "推荐", icon: "house"),
-        .init(tab: .search, title: "探索", icon: "magnifyingglass"),
-        .init(tab: .library, title: "我的", icon: "person.crop.circle"),
+        .init(tab: .home, title: "主页", icon: "house"),
+        .init(tab: .search, title: "搜索", icon: "magnifyingglass"),
+        .init(tab: .library, title: "资料库", icon: "music.note.list"),
     ]
 }
 
@@ -91,6 +91,7 @@ struct GlassTabBar: View {
 
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     Button {
+                        ButtonHaptics.tap()
                         if selection == item.tab { onReselect(item.tab) }
                         else { withAnimation(settle) { selection = item.tab } }
                     } label: {
@@ -208,7 +209,7 @@ struct IOSMiniPlayerBar: View {
     // Cover, type, control sizes and spacing follow iOS mini player.
     private var content: some View {
         HStack(spacing: presentation.isInline ? 8 : 10) {
-            Button(action: showNowPlaying) {
+            Button(action: { ButtonHaptics.tap(); showNowPlaying() }) {
                 trackSummary
             }
             .buttonStyle(.plain)

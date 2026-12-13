@@ -20,6 +20,7 @@ struct PlayerAppearanceSettingsView: View {
                         Text(style.title).tag(style)
                     }
                 }
+                .onChange(of: settings.playerBackgroundStyle) { _ in ButtonHaptics.tap() }
 
                 valueSlider(
                     title: String(localized: "背景色彩"),
@@ -47,11 +48,13 @@ struct PlayerAppearanceSettingsView: View {
                     String(localized: "暂停时缩小封面"),
                     isOn: $settings.shrinksPausedArtwork
                 )
+                .onChange(of: settings.shrinksPausedArtwork) { _ in ButtonHaptics.tap() }
 
                 Toggle(
                     String(localized: "封面水波纹过渡"),
                     isOn: $settings.rippleCoverTransitionEnabled
                 )
+                .onChange(of: settings.rippleCoverTransitionEnabled) { _ in ButtonHaptics.tap() }
             } header: {
                 Text("背景与封面", comment: "Player appearance background section")
             } footer: {
@@ -67,6 +70,7 @@ struct PlayerAppearanceSettingsView: View {
                         Text(mode.title).tag(mode)
                     }
                 }
+                .onChange(of: settings.playerScreenAwakeMode) { _ in ButtonHaptics.tap() }
             } header: {
                 Text("屏幕", comment: "Player appearance screen section")
             } footer: {

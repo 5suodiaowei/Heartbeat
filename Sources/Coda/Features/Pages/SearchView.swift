@@ -353,32 +353,53 @@ struct SearchView: View {
                 #endif
             }
             .appRootNavigationTitle(searchText.isEmpty
-                                    ? String(localized: "探索")
+                                    ? String(localized: "搜索")
                                     : String(localized: "搜索：\(searchText)"))
             .toolbar {
+                // Phone: no top icon group — 一起听 / 识曲 / 设置 live in
+                // the bottom bar's account menu. iPad / Mac keep it.
                 #if os(iOS)
-                if MusicProviderContext.shared.current == .netease {
+                if UIDevice.current.userInterfaceIdiom != .phone,
+                   MusicProviderContext.shared.current == .netease {
                     ToolbarItem(placement: .primaryAction) {
                         NavigationLink(value: Destination.listenTogether) {
                             ListenTogetherIcon(height: 24)
                         }
+                        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                         .accessibilityLabel("一起听")
                         .accessibilityHint("和朋友一起听歌")
                     }
                 }
-                if MusicProviderContext.shared.current == .netease {
+                if UIDevice.current.userInterfaceIdiom != .phone,
+                   MusicProviderContext.shared.current == .netease {
                     ToolbarItem(placement: .primaryAction) {
                         NavigationLink(value: Destination.songRecognition) {
                             Image(systemName: "waveform")
                                 .foregroundStyle(Theme.accent)
                         }
+                        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                         .accessibilityLabel("听歌识曲")
                         .accessibilityHint("识别正在播放的歌曲")
                     }
                 }
                 #endif
+                #if os(iOS)
+                if UIDevice.current.userInterfaceIdiom != .phone {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            ButtonHaptics.tap()
+                            showSettings = true
+                        } label: {
+                            Image(systemName: "gearshape")
+                                .foregroundStyle(Theme.accent)
+                        }
+                        .accessibilityLabel("设置")
+                    }
+                }
+                #else
                 ToolbarItem(placement: .primaryAction) {
                     Button {
+                        ButtonHaptics.tap()
                         showSettings = true
                     } label: {
                         Image(systemName: "gearshape")
@@ -386,6 +407,7 @@ struct SearchView: View {
                     }
                     .accessibilityLabel("设置")
                 }
+                #endif
             }
             .sheet(isPresented: $showSettings) {
                 NavigationStack {
@@ -394,6 +416,7 @@ struct SearchView: View {
                         .toolbar {
                             ToolbarItem(placement: .confirmationAction) {
                                 Button("完成") {
+                                    ButtonHaptics.tap()
                                     showSettings = false
                                 }
                             }
@@ -495,6 +518,7 @@ struct SearchView: View {
                 Text(LocalizedStringKey(tab.rawValue)).tag(tab)
             }
         }
+        .onChange(of: model.tab) { _ in ButtonHaptics.tap() }
         .pickerStyle(.segmented)
         .labelsHidden()
         .padding(.horizontal, Theme.Layout.contentInset)
@@ -601,6 +625,7 @@ struct SearchView: View {
             MusicLibraryLoadingView(rowsPerColumn: 2)
         } else if model.songPageError != nil {
             Button("加载更多失败，点击重试") {
+                ButtonHaptics.tap()
                 Task { await model.loadMoreSongs() }
             }
             .frame(maxWidth: .infinity)
@@ -634,6 +659,7 @@ struct SearchView: View {
                 .multilineTextAlignment(.center)
 
             Button(String(localized: "查看邀请")) {
+                ButtonHaptics.tap()
                 presentedListenTogetherInvitation = invitation
             }
             .buttonStyle(.borderedProminent)
@@ -669,6 +695,7 @@ struct SearchView: View {
                     NavigationLink(value: category.destination) {
                         SearchCategoryCard(category: category)
                     }
+                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                     .buttonStyle(.plain)
                 }
             }
@@ -692,6 +719,7 @@ struct SearchView: View {
                 }
                 .frame(width: 140)
             }
+            .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
             .buttonStyle(.plain)
         }
     }
@@ -705,6 +733,7 @@ struct SearchView: View {
                     subtitle: album.artistName
                 )
             }
+            .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
             .buttonStyle(.plain)
         }
     }
@@ -714,6 +743,7 @@ struct SearchView: View {
             NavigationLink(value: Destination.playlist(playlist.id)) {
                 PlaylistCoverCard(playlist: playlist)
             }
+            .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
             .buttonStyle(.plain)
         }
     }

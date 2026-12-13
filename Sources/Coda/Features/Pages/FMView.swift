@@ -104,6 +104,7 @@ struct FMView: View {
                     controls
                 } else {
                     Button {
+                        ButtonHaptics.tap()
                         player.startFM()
                     } label: {
                         Label("开始漫游", systemImage: "wave.3.right")
@@ -128,6 +129,7 @@ struct FMView: View {
     private var controls: some View {
         HStack(spacing: Theme.Spacing.group) {
             Button {
+                ButtonHaptics.tap()
                 player.fmTrash()
             } label: {
                 Image(systemName: "trash")
@@ -140,6 +142,7 @@ struct FMView: View {
             .help("不喜欢，换一首")
 
             Button {
+                ButtonHaptics.tap()
                 player.togglePlayPause()
             } label: {
                 ZStack {
@@ -160,6 +163,7 @@ struct FMView: View {
             .buttonStyle(.pressable)
 
             Button {
+                ButtonHaptics.tap()
                 player.fmNext()
             } label: {
                 Image(systemName: "forward.fill")
@@ -189,7 +193,7 @@ struct FMView: View {
             Text("网易云会根据你的听歌口味推荐音乐")
                 .font(Theme.Typography.secondary)
                 .foregroundStyle(.secondary)
-            Button("登录") { openLogin() }
+            Button("登录") { ButtonHaptics.tap(); openLogin() }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.accent)
         }

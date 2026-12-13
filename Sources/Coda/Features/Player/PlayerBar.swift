@@ -44,6 +44,7 @@ private struct DockedPlayerBar: View {
 
     private var trackSummary: some View {
         Button {
+            ButtonHaptics.tap()
             guard player.hasCurrentTrack else { return }
             #if os(iOS)
             if #available(iOS 18.0, *) {
@@ -180,7 +181,7 @@ struct PlayerIconButton: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        Button(action: action) {
+        Button(action: { ButtonHaptics.tap(); action() }) {
             Group {
                 if icon == "heart" || icon == "heart.fill" {
                     PlayerHeartIcon(liked: icon == "heart.fill", size: size)
@@ -263,6 +264,7 @@ private struct PlayerFavoriteButtonBody: View {
     var body: some View {
         let liked = trackID.map { account.isLiked($0) } ?? false
         Button {
+            ButtonHaptics.tap()
             guard let trackID, !isUpdating else { return }
             let session = account.sessionRevision
             isUpdating = true
@@ -528,6 +530,7 @@ struct PlayerTransportButton: View {
 
     var body: some View {
         Button {
+            ButtonHaptics.tap()
             #if os(iOS)
             if haptics { IMusicHaptics.lightImpact() }
             #endif
@@ -566,6 +569,7 @@ struct PlayerPlayPauseButton: View {
 
     var body: some View {
         Button {
+            ButtonHaptics.tap()
             #if os(iOS)
             if haptics { IMusicHaptics.lightImpact() }
             #endif

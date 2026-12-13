@@ -48,6 +48,7 @@ struct ListenTogetherView: View {
                     : String(localized: "退出房间"),
                 role: .destructive
             ) {
+                ButtonHaptics.tap()
                 Task {
                     await listenTogether.leaveRoom()
                 }
@@ -71,6 +72,7 @@ struct ListenTogetherView: View {
             )
         ) {
             Button(String(localized: "好"), role: .cancel) {
+                ButtonHaptics.tap()
                 listenTogether.dismissError()
             }
         } message: {
@@ -103,6 +105,7 @@ struct ListenTogetherView: View {
         if account.isNeteaseLoggedIn {
             Section {
                 Button {
+                    ButtonHaptics.tap()
                     Task {
                         await listenTogether.createRoom()
                     }
@@ -135,6 +138,7 @@ struct ListenTogetherView: View {
                 .autocorrectionDisabled()
 
                 Button {
+                    ButtonHaptics.tap()
                     Task {
                         await listenTogether.joinRoom(
                             invitationText: invitationText
@@ -233,6 +237,7 @@ struct ListenTogetherView: View {
                         systemImage: "square.and.arrow.up"
                     )
                 }
+                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
             }
         } header: {
             Text(String(localized: "邀请"))
@@ -248,6 +253,7 @@ struct ListenTogetherView: View {
                 systemImage: "rectangle.portrait.and.arrow.right",
                 role: .destructive
             ) {
+                ButtonHaptics.tap()
                 showsLeaveConfirmation = true
             }
         }

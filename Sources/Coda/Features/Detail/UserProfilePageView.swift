@@ -171,6 +171,7 @@ struct UserProfilePageView: View {
         NavigationLink(value: Destination.album(album.id)) {
             CoverCardBody(coverURL: album.picUrl?.resizedImageURL(1024), title: album.name, subtitle: album.publishYear)
         }
+        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
         .buttonStyle(.interactiveCard)
     }
 
@@ -198,6 +199,7 @@ struct UserProfilePageView: View {
             .padding(.vertical, 6)
             .contentShape(Rectangle())
         }
+        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
         .buttonStyle(.plain)
     }
 

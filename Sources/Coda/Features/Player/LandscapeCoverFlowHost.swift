@@ -680,6 +680,7 @@ private struct LandscapeCoverFlowStage: View, Animatable {
                             let isCurrentTrack = entry.track.id == currentTrackID
                             let showsPause = isCurrentTrack && isPlaying
                             Button {
+                                ButtonHaptics.tap()
                                 if isCurrentTrack {
                                     onTogglePlayPause()
                                 } else {
@@ -1416,7 +1417,7 @@ private struct LandscapeMiniPlayerPill: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Button(action: showNowPlaying) {
+            Button(action: { ButtonHaptics.tap(); showNowPlaying() }) {
                 CachedAsyncImage(url: player.currentTrack?.album.picUrl?.resizedImageURL(128))
                     .frame(width: 36, height: 36)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -1424,7 +1425,7 @@ private struct LandscapeMiniPlayerPill: View {
             .buttonStyle(.plain)
             .accessibilityLabel("打开正在播放")
 
-            Button(action: showNowPlaying) {
+            Button(action: { ButtonHaptics.tap(); showNowPlaying() }) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(player.currentTrack?.name ?? String(localized: "未在播放"))
                         .font(.subheadline.weight(.semibold))
@@ -1650,7 +1651,7 @@ struct LandscapeCoverFlowBottomRow: View {
     /// (black in light mode, white in dark).
     private func rowIcon(_ systemName: String, item: Item, action: @escaping () -> Void) -> some View {
         let isSelected = effectiveSelected == item
-        return Button(action: action) {
+        return Button(action: { ButtonHaptics.tap(); action() }) {
             Image(systemName: systemName)
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(isSelected ? Theme.accent : iconColor)
@@ -1809,7 +1810,7 @@ struct LandscapeSongCoverFlowPage: View {
             .padding(.top, 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .overlay(alignment: .topLeading) {
-                Button { dismiss() } label: {
+                Button { ButtonHaptics.tap(); dismiss() } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(pageForeground)

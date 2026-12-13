@@ -40,6 +40,7 @@ struct CurrentPlaybackDeviceButton: View {
             // The simulator exposes MPMediaControls, but its remote route UI
             // can fail to launch and never invoke the dismissal handler.
             Button {
+                ButtonHaptics.tap()
                 showsSimulatorRouteNotice = true
             } label: {
                 Color.clear.contentShape(Rectangle())
@@ -48,7 +49,7 @@ struct CurrentPlaybackDeviceButton: View {
             .accessibilityLabel("隔空播放，当前设备：\(deviceName)")
             .accessibilityIdentifier("iPadAirPlayButton")
             .alert("播放设备", isPresented: $showsSimulatorRouteNotice) {
-                Button("好", role: .cancel) {}
+                Button("好", role: .cancel) {ButtonHaptics.tap() }
             } message: {
                 Text("当前为 iOS 模拟器，声音通过 Mac 输出。请在 Mac 的声音设置中切换输出设备；AirPlay 和蓝牙设备选择需在 iPhone 或 iPad 真机上使用。")
             }
@@ -148,6 +149,7 @@ private struct AnchoredAirPlayPicker: UIViewRepresentable {
 
         @objc func showPicker(_ sender: UIButton) {
             guard controls == nil, let picker, picker.window != nil else { return }
+            ButtonHaptics.tap()
             guard let controlsType = NSClassFromString("MPMediaControls") as? NSObject.Type else {
                 showFallback(in: picker)
                 return
@@ -448,7 +450,7 @@ private struct PanelRow<Content: View>: View {
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: action) {
+        Button(action: { ButtonHaptics.tap(); action() }) {
             content()
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
@@ -527,7 +529,7 @@ struct CurrentPlaybackDeviceButton: View {
     @State private var isPresented = false
 
     var body: some View {
-        Button { isPresented.toggle() } label: {
+        Button { ButtonHaptics.tap(); isPresented.toggle() } label: {
             HStack(spacing: 8) {
                 Image(systemName: controller.isRoutedAway ? "hifispeaker" : "laptopcomputer")
                     .frame(width: 24)

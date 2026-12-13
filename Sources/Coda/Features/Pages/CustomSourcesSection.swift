@@ -143,7 +143,7 @@ struct CustomSourcesSection: View {
                 #if os(iOS)
                 Spacer()
                 if store.sources.count > 1 || isReordering {
-                    Button(isReordering ? "完成" : "排序") { setReordering(!isReordering) }
+                    Button(isReordering ? "完成" : "排序") { ButtonHaptics.tap(); setReordering(!isReordering) }
                     .font(Theme.Typography.caption.weight(.semibold))
                     .textCase(nil)
                 }
@@ -164,22 +164,23 @@ struct CustomSourcesSection: View {
 
     @ViewBuilder
     private var importActions: some View {
-        Button { presentation.showsFileImporter = true } label: {
+        Button { ButtonHaptics.tap(); presentation.showsFileImporter = true } label: {
             actionLabel("从文件导入", systemImage: "doc.badge.plus")
         }
         .modifier(AccountActionStyle())
         Button {
+            ButtonHaptics.tap()
             presentation.link = ""
             presentation.showsLinkPrompt = true
         } label: {
             actionLabel("从链接导入", systemImage: "link.badge.plus")
         }
         .modifier(AccountActionStyle())
-        Button { presentation.exportToClipboard() } label: {
+        Button { ButtonHaptics.tap(); presentation.exportToClipboard() } label: {
             actionLabel("导出音源到剪贴板", systemImage: "square.and.arrow.up")
         }
         .modifier(AccountActionStyle())
-        Button { presentation.importFromClipboard() } label: {
+        Button { ButtonHaptics.tap(); presentation.importFromClipboard() } label: {
             actionLabel("从剪贴板导入音源", systemImage: "square.and.arrow.down")
         }
         .modifier(AccountActionStyle())
@@ -199,7 +200,7 @@ struct CustomSourcesSection: View {
     private func row(_ source: CustomSource) -> some View {
         HStack(spacing: Theme.Spacing.control) {
             VStack(alignment: .leading, spacing: 4) {
-                Toggle(isOn: Binding(get: { source.isEnabled }, set: { store.setEnabled(source.id, $0) })) {
+                Toggle(isOn: Binding(get: { source.isEnabled }, set: { ButtonHaptics.tap(); store.setEnabled(source.id, $0) })) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             availabilityDot(source)
@@ -220,7 +221,7 @@ struct CustomSourcesSection: View {
                             .foregroundStyle(.orange)
                             .lineLimit(3)
                         if let url = notice.url {
-                            Button("查看更新") { openURL(url) }
+                            Button("查看更新") { ButtonHaptics.tap(); openURL(url) }
                                 .font(Theme.Typography.caption)
                                 .buttonStyle(.borderless)
                         }
@@ -235,12 +236,14 @@ struct CustomSourcesSection: View {
         }
         .contextMenu(isReordering ? nil : ContextMenu {
             Button {
+                ButtonHaptics.tap()
                 Task { await store.reload(source.id) }
             } label: {
                 Label("重新加载", systemImage: "arrow.clockwise")
             }
             if let address = source.sourceURL {
                 Button {
+                    ButtonHaptics.tap()
                     presentation.importLink(address)
                 } label: {
                     Label("重新下载", systemImage: "arrow.down.circle")
@@ -249,6 +252,7 @@ struct CustomSourcesSection: View {
             if let index = store.sources.firstIndex(of: source) {
                 if index > 0 {
                     Button {
+                        ButtonHaptics.tap()
                         store.move(fromOffsets: [index], toOffset: index - 1)
                     } label: {
                         Label("上移", systemImage: "arrow.up")
@@ -256,6 +260,7 @@ struct CustomSourcesSection: View {
                 }
                 if index < store.sources.count - 1 {
                     Button {
+                        ButtonHaptics.tap()
                         store.move(fromOffsets: [index], toOffset: index + 2)
                     } label: {
                         Label("下移", systemImage: "arrow.down")
@@ -264,6 +269,7 @@ struct CustomSourcesSection: View {
             }
             Divider()
             Button(role: .destructive) {
+                ButtonHaptics.tap()
                 presentation.pendingDeletion = source
             } label: {
                 Label("删除", systemImage: "trash")
@@ -400,22 +406,22 @@ struct CustomSourcesPresenter: ViewModifier {
                     .textInputAutocapitalization(.never)
                     #endif
                     .autocorrectionDisabled()
-                Button("导入") { presentation.importLink(presentation.link) }
-                Button("取消", role: .cancel) {}
+                Button("导入") { ButtonHaptics.tap(); presentation.importLink(presentation.link) }
+                Button("取消", role: .cancel) {ButtonHaptics.tap() }
             } message: {
                 Text("输入音源脚本的下载地址")
             }
             .alert("导入失败", isPresented: Binding(get: { presentation.importError != nil },
                                                 set: { if !$0 { presentation.importError = nil } })) {
-                Button("好", role: .cancel) { presentation.importError = nil }
+                Button("好", role: .cancel) { ButtonHaptics.tap(); presentation.importError = nil }
             } message: {
                 Text(presentation.importError ?? "")
             }
             .alert("删除音源？", isPresented: Binding(get: { presentation.pendingDeletion != nil },
                                                  set: { if !$0 { presentation.pendingDeletion = nil } }),
                    presenting: presentation.pendingDeletion) { source in
-                Button("删除", role: .destructive) { CustomSourceStore.shared.remove(source.id) }
-                Button("取消", role: .cancel) {}
+                Button("删除", role: .destructive) { ButtonHaptics.tap(); CustomSourceStore.shared.remove(source.id) }
+                Button("取消", role: .cancel) {ButtonHaptics.tap() }
             } message: { source in
                 Text("将删除「\(source.name)」，之后需要重新导入才能使用。")
             }

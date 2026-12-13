@@ -100,12 +100,19 @@ struct DailySongsView: View {
                 showsSaveButton: false
             ) {
                 Menu {
+                    #if os(iOS)
+                    MenuOpenHapticView()
+                    #endif
                     Menu {
+                        #if os(iOS)
+                        MenuOpenHapticView()
+                        #endif
                         Picker("排序方式", selection: $sort) {
                             ForEach(MusicLibrarySort.allCases, id: \.self) { order in
                                 Text(LocalizedStringKey(order.rawValue)).tag(order)
                             }
                         }
+                        .onChange(of: sort) { _ in ButtonHaptics.tap() }
                         .pickerStyle(.inline)
                         .labelsHidden()
                     } label: { Label("排序方式", systemImage: "arrow.up.arrow.down") }

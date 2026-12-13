@@ -70,6 +70,7 @@ struct HomeRecommendationPageView: View {
                                     PlaylistCoverCard(playlist: playlist, subtitle: page == .discovery(.radios)
                                         ? playlist.copywriter ?? playlist.creator?.nickname : nil)
                                 }
+                                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                                 .buttonStyle(.plain)
                             }
                         }
@@ -80,7 +81,7 @@ struct HomeRecommendationPageView: View {
                     VStack(spacing: Theme.Spacing.component) {
                         Text(emptyMessage).foregroundStyle(.secondary)
                         if page == .liked, !account.isLoggedIn {
-                            Button("登录\(account.provider.name)", action: openLogin)
+                            Button("登录\(account.provider.name)", action: { ButtonHaptics.tap(); openLogin() })
                         }
                     }
                     .frame(maxWidth: .infinity, minHeight: 240)

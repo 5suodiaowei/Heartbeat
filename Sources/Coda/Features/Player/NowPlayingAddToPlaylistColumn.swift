@@ -61,6 +61,7 @@ struct AddToPlaylistContent: View {
                 }
                 Spacer()
                 Button {
+                    ButtonHaptics.tap()
                     isNameFocused = false
                     onClose()
                 } label: {
@@ -84,7 +85,7 @@ struct AddToPlaylistContent: View {
                     .submitLabel(.search)
                     #endif
                 if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    Button { ButtonHaptics.tap(); query = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .accessibilityLabel("清除搜索")
                 }
             }
@@ -126,6 +127,7 @@ struct AddToPlaylistContent: View {
     private var creationRow: some View {
         HStack(spacing: Theme.Spacing.component) {
             Button {
+                ButtonHaptics.tap()
                 if !showsCreate { newName = "" }
                 showsCreate = true
                 isNameFocused = true
@@ -153,6 +155,7 @@ struct AddToPlaylistContent: View {
                     .accessibilityIdentifier("newPlaylistName")
                     .onAppear { isNameFocused = true }
                 Button {
+                    ButtonHaptics.tap()
                     isNameFocused = false
                     showsCreate = false
                     newName = ""
@@ -162,7 +165,7 @@ struct AddToPlaylistContent: View {
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel("取消新建歌单")
-                Button { save() } label: {
+                Button { ButtonHaptics.tap(); save() } label: {
                     actionIcon("PlaylistConfirm", size: 24)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
@@ -171,6 +174,7 @@ struct AddToPlaylistContent: View {
                 .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } else {
                 Button {
+                    ButtonHaptics.tap()
                     newName = ""
                     showsCreate = true
                 } label: {
@@ -208,6 +212,7 @@ struct AddToPlaylistContent: View {
     private func playlistRow(_ playlist: PlaylistSummary) -> some View {
         let contains = included.contains(playlist.id)
         return Button {
+            ButtonHaptics.tap()
             if contains {
                 ToastCenter.shared.show(tracks.count > 1 ? "歌单已包含所选歌曲" : "歌单已包含这首歌")
                 onClose()

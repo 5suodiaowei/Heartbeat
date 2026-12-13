@@ -1000,7 +1000,7 @@ struct SidebarDestinationView: View {
                 .foregroundStyle(.tertiary)
             Text("登录后查看你喜欢的音乐")
                 .font(.headline)
-            Button("登录") { openLogin() }
+            Button("登录") { ButtonHaptics.tap(); openLogin() }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.accent)
         }

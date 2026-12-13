@@ -34,6 +34,7 @@ struct PlaybackHandoffList: View {
                             Spacer(minLength: 8)
 
                             Button {
+                                ButtonHaptics.tap()
                                 Task {
                                     do { try await sync.resume(record) }
                                     catch is CancellationError { }

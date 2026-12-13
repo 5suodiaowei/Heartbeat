@@ -40,6 +40,7 @@ struct HomeBrowseView: View {
                                     }
                                 }
                             }
+                            .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                             .buttonStyle(.plain)
                         }
                     case .artists:
@@ -55,6 +56,7 @@ struct HomeBrowseView: View {
                                         .foregroundStyle(.primary)
                                 }
                             }
+                            .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                             .buttonStyle(.plain)
                         }
                     }
@@ -66,7 +68,7 @@ struct HomeBrowseView: View {
                 } else if let error {
                     ErrorStateView(message: error) { Task { await loadMore() } }
                 } else if hasMore {
-                    Button("加载更多") { Task { await loadMore() } }
+                    Button("加载更多") { ButtonHaptics.tap(); Task { await loadMore() } }
                         .frame(minHeight: 44)
                 } else if albums.isEmpty && artists.isEmpty {
                     Text("暂无内容").foregroundStyle(.secondary)

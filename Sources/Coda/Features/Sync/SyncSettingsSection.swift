@@ -14,6 +14,7 @@ struct SyncSettingsSection: View {
                 Toggle("同步", isOn: Binding(
                     get: { sync.enabled },
                     set: { enabled in
+                        ButtonHaptics.tap()
                         Task {
                             connectionError = nil
                             if enabled {
@@ -30,6 +31,7 @@ struct SyncSettingsSection: View {
             }
             if !sync.connected, sync.enabled || errorMessage != nil {
                 Button("重新连接") {
+                    ButtonHaptics.tap()
                     showDirectoryPicker = true
                 }
                 #if os(macOS)

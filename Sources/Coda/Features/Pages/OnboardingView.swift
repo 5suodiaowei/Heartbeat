@@ -97,7 +97,7 @@ struct OnboardingView: View {
 
             VStack(spacing: 10) {
                 ForEach(MusicProvider.allCases) { provider in
-                    Button { loginProvider = provider } label: {
+                    Button { ButtonHaptics.tap(); loginProvider = provider } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "person.crop.circle.badge.plus")
                                 .font(.system(size: 20))
@@ -122,7 +122,7 @@ struct OnboardingView: View {
             .padding(.top, 28)
 
             Spacer(minLength: 24)
-            Button("稍后再说", action: onFinish)
+            Button("稍后再说", action: { ButtonHaptics.tap(); onFinish() })
                 .buttonStyle(.plain)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)

@@ -15,6 +15,7 @@ struct SkylineLyricsSettingsView: View {
         Form {
             Section {
                 Toggle("屏幕常亮", isOn: $preferences.keepsScreenAwake)
+                .onChange(of: preferences.keepsScreenAwake) { _ in ButtonHaptics.tap() }
             } footer: {
                 Text("仅在全屏天际歌词可见时阻止屏幕自动锁定。")
             }
@@ -97,6 +98,7 @@ struct SkylineLyricsSettingsView: View {
                     Text("\(3) 个字").tag(3)
                     Text("\(4) 个字").tag(4)
                 }
+                .onChange(of: preferences.ambientMaximumCharacters) { _ in ButtonHaptics.tap() }
 
                 Stepper(
                     value: $preferences.ambientMaximumVisibleTexts,
@@ -107,6 +109,7 @@ struct SkylineLyricsSettingsView: View {
                         value: "\(preferences.ambientMaximumVisibleTexts) 组"
                     )
                 }
+                .onChange(of: preferences.ambientMaximumVisibleTexts) { _ in ButtonHaptics.tap() }
 
                 valueSlider(
                     title: "背景字亮度",
@@ -153,6 +156,7 @@ struct SkylineLyricsSettingsView: View {
 
             Section {
                 Button("恢复全屏天际歌词默认设置", role: .destructive) {
+                    ButtonHaptics.tap()
                     showsResetConfirmation = true
                 }
             }
@@ -163,6 +167,7 @@ struct SkylineLyricsSettingsView: View {
 #endif
         .confirmationDialog("恢复全屏天际歌词默认设置？", isPresented: $showsResetConfirmation) {
             Button("恢复默认", role: .destructive) {
+                ButtonHaptics.tap()
                 preferences.reset()
             }
         }

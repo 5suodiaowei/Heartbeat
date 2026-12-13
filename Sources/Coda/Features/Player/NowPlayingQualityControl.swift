@@ -84,6 +84,9 @@ struct NowPlayingQualityControl: View {
 
     private var qualityMenu: some View {
         Menu {
+            #if os(iOS)
+            MenuOpenHapticView()
+            #endif
             qualityOptions
         } label: {
             HStack(spacing: 5) {
@@ -135,6 +138,7 @@ struct NowPlayingQualityControl: View {
         // menu row is the only switch here. macOS has no cellular
         // tier, so restoring the Wi-Fi tier on toggle-off is correct.
         Button {
+            ButtonHaptics.tap()
             let newValue = !settings.alwaysHighestAudioQuality
             Task { await player.switchAudioQuality(to: newValue ? nil : settings.audioQuality, alwaysHighest: newValue) }
         } label: {
@@ -150,6 +154,7 @@ struct NowPlayingQualityControl: View {
         ForEach(options.reversed()) { option in
             let isSelected = currentQuality == option.quality
             Button {
+                ButtonHaptics.tap()
                 // Tapping the tier already playing does nothing
                 // (the Toggle's guard did the same).
                 guard !isSelected else { return }
@@ -171,7 +176,7 @@ struct NowPlayingQualityControl: View {
         }
         if loading { Text("正在获取音质…") }
         if failed && !playsExternalSource {
-            Button("重新获取音质列表") { Task { await loadQualities() } }
+            Button("重新获取音质列表") { ButtonHaptics.tap(); Task { await loadQualities() } }
         } else if !loading && options.isEmpty {
             Text("当前音源暂无可切换音质")
         }

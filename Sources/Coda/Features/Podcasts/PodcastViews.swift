@@ -127,9 +127,10 @@ struct PodcastProgramListRow: View {
             NavigationLink(value: Destination.podcastProgram(program)) {
                 PodcastProgramRowLabel(program: program)
             }
+            .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button(action: play) {
+            Button(action: { ButtonHaptics.tap(); play() }) {
                 Image(systemName: isCurrent && isPlaying ? "pause.circle.fill" : "play.circle.fill")
                     .font(.title2)
                     .modifier(PlayerSymbolTransition(symbol: isCurrent && isPlaying ? "pause.circle.fill" : "play.circle.fill"))
@@ -264,6 +265,7 @@ struct PodcastHomeView: View {
                         NavigationLink(value: Destination.podcast(featured)) {
                             FeaturedPodcastView(podcast: featured)
                         }
+                        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                         .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 16)
@@ -282,6 +284,7 @@ struct PodcastHomeView: View {
                                 NavigationLink(value: Destination.podcastCategory(category)) {
                                     PodcastCategoryTile(category: category)
                                 }
+                                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                                 .buttonStyle(.plain)
                             }
                         }
@@ -310,6 +313,7 @@ struct PodcastHomeView: View {
                         NavigationLink(value: Destination.podcast(podcast)) {
                             PodcastCardView(podcast: podcast)
                         }
+                        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                         .buttonStyle(.plain)
                     }
                 }
@@ -395,6 +399,7 @@ struct PodcastDetailView: View {
 
                 if let description = podcast.podcastDescription?.podcastNonempty {
                     Button {
+                        ButtonHaptics.tap()
                         withAnimation(.easeInOut(duration: 0.2)) { isDescriptionExpanded.toggle() }
                     } label: {
                         Text("\(description)  \(Text(isDescriptionExpanded ? "收起" : "更多").bold())")
@@ -436,11 +441,15 @@ struct PodcastDetailView: View {
     /// this menu instead of duplicating it.
     private var orderMenu: some View {
         Menu {
+            #if os(iOS)
+            MenuOpenHapticView()
+            #endif
             Picker("节目顺序", selection: $order) {
                 ForEach(PodcastProgramOrder.allCases) { item in
                     Text(item.title).tag(item)
                 }
             }
+            .onChange(of: order) { _ in ButtonHaptics.tap() }
         } label: {
             Image(systemName: "arrow.up.arrow.down")
         }
@@ -475,7 +484,7 @@ struct PodcastDetailView: View {
             }
 
             HStack(spacing: 14) {
-                Button(action: playFirstProgram) {
+                Button(action: { ButtonHaptics.tap(); playFirstProgram() }) {
                     Label("播放", systemImage: "play.fill")
                         .font(.title3.weight(.bold))
                         .frame(minWidth: 116)
@@ -485,7 +494,7 @@ struct PodcastDetailView: View {
                 .controlSize(.large)
                 .disabled(!programs.contains { Track.podcastPlaybackTrack(for: $0) != nil })
 
-                Button(action: toggleSubscription) {
+                Button(action: { ButtonHaptics.tap(); toggleSubscription() }) {
                     Group {
                         if isSubscribing {
                             ProgressView().controlSize(.small)
@@ -573,7 +582,7 @@ struct PodcastDetailView: View {
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .multilineTextAlignment(.center)
-                                    Button("重新加载") { Task { await loadMore() } }
+                                    Button("重新加载") { ButtonHaptics.tap(); Task { await loadMore() } }
                                         .buttonStyle(.bordered)
                                 }
                                 .frame(maxWidth: .infinity)
@@ -755,6 +764,7 @@ struct PodcastCategoryView: View {
                 NavigationLink(value: Destination.podcast(podcast)) {
                     PodcastListRow(podcast: podcast)
                 }
+                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
             }
 
             if hasMore {
@@ -776,7 +786,7 @@ struct PodcastCategoryView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                Button("重新加载") { Task { await loadMore() } }
+                Button("重新加载") { ButtonHaptics.tap(); Task { await loadMore() } }
                     .buttonStyle(.bordered)
             }
             .frame(maxWidth: .infinity)
@@ -853,6 +863,7 @@ struct PodcastProgramDetailView: View {
                 NavigationLink(value: Destination.podcast(program.podcastSummary)) {
                     LabeledContent("来自", value: program.radio.name)
                 }
+                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
             }
 
             Section("节目信息") {
@@ -909,7 +920,7 @@ struct PodcastProgramDetailView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Button(action: play) {
+                Button(action: { ButtonHaptics.tap(); play() }) {
                     Label(isCurrent && player.isPlaying ? "暂停" : "播放节目",
                           systemImage: isCurrent && player.isPlaying ? "pause.fill" : "play.fill")
                         .frame(maxWidth: .infinity)

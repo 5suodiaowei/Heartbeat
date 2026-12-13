@@ -19,6 +19,7 @@ struct EqualizerSettingsView: View {
         Form {
             Section {
                 Toggle("图形均衡器", isOn: $equalizer.isEnabled)
+                .onChange(of: equalizer.isEnabled) { _ in ButtonHaptics.tap() }
             } footer: {
                 Text("实时作用于网络播放与已下载歌曲；关闭后将绕过全部均衡处理。")
             }
@@ -79,6 +80,7 @@ struct EqualizerSettingsView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("恢复默认") {
+                    ButtonHaptics.tap()
                     equalizer.resetCurve()
                 }
             }
@@ -225,7 +227,7 @@ struct EqualizerSettingsView: View {
     private var presetBinding: Binding<AudioEqualizerPreset> {
         Binding(
             get: { equalizer.selectedPreset },
-            set: { equalizer.apply($0) }
+            set: { ButtonHaptics.tap(); equalizer.apply($0) }
         )
     }
 

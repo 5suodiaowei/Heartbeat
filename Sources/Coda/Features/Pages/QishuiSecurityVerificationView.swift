@@ -12,7 +12,7 @@ struct QishuiSecurityVerificationView: View {
             Text("汽水音乐安全验证").font(Theme.Typography.sectionTitle)
             QishuiVerificationBrowser(webView: webView)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Button("取消验证", action: onCancel).buttonStyle(.plain)
+            Button("取消验证", action: { ButtonHaptics.tap(); onCancel() }).buttonStyle(.plain)
         }
         .padding(Theme.Layout.contentInset)
         #if os(macOS)

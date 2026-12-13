@@ -1,5 +1,30 @@
 import SwiftUI
 
+/// One haptic tick for a tapped button/menu item, at the strength chosen
+/// in 设置 → 播放与音频 → 触感反馈. Cross-platform so shared views can
+/// call it unguarded; a no-op off iOS. `IMusicHaptics.lightImpact()`
+/// coalesces ticks landing within 150 ms, so a button whose action also
+/// plays a song, pushes a page or toggles a favourite still ticks once.
+enum ButtonHaptics {
+    static func tap() {
+        #if os(iOS)
+        IMusicHaptics.lightImpact()
+        #endif
+    }
+}
+
+/// Zero-size Menu-content child whose `onAppear` fires when the menu is
+/// presented (see MenuLifetimeView), giving the menu-opening tap — the
+/// "…" button, quality badge, submenu rows — its tick. Menu items tick
+/// through their own actions; coalescing keeps open+select to one each.
+struct MenuOpenHapticView: View {
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onAppear { ButtonHaptics.tap() }
+    }
+}
+
 /// Cards that scale up on hover, scale down on press, with a soft shadow.
 struct InteractiveCardStyle: ButtonStyle {
     var showShadow = true

@@ -78,8 +78,10 @@ struct SettingsView: View {
                 #if os(macOS)
                 Section("外观") {
                     Toggle("桌面歌词", isOn: $settings.showDesktopLyrics)
+                    .onChange(of: settings.showDesktopLyrics) { _ in ButtonHaptics.tap() }
                     if settings.showDesktopLyrics {
                         Toggle("桌面歌词水平居中", isOn: $settings.desktopLyricsCentered)
+                        .onChange(of: settings.desktopLyricsCentered) { _ in ButtonHaptics.tap() }
                     }
                     Text("在屏幕上悬浮显示当前歌词，可拖动调整位置")
                         .font(Theme.Typography.caption)
@@ -96,6 +98,7 @@ struct SettingsView: View {
                     } label: {
                         Label("主题模式", systemImage: "circle.lefthalf.striped.horizontal")
                     }
+                    .onChange(of: settings.appearance) { _ in ButtonHaptics.tap() }
                     Text("跟随系统会根据设备外观自动切换浅色和深色主题。")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
@@ -106,14 +109,17 @@ struct SettingsView: View {
                     NavigationLink(value: SettingsPage.playbackAudio) {
                         Label("播放与音频", systemImage: "speaker.wave.2")
                     }
+                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                     .pageFormNavigationRow()
                     NavigationLink(value: SettingsPage.playerAppearance) {
                         Label("播放器界面", systemImage: "paintbrush")
                     }
+                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                     .pageFormNavigationRow()
                     NavigationLink(value: SettingsPage.skylineLyrics) {
                         Label("全屏天际歌词", systemImage: "rectangle.landscape.rotate")
                     }
+                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                     .pageFormNavigationRow()
                 }
                 #endif
@@ -130,6 +136,7 @@ struct SettingsView: View {
                                 .monospacedDigit()
                         }
                     }
+                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                     .pageFormNavigationRow()
                 }
 
@@ -138,6 +145,7 @@ struct SettingsView: View {
                     NavigationLink(value: Destination.shortcuts) {
                         Label("快捷键", systemImage: "keyboard")
                     }
+                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                     .pageFormNavigationRow()
                 }
                 #endif

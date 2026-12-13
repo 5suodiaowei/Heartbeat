@@ -445,7 +445,7 @@ struct MusicLibraryHeaderLayout<Eyebrow: View, Metadata: View, Actions: View>: V
     @ViewBuilder
     private var descriptionButton: some View {
         if !isLoading, let description, !description.isEmpty {
-            Button { showDescription = true } label: {
+            Button { ButtonHaptics.tap(); showDescription = true } label: {
                 Text(description.replacingOccurrences(of: "\n", with: " "))
                     .font(Theme.Typography.body)
                     .foregroundStyle(.secondary)
@@ -608,7 +608,12 @@ struct MusicLibraryHeader: View {
             showsSaveButton: upload != nil, saveAccessibilityLabel: isUploading ? String(localized: "正在上传…") : String(localized: "上传音乐"),
             saveAccessibilityIdentifier: "cloud-upload", horizontalPadding: horizontalPadding
         ) {
-            Menu { moreActions } label: { PlaylistMoreLabel() }
+            Menu {
+                #if os(iOS)
+                MenuOpenHapticView()
+                #endif
+                moreActions
+            } label: { PlaylistMoreLabel() }
                 .accessibilityLabel("更多操作")
         }
     }
@@ -620,13 +625,14 @@ struct MusicLibraryHeader: View {
                     Text(LocalizedStringKey(order.rawValue)).tag(order)
                 }
             }
+            .onChange(of: sort) { _ in ButtonHaptics.tap() }
             if let selectDownloads {
-                Button(action: selectDownloads) { Label("选择", systemImage: "checkmark.circle") }
+                Button(action: { ButtonHaptics.tap(); selectDownloads() }) { Label("选择", systemImage: "checkmark.circle") }
                     .disabled(tracks.isEmpty)
                     .accessibilityIdentifier("select-downloads")
             }
             if let openDownloadTasks {
-                Button(action: openDownloadTasks) {
+                Button(action: { ButtonHaptics.tap(); openDownloadTasks() }) {
                     Label("下载任务 (\(downloadTaskCount))", systemImage: "arrow.down.circle")
                 }
                 .accessibilityIdentifier("download-tasks")

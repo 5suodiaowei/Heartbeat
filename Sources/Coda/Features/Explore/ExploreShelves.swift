@@ -30,6 +30,7 @@ struct ExploreCategoryView: View {
                                           title: playlist.name,
                                           subtitle: playlist.creator?.nickname)
                         }
+                        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                         .buttonStyle(.plain)
                         .staggeredAppearance(index: index % 10, id: "explore-category-\(playlist.id)-\(entryToken.uuidString.prefix(8))")
                     }

@@ -449,6 +449,7 @@ private struct IPadDestinationBackButton: View {
 
     var body: some View {
         Button {
+            ButtonHaptics.tap()
             if let popDestination { popDestination() }
             else { dismiss() }
         } label: {
@@ -568,7 +569,7 @@ private struct DesktopDestinationBackButton: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        Button { dismiss() } label: {
+        Button { ButtonHaptics.tap(); dismiss() } label: {
             Image(systemName: "chevron.backward")
                 .font(.body.weight(.semibold))
                 .frame(width: 36, height: 36)

@@ -39,9 +39,24 @@ enum IMusicPressMotion {
 /// `.sensoryFeedback` is iOS 17+; Coda targets iOS 16, so the generators
 /// are used directly. `.off` silences every call site.
 enum IMusicHaptics {
-    /// Transport-button tap (player page, mini bar, landscape capsule).
+    /// Ticks closer together than this are one tap seen twice (the button
+    /// itself plus the song/page/favourite it triggers), so only the
+    /// first lands. Deliberate repeat taps are slower than this.
+    private static let coalesceInterval: TimeInterval = 0.15
+    private static let impactLock = NSLock()
+    private static var lastImpactAt: TimeInterval = 0
+
+    /// Button/menu-item tap (every tappable control routes through here).
     static func lightImpact() {
-        switch HapticStrength.current {
+        let strength = HapticStrength.current
+        guard strength != .off else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        impactLock.lock()
+        let coalesced = now - lastImpactAt < coalesceInterval
+        if !coalesced { lastImpactAt = now }
+        impactLock.unlock()
+        guard !coalesced else { return }
+        switch strength {
         case .off: return
         case .light: UIImpactFeedbackGenerator(style: .light).impactOccurred()
         case .medium: UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -1084,13 +1099,13 @@ struct IMusicPlayerPage: View {
                 }
                 Spacer(minLength: 0)
                 if !player.isFMMode {
-                    Button { player.toggleShuffle() } label: {
+                    Button { ButtonHaptics.tap(); player.toggleShuffle() } label: {
                         accessoryGlyph("shuffle", isActive: player.shuffleEnabled)
                     }
                     .frame(width: 44)
                     .accessibilityLabel(player.shuffleEnabled ? "关闭随机播放" : "开启随机播放")
                     .accessibilityIdentifier("queueShuffle")
-                    Button { player.cycleRepeatMode() } label: {
+                    Button { ButtonHaptics.tap(); player.cycleRepeatMode() } label: {
                         accessoryGlyph(player.repeatMode == .one ? "repeat.1" : "repeat", isActive: player.repeatMode != .off)
                     }
                     .frame(width: 44)
@@ -1267,7 +1282,7 @@ struct IMusicPlayerPage: View {
                 // while songs without one did.
                 .overlay(alignment: .bottomTrailing) {
                     if hasLyricTranslation, lyricsControlsVisible {
-                        Button { settings.showLyricsTranslation.toggle() } label: {
+                        Button { ButtonHaptics.tap(); settings.showLyricsTranslation.toggle() } label: {
                             Image(systemName: "character.bubble.fill")
                                 .font(.system(size: 20, weight: .medium))
                                 .frame(width: 44, height: 44)
@@ -1425,6 +1440,7 @@ struct IMusicPlayerPage: View {
     private var songPageAccessoryControls: some View {
         HStack(spacing: 0) {
             Button {
+                ButtonHaptics.tap()
                 setLyricsPage(queuePageVisible || !showLyricsOnMobile)
             } label: {
                 accessoryGlyph(showLyricsOnMobile && !queuePageVisible ? "quote.bubble.fill" : "quote.bubble",
@@ -1439,6 +1455,7 @@ struct IMusicPlayerPage: View {
                 .frame(maxWidth: .infinity)
 
             Button {
+                ButtonHaptics.tap()
                 pageRevision &+= 1
                 lyricsControlsTask?.cancel()
                 lyricsControlsVisible = true
@@ -1479,6 +1496,7 @@ struct IMusicPlayerPage: View {
     private var primaryTransportControls: some View {
         HStack(spacing: 0) {
             Button {
+                ButtonHaptics.tap()
                 skipBackTrigger += 1
                 IMusicHaptics.lightImpact()
                 if player.isFMMode { player.fmTrash() } else { player.previous() }
@@ -1496,6 +1514,7 @@ struct IMusicPlayerPage: View {
                 .frame(maxWidth: .infinity)
 
             Button {
+                ButtonHaptics.tap()
                 skipForwardTrigger += 1
                 IMusicHaptics.lightImpact()
                 player.next()
@@ -1517,6 +1536,7 @@ struct IMusicPlayerPage: View {
 
     private var playPauseButton: some View {
         Button {
+            ButtonHaptics.tap()
             playPauseTrigger += 1
             IMusicHaptics.lightImpact()
             // Hold full refresh for the cover scale spring: without it the
@@ -1613,6 +1633,7 @@ struct IMusicPlayerPage: View {
                     // only rendered in Coda's own layouts, not this page.
                     let liked = account.likedTrackIDs.contains(track.id)
                     Button {
+                        ButtonHaptics.tap()
                         Task { await account.toggleLike(trackID: track.id) }
                     } label: {
                         Image(systemName: liked ? "star.fill" : "star")
@@ -1843,6 +1864,7 @@ struct IMusicPlayerPage: View {
                         .font(.system(size: 15))
                         .foregroundStyle(.white.opacity(0.65))
                     Button("重新加载") {
+                        ButtonHaptics.tap()
                         Task { await player.loadCurrentLyricsIfNeeded() }
                     }
                     .buttonStyle(.bordered)
@@ -2098,6 +2120,9 @@ struct IMusicScrubber: View {
                 Text(Formatters.duration(isDragging ? dragProgress : position))
                 Spacer()
                 Menu {
+                    #if os(iOS)
+                    MenuOpenHapticView()
+                    #endif
                     ForEach(availableQualities) { option in
                         // Button, not Toggle: a Toggle in a Menu neither
                         // dismisses the Menu nor live-updates its
@@ -2109,6 +2134,7 @@ struct IMusicScrubber: View {
                         // closes; the checkmark is correct on reopen.
                         let isSelected = player.servedQuality.flatMap(AudioQuality.init(rawValue:)) == option.quality
                         Button {
+                            ButtonHaptics.tap()
                             // Any tap dismisses the Menu, so report it
                             // closed first — including tapping the tier
                             // already playing, which returns early below
@@ -2494,6 +2520,7 @@ struct IMusicMinimalQueueRow: View {
 
     var body: some View {
         Button {
+            ButtonHaptics.tap()
             guard !isCurrent else { return }
             if let upcomingIndex {
                 player.jumpToUpcoming(at: upcomingIndex, matching: track.id)

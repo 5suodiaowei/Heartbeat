@@ -40,6 +40,7 @@ struct LyricsPanel: View {
             }
             Spacer()
             Button {
+                ButtonHaptics.tap()
                 player.activePanel = nil
             } label: {
                 Image(systemName: "xmark")
@@ -123,6 +124,7 @@ struct LyricsPanel: View {
 
     private func lyricLine(_ line: LyricLine, isActive: Bool) -> some View {
         Button {
+            ButtonHaptics.tap()
             player.seek(to: line.time - player.lyricsTimeOffset)
         } label: {
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
@@ -215,6 +217,7 @@ struct QueuePanel: View {
                 .foregroundStyle(.tertiary)
             Spacer()
             Button {
+                ButtonHaptics.tap()
                 player.activePanel = nil
             } label: {
                 Image(systemName: "xmark")
@@ -249,6 +252,7 @@ private struct QueueRow: View {
     var body: some View {
         HStack(spacing: Theme.Spacing.small) {
             Button {
+                ButtonHaptics.tap()
                 guard !isCurrent else { return }
                 if let upcomingIndex { player.jumpToUpcoming(at: upcomingIndex, matching: track.id) }
                 else { player.jumpTo(track) }
@@ -282,6 +286,7 @@ private struct QueueRow: View {
                     PlayingIndicator(animating: player.isPlaying)
                 } else if isHovering {
                     Button {
+                        ButtonHaptics.tap()
                         if let upcomingIndex { player.removeUpcoming(at: upcomingIndex, matching: track.id) }
                         else { player.removeFromUpcoming(track) }
                     } label: {

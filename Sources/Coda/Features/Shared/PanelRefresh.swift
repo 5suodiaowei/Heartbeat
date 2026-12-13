@@ -205,7 +205,7 @@ struct PanelRefreshFailure: View {
                     .font(.caption)
                     .lineLimit(2)
                 Spacer()
-                Button("重试", action: retry)
+                Button("重试", action: { ButtonHaptics.tap(); retry() })
             }
             .padding(12)
             .background(.regularMaterial)

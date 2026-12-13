@@ -48,8 +48,12 @@ struct MusicAccountsSection: View {
             .accessibilityIdentifier("musicAccountCards")
             DisclosureGroup(isExpanded: $isAccountExpanded) {
                 Menu {
+                    #if os(iOS)
+                    MenuOpenHapticView()
+                    #endif
                     ForEach(MusicProvider.allCases) { provider in
                         Button(provider.name) {
+                            ButtonHaptics.tap()
                             // Scanning adds the account to the list; the active platform stays as is.
                             presentation.addingProvider = provider
                         }
@@ -60,6 +64,7 @@ struct MusicAccountsSection: View {
                 .modifier(AccountActionStyle(isMenu: true))
                 .disabled(manager.isSwitching)
                 Button {
+                    ButtonHaptics.tap()
                     do {
                         Platform.copyToPasteboard(string: try manager.exportLoginData())
                         ToastCenter.shared.show("登录数据已复制到剪贴板")
@@ -70,6 +75,7 @@ struct MusicAccountsSection: View {
                 .modifier(AccountActionStyle())
                 .disabled(manager.isSwitching)
                 Button {
+                    ButtonHaptics.tap()
                     do {
                         let count = try manager.importLoginData(Platform.pasteboardString ?? "")
                         ToastCenter.shared.show(count > 0 ? "已导入 \(count) 个账号，可在列表中切换" : "当前账号已登录，无需重复导入")
@@ -159,7 +165,7 @@ struct MusicAccountsSection: View {
             AccountValidityBadge(status: manager.validity(for: item)).padding(12)
         }
         .overlay(alignment: .topTrailing) {
-            Button(role: .destructive) { presentation.pendingRemoval = item } label: {
+            Button(role: .destructive) { ButtonHaptics.tap(); presentation.pendingRemoval = item } label: {
                 Image(systemName: "minus.circle.fill").font(.system(size: 18)).foregroundStyle(.secondary)
             }
             .buttonStyle(.borderless)
@@ -170,11 +176,12 @@ struct MusicAccountsSection: View {
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .onTapGesture {
             guard !isCurrent else { return }
+            ButtonHaptics.tap()
             requestSwitch(to: item)
         }
         .contextMenu {
-            if !isCurrent { Button("切换到此账号", systemImage: "arrow.left.arrow.right") { requestSwitch(to: item) } }
-            Button("移除账号", systemImage: "minus.circle", role: .destructive) { presentation.pendingRemoval = item }
+            if !isCurrent { Button("切换到此账号", systemImage: "arrow.left.arrow.right") { ButtonHaptics.tap(); requestSwitch(to: item) } }
+            Button("移除账号", systemImage: "minus.circle", role: .destructive) { ButtonHaptics.tap(); presentation.pendingRemoval = item }
         }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isCurrent ? [.isSelected] : [.isButton])
@@ -222,7 +229,7 @@ struct MusicAccountsSection: View {
             .padding(.top, 4)
             Text(isCurrent ? "游客" : "未登录").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
             Text(provider.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            Button("登录") { presentation.addingProvider = provider }
+            Button("登录") { ButtonHaptics.tap(); presentation.addingProvider = provider }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Theme.accent)
                 .buttonStyle(.borderless)
@@ -239,15 +246,17 @@ struct MusicAccountsSection: View {
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .onTapGesture {
             guard !isCurrent else { return }
+            ButtonHaptics.tap()
             requestGuest(provider)
         }
         .contextMenu {
             if !isCurrent {
                 Button("以游客身份浏览", systemImage: "arrow.left.arrow.right") {
+                    ButtonHaptics.tap()
                     requestGuest(provider)
                 }
             }
-            Button("登录\(provider.name)", systemImage: "person.badge.plus") { presentation.addingProvider = provider }
+            Button("登录\(provider.name)", systemImage: "person.badge.plus") { ButtonHaptics.tap(); presentation.addingProvider = provider }
         }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isCurrent ? [.isSelected] : [.isButton])
@@ -387,18 +396,19 @@ struct MusicAccountsPresenter: ViewModifier {
         content
             .sheet(item: $presentation.addingProvider) { LoginSheet(addingProvider: $0) }
             .alert("账号操作失败", isPresented: Binding(get: { presentation.errorMessage != nil }, set: { if !$0 { presentation.errorMessage = nil } })) {
-                Button("好", role: .cancel) { presentation.errorMessage = nil }
+                Button("好", role: .cancel) { ButtonHaptics.tap(); presentation.errorMessage = nil }
             } message: { Text(presentation.errorMessage ?? "") }
             .confirmationDialog("移除此账号？", isPresented: Binding(get: { presentation.pendingRemoval != nil }, set: { if !$0 { presentation.pendingRemoval = nil } }), titleVisibility: .visible) {
                 if let item = presentation.pendingRemoval {
                     Button("移除账号", role: .destructive) {
+                        ButtonHaptics.tap()
                         Task {
                             do { try await manager.remove(item) } catch { presentation.errorMessage = error.localizedDescription }
                             presentation.pendingRemoval = nil
                         }
                     }
                 }
-                Button("取消", role: .cancel) { presentation.pendingRemoval = nil }
+                Button("取消", role: .cancel) { ButtonHaptics.tap(); presentation.pendingRemoval = nil }
             } message: { Text("移除本机保存的登录凭证，之后可以重新登录。") }
     }
 }
