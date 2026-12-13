@@ -363,7 +363,8 @@ struct SearchView: View {
                    MusicProviderContext.shared.current == .netease {
                     ToolbarItem(placement: .primaryAction) {
                         NavigationLink(value: Destination.listenTogether) {
-                            ListenTogetherIcon(height: 24)
+                            Image(systemName: "person.2")
+                                .foregroundStyle(Theme.accent)
                         }
                         .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                         .accessibilityLabel("一起听")

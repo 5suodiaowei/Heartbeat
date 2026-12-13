@@ -414,7 +414,7 @@ struct ExpandableBottomChrome: View {
             actionRow(title: "识曲", icon: "waveform") {
                 openNetEaseDestination(.songRecognition)
             }
-            actionRow(title: "一起听", icon: nil) {
+            actionRow(title: "一起听", icon: "person.2") {
                 openNetEaseDestination(.listenTogether)
             }
         }
@@ -461,22 +461,16 @@ struct ExpandableBottomChrome: View {
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
 
-    private func actionRow(title: String, icon: String?, action: @escaping () -> Void) -> some View {
+    private func actionRow(title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button {
             ButtonHaptics.tap()
             action()
         } label: {
             HStack(spacing: 12) {
                 Color.clear.frame(width: 18, height: 1)
-                Group {
-                    if let icon {
-                        Image(systemName: icon)
-                            .font(.system(size: 19, weight: .semibold))
-                            .foregroundStyle(Theme.accent)
-                    } else {
-                        ListenTogetherIcon(height: 20)
-                    }
-                }
+                Image(systemName: icon)
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
                 .frame(width: 34)
                 Text(title)
                     .font(.system(size: 16))
