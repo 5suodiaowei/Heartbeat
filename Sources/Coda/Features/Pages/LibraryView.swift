@@ -9,7 +9,6 @@ import UIKit
 struct LibraryView: View {
     @Binding var showLogin: Bool
     @Environment(\.openDestination) private var openDestination
-    @Environment(\.accountMenuOpen) private var accountMenuOpen
     @Environment(\.colorScheme) private var colorScheme
     #if os(iOS)
     /// False while a pushed 3D page owns the chrome positions: this
@@ -395,7 +394,7 @@ struct LibraryView: View {
                 }
             }
             .preference(key: LandscapeCoverFlowActiveKey.self, value: isLandscapePhone)
-            .toolbar(isLandscapePhone || accountMenuOpen ? .hidden : .automatic, for: .tabBar)
+            .toolbar(isLandscapePhone ? .hidden : .automatic, for: .tabBar)
             // No toolbar pill on the phone any more: 一起听 / 识曲 / 设置
             // live in the bottom bar's account menu. iPad / Mac keep
             // `libraryToolbar` above.

@@ -2,12 +2,6 @@ import SwiftUI
 
 enum IOSTab: Hashable {
     case home, search, library
-    /// Not a page: the iOS 26 search-role tab whose separated
-    /// circle reserves the avatar's spot beside the shrunken tab
-    /// capsule. Selection of it is intercepted by the shell and
-    /// opens the account split menu instead of switching pages,
-    /// so it is never the selected tab and never in `barItems`.
-    case account
 }
 
 extension IOSTab {
@@ -180,16 +174,6 @@ struct LegacyTabSurface: ViewModifier {
 /// tab view owns their Liquid Glass surface and adding another material creates
 /// a visibly nested card.
 struct IOSMiniPlayerBar: View {
-    /// Height of the minimized bottom row: the system tab bar
-    /// collapses to a circle of this diameter (measured on device,
-    /// 1290px-wide screenshot: the collapsed circle is 144px =
-    /// 48pt, the avatar circle 187px = 62pt, the inline accessory
-    /// pill 165px = 55pt). The inline accessory content below is
-    /// sized so the system pill lands on this height too, and the
-    /// shell shrinks the avatar circle to it while minimized, so
-    /// collapsed circle, player and avatar share one height.
-    static let minimizedChromeHeight: CGFloat = 48
-
     enum Presentation {
         case bottomAccessory
         case inlineAccessory
@@ -251,12 +235,7 @@ struct IOSMiniPlayerBar: View {
             }
         }
         .padding(.horizontal, presentation.isInline ? 8 : 12)
-        // Inline content is 35 tall (30 control + 2.5 padding):
-        // the system wraps it in its own vertical insets, and at
-        // the old 42 the pill measured 55 on device — taller than
-        // the 48 collapsed tab circle beside it. 35 brings the
-        // pill to the circle's height. Expanded keeps 52.
-        .padding(.vertical, presentation.isInline ? 2.5 : 6)
+        .padding(.vertical, presentation.isInline ? 3 : 6)
         .frame(maxWidth: .infinity)
     }
 
@@ -300,16 +279,11 @@ struct IOSMiniPlayerBar: View {
     }
 
     private var artworkSize: CGFloat {
-        presentation.isInline ? 28 : 40
+        presentation.isInline ? 30 : 40
     }
 
-    /// 36pt hit area with a `.title3`-sized (20pt) symbol; 30
-    /// inline, so the inline content height (see the vertical
-    /// padding above) lets the system pill match the collapsed
-    /// tab circle's height.
-    private var controlSize: CGFloat {
-        presentation.isInline ? 30 : 36
-    }
+    /// 36pt hit area with a `.title3`-sized (20pt) symbol.
+    private let controlSize: CGFloat = 36
     private let controlIconSize: CGFloat = 20
 
     private var nowPlayingAccessibilityLabel: String {

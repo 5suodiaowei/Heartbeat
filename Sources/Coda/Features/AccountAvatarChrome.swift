@@ -2,48 +2,36 @@
 import SwiftUI
 import UIKit
 
-/// The account avatar as its own glass circle beside the tab bar —
-/// the way the system tab bar separates the search circle — instead
-/// of a segment of a custom bar. The tab bar itself is the system
-/// TabView again (native capsule drag / refraction / minimize), so
-/// everything account-shaped lives here: tapping the avatar splits
-/// the circle into the equalizer and add-account circles plus a
-/// wide account capsule — three interactive glass pieces in one
-/// GlassEffectContainer, merged into the single circle while
-/// closed and separating liquidly as they spread, the way the old
-/// split bar did — and grows the account menu out of the capsule
-/// like a system menu (content resolving from a brief blur,
-/// closing shrinks back into the capsule as the pieces merge).
-/// The shell hides the mini-player accessory while the menu is
-/// open, the way it did for the old split bar.
+/// The account avatar as its own glass circle at the
+/// top-trailing corner, clear of the bottom chrome: the tab
+/// bar below is the plain system TabView (three tabs, full
+/// width, native capsule drag / refraction / minimize), and
+/// everything account-shaped lives up here. Tapping the avatar
+/// splits the circle into the equalizer and add-account
+/// circles plus a wide account capsule — three interactive
+/// glass pieces in one GlassEffectContainer, merged into the
+/// single circle while closed and separating liquidly as they
+/// spread left — and grows the account menu down out of the
+/// capsule like a system menu (content resolving from a brief
+/// blur, closing shrinks back up into the capsule as the
+/// pieces merge). Opening it touches nothing else: no tab
+/// bar, mini player, safe area or page layout changes, so
+/// nothing under it re-lays-out.
 ///
-/// The caller positions the circle: `bottomInset` is measured from
-/// the bottom of the chrome's own frame (the shell gives it the
-/// full window on iOS 26, ignoring the safe area so the circle
-/// sits level with the system tab bar; on legacy versions the
-/// frame is the safe area and the inset lines it up with the
-/// GlassTabBar row).
+/// The caller positions the circle: `topInset` is measured
+/// from the top of the chrome's own frame (the shell gives it
+/// the safe area, so the circle sits level with the
+/// navigation bar row on the tab roots).
 struct AccountAvatarChrome: View {
-    /// Reported to the shell so it can hide the mini player while
-    /// the menu is open. The shell may also reset it (rotation to
-    /// landscape), which closes the menu.
+    /// Reported to the shell (it hides the circle in landscape
+    /// and on pushed pages). The shell may also reset it
+    /// (rotation to landscape), which closes the menu.
     @Binding var isMenuOpen: Bool
     var trailingInset: CGFloat = 16
-    var bottomInset: CGFloat = 20
+    var topInset: CGFloat = 2
     /// Diameter of the closed avatar circle (and of each split
-    /// circle). 56 beside the legacy bar; 62 on iOS 26, matching
-    /// the system tab bar's height so the cluster covers the
-    /// separated search-role circle exactly.
-    var buttonSize: CGFloat = 56
-    /// The system tab bar is minimized (reported by the shell
-    /// from the mini-player accessory's placement): the closed
-    /// circle shrinks to `minimizedButtonSize`, the collapsed
-    /// tab circle's diameter, so collapsed circle, inline player
-    /// and avatar share one height. Opening the menu grows it
-    /// back to `buttonSize` with the split. Nil size (legacy
-    /// bar, which never minimizes) keeps the circle as-is.
-    var isMinimized = false
-    var minimizedButtonSize: CGFloat? = nil
+    /// circle), sized for the navigation bar row.
+    var buttonSize: CGFloat = 40
 
     @EnvironmentObject private var account: AccountStore
     @Environment(\.openDestination) private var openDestination
@@ -62,8 +50,6 @@ struct AccountAvatarChrome: View {
     /// Snapshotting keeps rows from reshuffling mid-close after a
     /// switch; the next open re-sorts around the new current account.
     @State private var menuAccountIDs: [String] = []
-    /// The keyboard covers the tab bar row; the avatar goes with it.
-    @State private var keyboardVisible = false
     @State private var showSettings = false
     @State private var showEqualizer = false
     @State private var showAddAccount = false
@@ -73,31 +59,11 @@ struct AccountAvatarChrome: View {
     /// merge and separate instead of cross-fading.
     @Namespace private var glassNamespace
 
-    /// Diameter of the cluster pieces right now: the minimized
-    /// size while the tab bar is collapsed and the menu is
-    /// closed, growing back to `buttonSize` as the menu opens
-    /// (the split pieces and capsule keep their full size).
-    private var clusterSize: CGFloat {
-        let resting = isMinimized ? (minimizedButtonSize ?? buttonSize)
-                                  : buttonSize
-        return lerp(resting, buttonSize, min(max(menuProgress, 0), 1))
-    }
-    /// Bottom inset for the cluster's current size, raised by
-    /// half the shrink so the circle stays centred on the
-    /// minimized row (the collapsed tab circle and the inline
-    /// player are centred on the expanded bar's centreline,
-    /// not bottom-aligned with it).
-    private var clusterBottomInset: CGFloat {
-        bottomInset + (buttonSize - clusterSize) / 2
-    }
-    /// Same centring horizontally: the system circle shrinks
-    /// around its own centre, so a trailing-anchored shrink
-    /// would drift the avatar 7pt right of concentric (the
-    /// offset half of the double-circle ghost on device).
-    private var clusterTrailingInset: CGFloat {
-        trailingInset + (buttonSize - clusterSize) / 2
-    }
-    private var avatarSize: CGFloat { clusterSize - 10 }
+    /// Diameter of the cluster pieces: fixed at `buttonSize`.
+    /// Nothing about the bottom chrome (tab bar minimize
+    /// included) resizes the avatar any more.
+    private var clusterSize: CGFloat { buttonSize }
+    private var avatarSize: CGFloat { clusterSize - 8 }
     private let menuGap: CGFloat = 10
     /// Gap between the split pieces once separated, and the width
     /// the avatar circle stretches to as the account capsule.
@@ -118,46 +84,34 @@ struct AccountAvatarChrome: View {
 
     var body: some View {
         GeometryReader { geo in
-            ZStack(alignment: .bottomTrailing) {
+            ZStack(alignment: .topTrailing) {
                 if menuProgress > 0 {
                     // Tap anywhere outside the menu to close it.
                     Color.black.opacity(0.001)
                         .contentShape(Rectangle())
                         .onTapGesture { closeMenu() }
                 }
-                menu(width: geo.size.width)
-                    .padding(.trailing, clusterTrailingInset)
-                    .padding(.bottom, clusterBottomInset + clusterSize + menuGap)
                 avatarCluster
-                    .padding(.trailing, clusterTrailingInset)
-                    .padding(.bottom, clusterBottomInset)
-                    .opacity(keyboardVisible ? 0 : 1)
-                    .allowsHitTesting(!keyboardVisible)
-                    // Shrink/grow with the system tab bar's own
-                    // minimize spring, so the circle tracks the
-                    // collapsed tab circle instead of snapping.
-                    .animation(reduceMotion ? .easeOut(duration: 0.15)
-                                            : .spring(response: 0.35,
-                                                      dampingFraction: 0.85),
-                               value: isMinimized)
+                    .padding(.trailing, trailingInset)
+                    .padding(.top, topInset)
+                menu(width: geo.size.width)
+                    .padding(.trailing, trailingInset)
+                    .padding(.top, topInset + clusterSize + menuGap)
             }
             // GeometryReader pins its child to the top-leading
             // corner and the ZStack shrink-wraps its content, so
-            // without this the bottom-trailing alignment only
+            // without this the top-trailing alignment only
             // applies inside a content-sized box in the top-left
             // of the screen. Stretching to the full frame makes
-            // the alignment mean the screen's bottom-trailing
-            // corner, level with the tab bar.
+            // the alignment mean the frame's top-trailing corner.
             .frame(maxWidth: .infinity, maxHeight: .infinity,
-                   alignment: .bottomTrailing)
+                   alignment: .topTrailing)
         }
         .onChange(of: isMenuOpen) { open in
             // Internal opens/closes drive the progress themselves
-            // and only report through the binding. External changes
-            // are the shell's: rotation to landscape resets it
-            // (fold away), and a tap that landed on the system
-            // search-role circle under the cluster sets it (open
-            // the split menu the same way the avatar tap does).
+            // and only report through the binding. The external
+            // change is the shell's: rotation to landscape resets
+            // it (fold away).
             if open, menuProgress == 0 {
                 openMenu()
             } else if !open, menuProgress > 0 {
@@ -167,12 +121,7 @@ struct AccountAvatarChrome: View {
         }
         .onReceive(NotificationCenter.default.publisher(
             for: UIResponder.keyboardWillShowNotification)) { _ in
-            keyboardVisible = true
             if menuProgress > 0 { closeMenu() }
-        }
-        .onReceive(NotificationCenter.default.publisher(
-            for: UIResponder.keyboardWillHideNotification)) { _ in
-            keyboardVisible = false
         }
         .sheet(isPresented: $showSettings) {
             NavigationStack {
@@ -231,7 +180,7 @@ struct AccountAvatarChrome: View {
     /// capsule with the account name, all on the menu's spring, so
     /// the split and the menu grow together. The row is anchored
     /// by its trailing edge, so the avatar's right edge never
-    /// moves and the tab bar underneath is untouched.
+    /// moves.
     @ViewBuilder
     private var avatarCluster: some View {
         #if compiler(>=6.2)
@@ -306,7 +255,7 @@ struct AccountAvatarChrome: View {
             // takes layout width, overflowing the closed circle's
             // frame and shoving the avatar off-centre. Pinned,
             // the avatar's centre is the circle's centre while
-            // closed — concentric with the system circle under it.
+            // closed.
             ZStack(alignment: .leading) {
                 avatarView(url: currentDisplay.avatarURL, size: avatarSize)
                     .padding(.leading, (clusterSize - avatarSize) / 2)
@@ -355,11 +304,12 @@ struct AccountAvatarChrome: View {
 
     /// The account menu morphs like a system menu: it starts as
     /// the account capsule exactly over the split cluster and
-    /// grows up into the full card resting just above it, its
+    /// grows down into the full card resting just below it, its
     /// content resolving from a brief blur early in the grow;
-    /// closing shrinks it back into the capsule. The card's bounds
-    /// animate, not a scale transform, so the corner radius stays
-    /// capsule-round while small and settles to the card radius.
+    /// closing shrinks it back up into the capsule. The card's
+    /// bounds animate, not a scale transform, so the corner
+    /// radius stays capsule-round while small and settles to
+    /// the card radius.
     private func menu(width: CGFloat) -> some View {
         let menuWidth = min(320, width * 0.82)
         // Row heights are fixed, so the card height is known exactly:
@@ -377,8 +327,8 @@ struct AccountAvatarChrome: View {
         let morphHeight = max(lerp(clusterSize, menuHeight, p), 44)
         let cornerRadius = lerp(clusterSize / 2, 26, min(max(p, 0), 1))
         // At p = 0 the capsule-shaped card coincides with the
-        // avatar capsule: the menu's resting bottom edge sits one
-        // gap above the cluster, so shift down by the cluster
+        // avatar capsule: the menu's resting top edge sits one
+        // gap below the cluster, so shift up by the cluster
         // height plus that gap. The right edge needs no shift —
         // the morphing frame is trailing-aligned, like the capsule.
         let buttonDrop = clusterSize + menuGap
@@ -421,12 +371,12 @@ struct AccountAvatarChrome: View {
                            : 10 * (1 - fade(p, 0.1, 0.5))))
         .opacity(reduceMotion ? 1
             : (menuClosing ? fade(p, 0.35, 0.65) : fade(p, 0.15, 0.45)))
-        .scaleEffect(lerp(0.94, 1, fade(p, 0, 0.55)), anchor: .bottomTrailing)
-        .frame(width: morphWidth, height: morphHeight, alignment: .bottom)
+        .scaleEffect(lerp(0.94, 1, fade(p, 0, 0.55)), anchor: .topTrailing)
+        .frame(width: morphWidth, height: morphHeight, alignment: .top)
         .modifier(FloatingGlassSurface(
             shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
             interactive: true))
-        .offset(y: (1 - p) * buttonDrop)
+        .offset(y: -(1 - p) * buttonDrop)
         // The glass itself is present almost immediately; only the
         // content fades in. On close it stays solid while shrinking
         // back into the circle and fades at the very end.
@@ -559,8 +509,6 @@ struct AccountAvatarChrome: View {
             .sorted { ($0.id == manager.currentID ? 0 : 1)
                     < ($1.id == manager.currentID ? 0 : 1) }
             .map(\.id)
-        // Report first so the shell hides the mini player as the
-        // menu grows over where it sits.
         isMenuOpen = true
         withAnimation(menuOpenSpring) { menuProgress = 1 }
     }
@@ -568,11 +516,7 @@ struct AccountAvatarChrome: View {
     private func closeMenu() {
         menuClosing = true
         withAnimation(menuCloseSpring) { menuProgress = 0 }
-        // The mini player returns just behind the closing menu, so
-        // the two never cross visibly.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            if menuProgress < 0.5 { isMenuOpen = false }
-        }
+        isMenuOpen = false
     }
 
     // MARK: - Geometry helpers
