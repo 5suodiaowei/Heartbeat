@@ -356,9 +356,7 @@ struct ExpandableBottomChrome: View {
                       cellWidth: tabCellWidth(width: width),
                       barHeight: barHeight, horizontalInset: horizontalInset,
                       minimize: minimize, centerY: centerY, lift: pillDragLift,
-                      opacity: 1 - fade(expansion, 0, 0.35),
-                      tint: colorScheme == .dark ? Color.white.opacity(0.14)
-                                                  : Color.black.opacity(0.09))
+                      opacity: 1 - fade(expansion, 0, 0.35))
     }
 
     /// Slides the pill to `tab`: the edge in the direction of travel
@@ -887,7 +885,6 @@ private struct SelectionPill: View, Animatable {
     var centerY: CGFloat
     var lift: CGFloat
     var opacity: CGFloat
-    var tint: Color
 
     var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
         get { AnimatablePair(AnimatablePair(leading, trailing), lift) }
@@ -905,14 +902,11 @@ private struct SelectionPill: View, Animatable {
         // tab bar's drag: taller and a little wider, glass lifted.
         let restWidth = max(cellWidth * span - 8 + 10 * lift, 0)
         let heightScale = min(max(CGFloat(pow(Double(1 / span), 0.35)), 0.86), 1.08)
-        // Interactive glass with a light tint, not a flat fill: the
-        // capsule refracts the bar and icons under it and deforms
-        // under the finger, like the source's segments; the tint
-        // keeps it visible against the bar glass at rest. Older
-        // systems get the legacy material with the same tint laid
-        // over it, so the weight does not change.
+        // Clear interactive glass, no tint: the capsule refracts
+        // the bar and icons under it and deforms under the finger,
+        // like the source's segments.
         Color.clear
-            .compatGlass(interactive: true, tint: tint,
+            .compatGlass(interactive: true,
                          in: Capsule(style: .continuous))
             .frame(width: lerp(restWidth, barHeight - 8, minimize),
                    height: lerp((barHeight - 8) * heightScale * (1 + 0.22 * lift),
