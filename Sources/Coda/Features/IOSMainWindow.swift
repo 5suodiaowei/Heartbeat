@@ -1449,6 +1449,7 @@ private struct MiniPlayerAccessoryModifier: ViewModifier {
         if #available(iOS 26.2, *) {
             content.tabViewBottomAccessory(isEnabled: !isHidden) {
                 IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace,
+                                       isHidden: isHidden,
                                        isMinimized: $isMinimized)
                     .environment(\.colorScheme, colorScheme)
                     // Recreate the accessory when the flag flips, so a
@@ -1461,6 +1462,7 @@ private struct MiniPlayerAccessoryModifier: ViewModifier {
             content.tabViewBottomAccessory {
                 if !isHidden {
                     IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace,
+                                           isHidden: isHidden,
                                            isMinimized: $isMinimized)
                         .environment(\.colorScheme, colorScheme)
                 }
@@ -1474,6 +1476,13 @@ private struct IOSMiniPlayerAccessory: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let transitionNamespace: Namespace.ID
+    /// The accessory is disabled (account menu open / landscape).
+    /// A disabled accessory reports `.inline` placement even
+    /// though the tab bar is expanded, which left the avatar
+    /// circle stuck at its minimized 48pt inside the system's
+    /// 62pt separated circle — a double-circle ghost on device.
+    /// Placement only counts while the accessory is shown.
+    var isHidden = false
     /// The tab bar is minimized, for the shell's avatar circle.
     /// Placement is the one reliable signal: it flips to
     /// `.inline` as the bar collapses and back to `.expanded`
@@ -1485,10 +1494,13 @@ private struct IOSMiniPlayerAccessory: View {
             .nowPlayingTransitionSource(in: transitionNamespace)
             .onAppear { reportPlacement() }
             .onChange(of: placement) { _ in reportPlacement() }
+            .onChange(of: isHidden) { hidden in
+                if !hidden { reportPlacement() }
+            }
     }
 
     private func reportPlacement() {
-        guard let placement else { return }
+        guard !isHidden, let placement else { return }
         let minimized = placement == .inline
         guard minimized != isMinimized else { return }
         withAnimation(reduceMotion ? .easeOut(duration: 0.15)

@@ -90,6 +90,13 @@ struct AccountAvatarChrome: View {
     private var clusterBottomInset: CGFloat {
         bottomInset + (buttonSize - clusterSize) / 2
     }
+    /// Same centring horizontally: the system circle shrinks
+    /// around its own centre, so a trailing-anchored shrink
+    /// would drift the avatar 7pt right of concentric (the
+    /// offset half of the double-circle ghost on device).
+    private var clusterTrailingInset: CGFloat {
+        trailingInset + (buttonSize - clusterSize) / 2
+    }
     private var avatarSize: CGFloat { clusterSize - 10 }
     private let menuGap: CGFloat = 10
     /// Gap between the split pieces once separated, and the width
@@ -119,10 +126,10 @@ struct AccountAvatarChrome: View {
                         .onTapGesture { closeMenu() }
                 }
                 menu(width: geo.size.width)
-                    .padding(.trailing, trailingInset)
+                    .padding(.trailing, clusterTrailingInset)
                     .padding(.bottom, clusterBottomInset + clusterSize + menuGap)
                 avatarCluster
-                    .padding(.trailing, trailingInset)
+                    .padding(.trailing, clusterTrailingInset)
                     .padding(.bottom, clusterBottomInset)
                     .opacity(keyboardVisible ? 0 : 1)
                     .allowsHitTesting(!keyboardVisible)
