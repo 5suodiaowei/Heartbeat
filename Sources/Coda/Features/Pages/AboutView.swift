@@ -41,7 +41,6 @@ struct AboutSections<LicensesRoute: Hashable>: View {
             NavigationLink(value: licensesRoute) {
                 Label("开源许可与致谢", systemImage: "doc.text")
             }
-            .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
             .pageFormNavigationRow()
 
             Button {

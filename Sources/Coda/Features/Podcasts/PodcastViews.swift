@@ -764,7 +764,6 @@ struct PodcastCategoryView: View {
                 NavigationLink(value: Destination.podcast(podcast)) {
                     PodcastListRow(podcast: podcast)
                 }
-                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
             }
 
             if hasMore {
@@ -863,7 +862,6 @@ struct PodcastProgramDetailView: View {
                 NavigationLink(value: Destination.podcast(program.podcastSummary)) {
                     LabeledContent("来自", value: program.radio.name)
                 }
-                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
             }
 
             Section("节目信息") {

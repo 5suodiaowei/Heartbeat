@@ -758,7 +758,6 @@ struct LibraryView: View {
                             Label("我喜欢的音乐", systemImage: "heart.fill")
                                 .foregroundStyle(Theme.accent)
                         }
-                        .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                     }
                 }
             }
@@ -816,7 +815,6 @@ struct LibraryView: View {
                                         CoverCardBody(coverURL: album.picUrl?.resizedImageURL(1024),
                                                       title: album.name, subtitle: album.artistName)
                                     }
-                                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                                     .buttonStyle(.interactiveCard)
                                 }
                             }
@@ -838,7 +836,6 @@ struct LibraryView: View {
                                     NavigationLink(value: Destination.artist(artist.id, artist.name)) {
                                         ProfileDetailArtistCardBody(artist: artist)
                                     }
-                                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                                     .buttonStyle(.interactiveCard)
                                 }
                             }
@@ -892,7 +889,6 @@ struct LibraryView: View {
                 NavigationLink(value: Destination.playlist(playlist.id)) {
                     PlaylistCoverCard(playlist: playlist, subtitle: "\(playlist.trackCount) 首")
                 }
-                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                 .buttonStyle(.interactiveCard)
             }
         }

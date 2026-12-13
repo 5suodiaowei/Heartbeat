@@ -105,12 +105,14 @@ struct PlaybackAudioSettingsView: View {
             }
 
             Section {
+                // No tap gesture on this row (Form NavigationLink — see
+                // SettingsView); the push tick comes from onAppear.
                 NavigationLink {
                     EqualizerSettingsView()
+                        .onAppear { ButtonHaptics.tap() }
                 } label: {
                     LabeledContent("均衡器", value: equalizer.summary)
                 }
-                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
             } header: {
                 Text("音频处理")
             } footer: {

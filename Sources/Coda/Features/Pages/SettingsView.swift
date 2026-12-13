@@ -109,17 +109,14 @@ struct SettingsView: View {
                     NavigationLink(value: SettingsPage.playbackAudio) {
                         Label("播放与音频", systemImage: "speaker.wave.2")
                     }
-                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                     .pageFormNavigationRow()
                     NavigationLink(value: SettingsPage.playerAppearance) {
                         Label("播放器界面", systemImage: "paintbrush")
                     }
-                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                     .pageFormNavigationRow()
                     NavigationLink(value: SettingsPage.skylineLyrics) {
                         Label("全屏天际歌词", systemImage: "rectangle.landscape.rotate")
                     }
-                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                     .pageFormNavigationRow()
                 }
                 #endif
@@ -136,7 +133,6 @@ struct SettingsView: View {
                                 .monospacedDigit()
                         }
                     }
-                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                     .pageFormNavigationRow()
                 }
 
@@ -145,7 +141,6 @@ struct SettingsView: View {
                     NavigationLink(value: Destination.shortcuts) {
                         Label("快捷键", systemImage: "keyboard")
                     }
-                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                     .pageFormNavigationRow()
                 }
                 #endif
@@ -179,21 +174,32 @@ struct SettingsView: View {
         }
         #endif
         .navigationDestination(for: SettingsPage.self) { page in
+            // Push haptic lives here, not on the rows: a tap gesture on a
+            // NavigationLink inside a Form swallows the list-row selection
+            // that drives the push, so the rows must stay gesture-free
+            // (the settings sheet stack has no path-depth observer like
+            // the main tab stacks). Returning from a deeper page re-fires
+            // onAppear, which doubles as the back-tap tick.
             switch page {
             case .licenses:
                 OpenSourceLicensesView()
+                    .onAppear { ButtonHaptics.tap() }
             case .storage:
                 // On iPhone the sheet's openDestination closes settings first.
                 StorageSpaceDetailView(model: storageModel) {
                     openDestination(.downloaded)
                 }
+                .onAppear { ButtonHaptics.tap() }
             #if os(iOS)
             case .playbackAudio:
                 PlaybackAudioSettingsView()
+                    .onAppear { ButtonHaptics.tap() }
             case .playerAppearance:
                 PlayerAppearanceSettingsView()
+                    .onAppear { ButtonHaptics.tap() }
             case .skylineLyrics:
                 SkylineLyricsSettingsView()
+                    .onAppear { ButtonHaptics.tap() }
             #endif
             }
         }

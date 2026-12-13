@@ -78,7 +78,6 @@ struct ProfileFollowListView: View {
                                 NavigationLink(value: Destination.user(userID)) {
                                     followRow(user)
                                 }
-                                .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                             } else if user.userID == 0 {
                                 // Cancelled NetEase account: no profile page exists.
                                 Button {
