@@ -52,6 +52,19 @@ struct ExpandableBottomChrome: View {
     /// rebounds as it settles, like the iOS 26 system tab bar.
     @State private var pillLeading: CGFloat
     @State private var pillTrailing: CGFloat
+    /// Pill centre in tab units while a drag is scrubbing the tab strip;
+    /// nil when no drag is active. The pill edges chase this centre with
+    /// asymmetric springs, so the capsule stretches liquidly behind the
+    /// finger exactly as it does on a tap-travel.
+    @State private var pillDragCenter: CGFloat?
+    /// A drag that started out vertical (scroll intent) never becomes a
+    /// pill scrub for the rest of that touch.
+    @State private var pillDragRejected = false
+    /// The tab button under the finger can still fire its tap action when
+    /// a drag ends back inside it; taps landing before this instant are
+    /// the tail of a drag, not a real tap, and are swallowed so the drag
+    /// does not also reselect (scroll-to-top) or double-fire selection.
+    @State private var suppressTapUntil = Date.distantPast
     @State private var showSettings = false
     @State private var showEqualizer = false
     @State private var showAddAccount = false
@@ -285,7 +298,10 @@ struct ExpandableBottomChrome: View {
                 .blur(radius: morphBlur * 0.35)
             profileSegment(x: profileX, width: profileWidth, centerY: centerY)
         }
+        .coordinateSpace(name: Self.barCoordinateSpace)
     }
+
+    private static let barCoordinateSpace = "expandableTabBar"
 
     private func glassPiece<S: Shape>(_ shape: S) -> some View {
         Color.clear
@@ -344,11 +360,77 @@ struct ExpandableBottomChrome: View {
         }
     }
 
+    /// Drag-scrubbing the tab strip: the pill centre follows the finger
+    /// (clamped to the first/last tab centres), its edges chasing with
+    /// the front edge on a quicker spring than the back edge, so the
+    /// capsule stretches liquidly while moving and relaxes when the
+    /// finger pauses. Tab tints already follow pill coverage, so icons
+    /// redden as the capsule passes over them. Release snaps to the
+    /// nearest tab with the usual travel springs and one haptic tick
+    /// when the tab actually changes; releasing back on the current tab
+    /// just springs the pill home (no reselect, no scroll-to-top).
+    /// Inert while split into the account capsule or scroll-shrunk.
+    private func pillDragGesture(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 10,
+                    coordinateSpace: .named(Self.barCoordinateSpace))
+            .onChanged { value in
+                guard expansion < 0.5, minimize < 0.5, !isExpanded,
+                      !pillDragRejected else { return }
+                if pillDragCenter == nil,
+                   abs(value.translation.width) < abs(value.translation.height) {
+                    // Vertical first: scroll intent, not a scrub.
+                    pillDragRejected = true
+                    return
+                }
+                let cell = tabCellWidth(width: width)
+                let centre = min(max((value.location.x - horizontalInset) / cell,
+                                     0.5), 2.5)
+                let movingRight = centre >= (pillDragCenter ?? centre)
+                pillDragCenter = centre
+                guard !reduceMotion else {
+                    pillLeading = centre - 0.5
+                    pillTrailing = centre + 0.5
+                    return
+                }
+                // Front edge quick, back edge trailing: the span grows
+                // with finger speed and settles back to one cell.
+                let lead = Animation.spring(response: 0.22, dampingFraction: 0.85)
+                let trail = Animation.spring(response: 0.36, dampingFraction: 0.80)
+                withAnimation(movingRight ? trail : lead) {
+                    pillLeading = centre - 0.5
+                }
+                withAnimation(movingRight ? lead : trail) {
+                    pillTrailing = centre + 0.5
+                }
+            }
+            .onEnded { _ in
+                pillDragRejected = false
+                guard let centre = pillDragCenter else { return }
+                pillDragCenter = nil
+                // Swallow the button tap this touch may still deliver.
+                suppressTapUntil = Date().addingTimeInterval(0.15)
+                let index = min(max(Int((centre - 0.5).rounded()), 0),
+                                IOSTab.barItems.count - 1)
+                let tab = IOSTab.barItems[index].tab
+                if tab == selection {
+                    movePill(to: tab)
+                } else {
+                    ButtonHaptics.tap()
+                    withAnimation(barSpring) { selection = tab }
+                    // onChange(of: selection) springs the pill home
+                    // from wherever the finger left it.
+                }
+            }
+    }
+
     private func tabs(width: CGFloat, centerY: CGFloat) -> some View {
         ForEach(Array(IOSTab.barItems.enumerated()), id: \.element.id) { index, item in
             let isSelected = selection == item.tab
             let stripOut = fade(expansion, 0, 0.35)
             Button {
+                // Tail of a pill drag ending inside this button: the
+                // drag already decided the selection on release.
+                guard Date() >= suppressTapUntil else { return }
                 ButtonHaptics.tap()
                 if minimize > 0.5 {
                     // Scroll-shrunk, the round button is the selected
@@ -371,6 +453,11 @@ struct ExpandableBottomChrome: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // Press-and-drag scrubbing, like the system tab bar: the
+            // pill follows the finger and release selects the tab it
+            // rests on. Simultaneous with the button so a plain tap
+            // (under the 10pt threshold) still taps and reselects.
+            .simultaneousGesture(pillDragGesture(width: width))
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .scaleEffect(lerp(1, 0.55, stripOut))
             .opacity((1 - stripOut) * (isSelected ? 1 : 1 - minimize))
