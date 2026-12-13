@@ -1092,12 +1092,13 @@ private struct TabLabel: View, Animatable {
     private var tint: Color {
         let overlap = coverage
         let t = overlap * overlap * (3 - 2 * overlap)
-        // Unselected is primary at 0.8 (white on dark, black on light);
-        // selected is Theme.accent (#EC4949).
+        // Unselected is pure white on dark (pure black on light) at
+        // full opacity — the old 0.8 alpha read grey on the glass.
+        // Selected is pure red; Theme.accent (#EC4949) read dark
+        // against the pill.
         let base: CGFloat = isDark ? 1 : 0
         func mix(_ accent: CGFloat) -> CGFloat { base + (accent - base) * t }
-        return Color(red: mix(0.925), green: mix(0.286), blue: mix(0.286),
-                     opacity: 0.8 + 0.2 * t)
+        return Color(red: mix(1), green: mix(0), blue: mix(0))
     }
 }
 
