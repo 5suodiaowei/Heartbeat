@@ -217,10 +217,51 @@ extension View {
     /// `tint` colours the glass itself (native `Glass.tint`); the legacy
     /// fallback lays the same colour over its material so the surface
     /// keeps the same weight on older systems.
+    /// `clear` picks the clear glass variant (no tint, no grey face):
+    /// the surface reads by refraction and edge highlight only, like
+    /// the demo's glass. The legacy fallback drops its face overlay
+    /// the same way.
     func compatGlass(interactive: Bool = false, tint: Color? = nil,
+                     clear: Bool = false,
                      in shape: some Shape) -> some View {
         modifier(CompatibleGlassSurface(shape: shape, interactive: interactive,
-                                        tint: tint))
+                                        tint: tint, clear: clear))
+    }
+
+    /// Liquid-glass pieces that should merge and split as one material
+    /// (the bottom bar's segments, as in expandable-bottom-tabs, where a
+    /// `GlassContainer` wraps every segment) must live in one
+    /// `GlassEffectContainer`: shapes within `spacing` of each other
+    /// goo together, and pieces moving apart detach liquidly instead of
+    /// crossfading. Older systems keep the pieces as separate legacy
+    /// surfaces in the same layout.
+    @ViewBuilder
+    func compatGlassContainer(spacing: CGFloat = 6) -> some View {
+        #if compiler(>=6.2) && (os(iOS) || os(macOS))
+        if #available(iOS 26.0, macOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) { self }
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    /// Stable identity for one glass piece inside a container, so the
+    /// system morphs that piece between its frames (bar capsule to
+    /// split circles and back) instead of fading pieces in and out.
+    @ViewBuilder
+    func compatGlassID(_ id: String, in namespace: Namespace.ID) -> some View {
+        #if compiler(>=6.2) && (os(iOS) || os(macOS))
+        if #available(iOS 26.0, macOS 26.0, *) {
+            glassEffectID(id, in: namespace)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
     }
 }
 
@@ -228,6 +269,7 @@ private struct CompatibleGlassSurface<S: Shape>: ViewModifier {
     let shape: S
     let interactive: Bool
     var tint: Color? = nil
+    var clear: Bool = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @ViewBuilder
@@ -245,7 +287,8 @@ private struct CompatibleGlassSurface<S: Shape>: ViewModifier {
     #if compiler(>=6.2) && (os(iOS) || os(macOS))
     @available(iOS 26.0, macOS 26.0, *)
     private var glassStyle: Glass {
-        var glass: Glass = interactive ? .regular.interactive() : .regular
+        var glass: Glass = clear ? .clear : .regular
+        if interactive { glass = glass.interactive() }
         if let tint { glass = glass.tint(tint) }
         return glass
     }
@@ -255,24 +298,24 @@ private struct CompatibleGlassSurface<S: Shape>: ViewModifier {
     private func nativeOrLegacy(_ content: Content) -> some View {
         #if compiler(<6.2)
         content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive,
-                                            tint: tint))
+                                            tint: tint, clear: clear))
         #elseif os(macOS)
         if #available(macOS 26.0, *) {
             content.glassEffect(glassStyle, in: shape)
         } else {
             content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive,
-                                                tint: tint))
+                                                tint: tint, clear: clear))
         }
         #elseif os(iOS)
         if #available(iOS 26.0, *) {
             content.glassEffect(glassStyle, in: shape)
         } else {
             content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive,
-                                                tint: tint))
+                                                tint: tint, clear: clear))
         }
         #else
         content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive,
-                                            tint: tint))
+                                            tint: tint, clear: clear))
         #endif
     }
 }
