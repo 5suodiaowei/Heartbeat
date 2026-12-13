@@ -134,8 +134,6 @@ private final class LandscapeCoverFlowMotion {
     var presented: CGFloat = 0
     var target: CGFloat = 0
     private var ticker = LandscapeCoverFlowTicker()
-    /// Made on first use; SwiftUI builds and drops many of these.
-    private lazy var feedback = UISelectionFeedbackGenerator()
     private var lastTick: CFTimeInterval = 0
 
     func jump(to position: CGFloat) {
@@ -161,14 +159,13 @@ private final class LandscapeCoverFlowMotion {
         let now = CACurrentMediaTime()
         guard now - lastTick > 0.035 else { return }
         lastTick = now
-        DispatchQueue.main.async { [self] in
-            feedback.selectionChanged()
-            feedback.prepare()
+        DispatchQueue.main.async {
+            IMusicHaptics.selectionTick()
         }
     }
 
     @MainActor func prepareFeedback() {
-        feedback.prepare()
+        IMusicHaptics.prepareSelection()
     }
 }
 
@@ -1242,6 +1239,15 @@ private struct LandscapeNavigationBarHider: UIViewControllerRepresentable {
         private static var activePages = 0
         private var hasRetained = false
         private weak var navigation: UINavigationController?
+        /// Watches the bar while this page holds it hidden. SwiftUI
+        /// re-applies its own toolbar visibility (`.visible`, forced
+        /// from outside the page) during a push/pop transition, after
+        /// `viewWillAppear`/`viewDidAppear` have already re-hidden the
+        /// bar — so popping back to the My-page flow left the system
+        /// bar (title + toolbar pill) drawn over the 3D page. Any
+        /// un-hide while a 3D page still holds the bar is undone at
+        /// once.
+        private var barObservation: NSKeyValueObservation?
 
         override func loadView() {
             view = UIView()
@@ -1268,15 +1274,32 @@ private struct LandscapeNavigationBarHider: UIViewControllerRepresentable {
         /// the controller has been detached.
         fileprivate func retainHidden() {
             if let navigationController { navigation = navigationController }
-            guard !hasRetained else {
-                // Already counted: just make sure the bar is still
-                // hidden (a push transition can show it again).
-                navigation?.setNavigationBarHidden(true, animated: false)
-                return
+            if !hasRetained {
+                hasRetained = true
+                Self.activePages += 1
             }
-            hasRetained = true
-            Self.activePages += 1
+            reassertHidden()
+            observeBar()
+            // SwiftUI applies its toolbar visibility as the transition
+            // runs and again as it completes; re-hide at the end too,
+            // so the bar cannot be left showing over the page that
+            // was popped back to.
+            navigation?.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] _ in
+                self?.reassertHidden()
+            }
+        }
+
+        private func reassertHidden() {
+            guard hasRetained, Self.activePages > 0 else { return }
             navigation?.setNavigationBarHidden(true, animated: false)
+        }
+
+        private func observeBar() {
+            guard barObservation == nil, let bar = navigation?.navigationBar else { return }
+            barObservation = bar.observe(\.isHidden, options: [.new]) { [weak self] bar, _ in
+                guard let self, self.hasRetained, Self.activePages > 0, !bar.isHidden else { return }
+                self.navigation?.setNavigationBarHidden(true, animated: false)
+            }
         }
 
         /// Drop this page's count. The bar only comes back when no 3D
@@ -1284,11 +1307,59 @@ private struct LandscapeNavigationBarHider: UIViewControllerRepresentable {
         fileprivate func releaseHidden() {
             guard hasRetained else { return }
             hasRetained = false
+            barObservation?.invalidate()
+            barObservation = nil
             Self.activePages = max(0, Self.activePages - 1)
             if Self.activePages == 0 {
                 navigation?.setNavigationBarHidden(false, animated: false)
             }
         }
+    }
+}
+
+/// Whether this page's own top bar / bottom row may draw. Every 3D
+/// page draws its chrome at the same screen position, so during a
+/// push/pop slide both pages' titles and bottom rows were on screen
+/// at once, offset by the slide — doubled titles, doubled bottom
+/// row. Only the page that most recently appeared owns the chrome;
+/// the covered page's chrome is invisible (and untappable) until it
+/// appears again. Defaults to true so the landscape tab roots, which
+/// draw the bottom row without this chrome, are unaffected.
+private struct LandscapeCoverFlowChromeVisibleKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    var landscapeCoverFlowChromeVisible: Bool {
+        get { self[LandscapeCoverFlowChromeVisibleKey.self] }
+        set { self[LandscapeCoverFlowChromeVisibleKey.self] = newValue }
+    }
+}
+
+/// The 3D page currently owning the shared chrome positions (see
+/// `LandscapeCoverFlowChromeVisibleKey`).
+private final class LandscapeCoverFlowChromeOwner: ObservableObject {
+    static let shared = LandscapeCoverFlowChromeOwner()
+    @Published var owner: UUID?
+}
+
+private struct LandscapeCoverFlowPageChrome: ViewModifier {
+    @State private var pageID = UUID()
+    @ObservedObject private var chromeOwner = LandscapeCoverFlowChromeOwner.shared
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.landscapeCoverFlowChromeVisible,
+                         chromeOwner.owner == nil || chromeOwner.owner == pageID)
+            .preference(key: LandscapeCoverFlowActiveKey.self, value: true)
+            .background(LandscapeNavigationBarHider())
+            .navigationBarBackButtonHidden(true)
+            .toolbar(.hidden, for: .navigationBar)
+            .toolbar(.hidden, for: .tabBar)
+            .onAppear { chromeOwner.owner = pageID }
+            .onDisappear {
+                if chromeOwner.owner == pageID { chromeOwner.owner = nil }
+            }
     }
 }
 
@@ -1303,12 +1374,7 @@ extension View {
     /// shell hides it from its own orientation reading. The preference
     /// below stays, for MainWindow on iPad / Mac.
     func landscapeCoverFlowPageChrome() -> some View {
-        self
-            .preference(key: LandscapeCoverFlowActiveKey.self, value: true)
-            .background(LandscapeNavigationBarHider())
-            .navigationBarBackButtonHidden(true)
-            .toolbar(.hidden, for: .navigationBar)
-            .toolbar(.hidden, for: .tabBar)
+        modifier(LandscapeCoverFlowPageChrome())
     }
 }
 
@@ -1366,12 +1432,12 @@ private struct LandscapeMiniPlayerPill: View {
 
             PlayerTransportButton(icon: "backward.fill", label: "上一首", size: 20,
                                   width: 36, tint: foreground, height: 36, disabled: player.isFMMode,
-                                  action: player.previous)
+                                  haptics: true, action: player.previous)
             PlayerPlayPauseButton(isPlaying: player.isPlaying, isLoading: player.showsPlaybackLoading,
                                   size: 20, width: 36, tint: foreground, height: 36,
-                                  action: player.togglePlayPause)
+                                  haptics: true, action: player.togglePlayPause)
             PlayerTransportButton(icon: "forward.fill", label: "下一首", size: 20,
-                                  width: 36, tint: foreground, height: 36, action: player.next)
+                                  width: 36, tint: foreground, height: 36, haptics: true, action: player.next)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -1503,6 +1569,9 @@ struct LandscapeCoverFlowBottomRow: View {
     @Environment(\.openDestination) private var openDestination
     @Environment(\.switchTab) private var switchTab
     @Environment(\.colorScheme) private var colorScheme
+    /// False while another 3D page owns the chrome positions (push/pop
+    /// transition): this row must not draw a second copy.
+    @Environment(\.landscapeCoverFlowChromeVisible) private var chromeVisible
 
     /// Unselected icons: black in light mode, white in dark. The
     /// selected icon keeps the accent red either way.
@@ -1527,6 +1596,8 @@ struct LandscapeCoverFlowBottomRow: View {
         .padding(.horizontal, horizontalPadding)
         .padding(.bottom, Self.bottomPadding)
         .offset(y: bottomOffset)
+        .opacity(chromeVisible ? 1 : 0)
+        .allowsHitTesting(chromeVisible)
     }
 
     /// A tab icon: always switches (the switch itself pops the current
@@ -1610,6 +1681,10 @@ struct LandscapeSongCoverFlowPage: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    /// False while another 3D page owns the chrome positions (push/pop
+    /// transition): this page's title/back button must not draw a
+    /// second copy over the current page's.
+    @Environment(\.landscapeCoverFlowChromeVisible) private var chromeVisible
 
     /// Page background / foreground follow the scheme: black page
     /// with white text in dark mode, white page with black text in
@@ -1708,6 +1783,8 @@ struct LandscapeSongCoverFlowPage: View {
             .padding(.trailing, 44)
             .padding(.top, 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .opacity(chromeVisible ? 1 : 0)
+            .allowsHitTesting(chromeVisible)
             // Caption: the browsed song, just below the centre cover.
             VStack(spacing: 4) {
                 Text(browsedTrack?.name ?? player.currentTrack?.name ?? "")

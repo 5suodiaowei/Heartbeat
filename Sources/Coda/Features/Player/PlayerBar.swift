@@ -520,11 +520,19 @@ struct PlayerTransportButton: View {
     var height: CGFloat = 64
     var active = false
     var disabled = false
+    /// Mini-player transport buttons tap with the player page's light
+    /// impact haptic; other uses of this button stay silent.
+    var haptics = false
     let action: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            #if os(iOS)
+            if haptics { IMusicHaptics.lightImpact() }
+            #endif
+            action()
+        } label: {
             Image(systemName: icon)
                 .modifier(PlayerSymbolTransition(symbol: icon))
                 .font(.system(size: size, weight: .semibold))
@@ -553,10 +561,16 @@ struct PlayerPlayPauseButton: View {
     let width: CGFloat
     var tint: Color = PlayerControlAppearance.tint
     var height: CGFloat = 64
+    var haptics = false
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            #if os(iOS)
+            if haptics { IMusicHaptics.lightImpact() }
+            #endif
+            action()
+        } label: {
             ZStack {
                 if isLoading {
                     ProgressView().tint(tint)

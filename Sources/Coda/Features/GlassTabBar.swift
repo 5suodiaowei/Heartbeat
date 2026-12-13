@@ -218,17 +218,18 @@ struct IOSMiniPlayerBar: View {
             if !presentation.isInline {
                 PlayerTransportButton(icon: "backward.fill", label: "上一首", size: controlIconSize,
                                       width: controlSize, tint: PlayerControlAppearance.barTint, height: controlSize, disabled: player.isFMMode,
-                                      action: player.previous)
+                                      haptics: true, action: player.previous)
                     .transition(presentation.drawsBackground ? .identity : .opacity)
             }
 
             PlayerPlayPauseButton(isPlaying: player.isPlaying, isLoading: player.showsPlaybackLoading,
                                   size: controlIconSize, width: controlSize, tint: PlayerControlAppearance.barTint,
-                                  height: controlSize, action: player.togglePlayPause)
+                                  height: controlSize, haptics: true, action: player.togglePlayPause)
 
             if !presentation.isInline {
                 PlayerTransportButton(icon: "forward.fill", label: "下一首", size: controlIconSize,
-                                      width: controlSize, tint: PlayerControlAppearance.barTint, height: controlSize, action: player.next)
+                                      width: controlSize, tint: PlayerControlAppearance.barTint, height: controlSize,
+                                      haptics: true, action: player.next)
                     .transition(presentation.drawsBackground ? .identity : .opacity)
             }
         }

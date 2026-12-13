@@ -35,11 +35,46 @@ enum IMusicPressMotion {
     static let release = Animation.spring(response: 0.42, dampingFraction: 0.62)
 }
 
-/// Light impact haptics. uses `.sensoryFeedback` (iOS 17+); Coda
-/// targets iOS 16, so the generator is used directly.
+/// Haptics at the strength chosen in 设置 → 播放与音频 → 触感反馈.
+/// `.sensoryFeedback` is iOS 17+; Coda targets iOS 16, so the generators
+/// are used directly. `.off` silences every call site.
 enum IMusicHaptics {
+    /// Transport-button tap (player page, mini bar, landscape capsule).
     static func lightImpact() {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        switch HapticStrength.current {
+        case .off: return
+        case .light: UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .medium: UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        case .heavy: UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+        }
+    }
+
+    /// Kept warm between cover-flow ticks so each click lands on time.
+    private static let selectionGenerator = UISelectionFeedbackGenerator()
+
+    static func prepareSelection() {
+        guard HapticStrength.current != .off else { return }
+        selectionGenerator.prepare()
+    }
+
+    /// One cover passing the center of the 3D flow: a selection click at
+    /// light strength, stepping up to impacts above that.
+    static func selectionTick() {
+        switch HapticStrength.current {
+        case .off: return
+        case .light:
+            selectionGenerator.selectionChanged()
+            selectionGenerator.prepare()
+        case .medium: UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .heavy: UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        }
+    }
+
+    /// Song-recognition success. The notification pattern is fixed by the
+    /// system, so only `.off` changes it (silence).
+    static func notificationSuccess() {
+        guard HapticStrength.current != .off else { return }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 }
 
@@ -452,7 +487,11 @@ struct IMusicPlayerPage: View {
         }
         // Warm the ripple pipeline once, so the first song change after
         // the page appears doesn't pay the Metal compile time mid-transition.
-        .task { _ = await RippleCoverTransitionRenderer.prepared() }
+        // Skipped while the ripple setting is off.
+        .task(id: settings.rippleCoverTransitionEnabled) {
+            guard settings.rippleCoverTransitionEnabled else { return }
+            _ = await RippleCoverTransitionRenderer.prepared()
+        }
         // Ripple cover transition lifecycle (eujinco ripple semantics):
         // commit the new cover after the reveal, remove the overlay
         // after the full ripple. Keyed on the transition id, so a new
@@ -672,16 +711,25 @@ struct IMusicPlayerPage: View {
         }
     }
 
-    /// Adopts a newly loaded cover. When a previous cover is on screen
-    /// and Metal is available, the new cover arrives through a ripple
-    /// transition instead of the plain crossfade: the transition starts
-    /// from the cover currently on screen and commits the new one after
-    /// the reveal. The transition follows the real image, never the
-    /// track id — this is only called once the new cover is actually in
-    /// hand, so the wave never runs ahead of the download (the old cover
-    /// stays put until then). Reduce Motion, a missing previous cover,
-    /// or unavailable Metal all fall back to the direct set.
+    /// Adopts a newly loaded cover. When the ripple setting is on, a
+    /// previous cover is on screen and Metal is available, the new cover
+    /// arrives through a ripple transition instead of the plain
+    /// crossfade: the transition starts from the cover currently on
+    /// screen and commits the new one after the reveal. The transition
+    /// follows the real image, never the track id — this is only called
+    /// once the new cover is actually in hand, so the wave never runs
+    /// ahead of the download (the old cover stays put until then). The
+    /// setting being off (the default), Reduce Motion, a missing
+    /// previous cover, or unavailable Metal all fall back to the direct
+    /// set — the pre-ripple crossfade. The background transition is
+    /// separate and unaffected.
     private func adoptRippleArtwork(_ image: PlatformImage, sourceKey: String?, trackID: Int) async {
+        guard settings.rippleCoverTransitionEnabled else {
+            setArtwork(image)
+            artworkSourceKey = sourceKey
+            artworkTrackID = trackID
+            return
+        }
         let rendererAvailable = await RippleCoverTransitionRenderer.prepared().isAvailable
         guard !Task.isCancelled else { return }
         guard !reduceMotion,

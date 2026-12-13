@@ -10,6 +10,11 @@ struct LibraryView: View {
     @Binding var showLogin: Bool
     @Environment(\.openDestination) private var openDestination
     @Environment(\.colorScheme) private var colorScheme
+    #if os(iOS)
+    /// False while a pushed 3D page owns the chrome positions: this
+    /// page's "音乐库" title must not draw under the pushed page's.
+    @Environment(\.landscapeCoverFlowChromeVisible) private var landscapeChromeVisible
+    #endif
     @EnvironmentObject private var account: AccountStore
     // The landscape 3D page only sends playback commands (its play button).
     private let player = PlayerService.shared
@@ -146,28 +151,12 @@ struct LibraryView: View {
                 EmptyView()
             }
         }
+        // No toolbar pill on the My page (iOS): the 一起听 / 听歌识曲 /
+        // 设置 icons live on Home and Search only. Hanging them here
+        // also leaked them over the landscape 3D flow (and flashed
+        // them during push/pop) whenever the system bar reappeared.
+        #if os(macOS)
         .toolbar {
-            #if os(iOS)
-            if account.provider == .netease {
-                ToolbarItem(placement: .primaryAction) {
-                    NavigationLink(value: Destination.listenTogether) {
-                        ListenTogetherIcon(height: 24)
-                    }
-                    .accessibilityLabel("一起听")
-                    .accessibilityHint("和朋友一起听歌")
-                }
-            }
-            if account.provider == .netease {
-                ToolbarItem(placement: .primaryAction) {
-                    NavigationLink(value: Destination.songRecognition) {
-                        Image(systemName: "waveform")
-                            .foregroundStyle(Theme.accent)
-                    }
-                    .accessibilityLabel("听歌识曲")
-                    .accessibilityHint("识别正在播放的歌曲")
-                }
-            }
-            #endif
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     showSettings = true
@@ -178,6 +167,7 @@ struct LibraryView: View {
                 .accessibilityLabel("设置")
             }
         }
+        #endif
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 SettingsView()
@@ -422,6 +412,8 @@ struct LibraryView: View {
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .opacity(landscapeChromeVisible ? 1 : 0)
+            .allowsHitTesting(landscapeChromeVisible)
             // Caption: the browsed playlist, just below the centre cover.
             VStack(spacing: 4) {
                 Text(browsed?.name ?? "")

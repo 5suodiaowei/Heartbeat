@@ -475,7 +475,7 @@ final class SongRecognitionStore: ObservableObject {
     /// background (e.g. listening in another app): a haptic, plus a banner
     /// with the song name when notifications are allowed.
     private func notifyRecognized(_ result: SongRecognitionResult) {
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        IMusicHaptics.notificationSuccess()
         let content = UNMutableNotificationContent()
         content.title = result.resolvedTrack.name
         content.body = result.resolvedTrack.artistNames

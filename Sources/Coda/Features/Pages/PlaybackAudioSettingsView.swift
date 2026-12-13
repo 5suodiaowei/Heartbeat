@@ -14,6 +14,30 @@ struct PlaybackAudioSettingsView: View {
     var body: some View {
         Form {
             Section {
+                Picker("音量控制", selection: $settings.volumeControlMode) {
+                    ForEach(PlaybackVolumeControlMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+
+                Picker("触感反馈", selection: $settings.hapticStrength) {
+                    ForEach(HapticStrength.allCases) { strength in
+                        Text(strength.title).tag(strength)
+                    }
+                }
+                .onChange(of: settings.hapticStrength) { _ in
+                    // Preview the new strength on the spot (silent when off).
+                    IMusicHaptics.lightImpact()
+                }
+                Text("播放按钮和封面滑动时的震动强度，关闭后完全不震。")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
+
+                Toggle("歌词逐字跳动", isOn: $settings.lyricsWordJumpEnabled)
+                Text("关闭后歌词将整句提亮。")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
+
                 Picker("无线网络播放音质", selection: qualityBinding(forCellular: false)) {
                     Label {
                         Text("总是最高")
@@ -52,16 +76,6 @@ struct PlaybackAudioSettingsView: View {
                     }
                 }
 
-                Picker("音量控制", selection: $settings.volumeControlMode) {
-                    ForEach(PlaybackVolumeControlMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-
-                Toggle("歌词逐字跳动", isOn: $settings.lyricsWordJumpEnabled)
-                Text("关闭后歌词将整句提亮。")
-                    .font(Theme.Typography.caption)
-                    .foregroundStyle(.secondary)
                 Toggle("允许与其他应用同时播放", isOn: $settings.allowMixWithOtherApps)
                 Text("开启后，打开其他应用的音频不会打断正在播放的歌曲。")
                     .font(Theme.Typography.caption)

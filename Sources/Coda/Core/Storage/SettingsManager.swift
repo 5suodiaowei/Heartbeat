@@ -153,6 +153,35 @@ enum LyricsAnnotation: String, CaseIterable, Identifiable {
     }
 }
 
+/// Haptic feedback strength for transport buttons and cover-flow ticks.
+/// `.light` is the historical feel, so it stays the default.
+enum HapticStrength: String, CaseIterable, Identifiable {
+    case off
+    case light
+    case medium
+    case heavy
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .off: return String(localized: "关闭")
+        case .light: return String(localized: "轻")
+        case .medium: return String(localized: "中")
+        case .heavy: return String(localized: "重")
+        }
+    }
+
+    static let defaultsKey = "settings.hapticStrength"
+
+    /// Read straight from `UserDefaults` so haptic call sites (some off
+    /// the main actor) always see the current choice.
+    static var current: HapticStrength {
+        UserDefaults.standard.string(forKey: defaultsKey)
+            .flatMap(HapticStrength.init(rawValue:)) ?? .light
+    }
+}
+
 @MainActor
 final class SettingsManager: ObservableObject {
     static let shared = SettingsManager()
@@ -174,6 +203,10 @@ final class SettingsManager: ObservableObject {
         static let flowingLightSaturation = "settings.flowingLightSaturation"
         /// Whether the cover shrinks while the song is paused.
         static let shrinksPausedArtwork = "settings.shrinksPausedArtwork"
+        /// Whether song changes ripple the cover (off = plain crossfade).
+        static let rippleCoverTransition = "settings.rippleCoverTransition"
+        /// Haptic feedback strength (off / light / medium / heavy).
+        static let hapticStrength = HapticStrength.defaultsKey
         /// When the player page keeps the screen awake.
         static let playerScreenAwakeMode = "settings.playerScreenAwakeMode"
         /// Whether the player page volume slider drives the system volume,
@@ -254,6 +287,19 @@ final class SettingsManager: ObservableObject {
     /// Whether the cover shrinks while the song is paused.
     @Published var shrinksPausedArtwork: Bool {
         didSet { UserDefaults.standard.set(shrinksPausedArtwork, forKey: Keys.shrinksPausedArtwork) }
+    }
+
+    /// Whether the cover ripples on song change. Off by default; off
+    /// restores the plain crossfade cover change (background transition
+    /// is unaffected either way).
+    @Published var rippleCoverTransitionEnabled: Bool {
+        didSet { UserDefaults.standard.set(rippleCoverTransitionEnabled, forKey: Keys.rippleCoverTransition) }
+    }
+
+    /// Strength of button / cover-flow haptics. Defaults to `.light`,
+    /// the feel the app has always had.
+    @Published var hapticStrength: HapticStrength {
+        didSet { UserDefaults.standard.set(hapticStrength.rawValue, forKey: Keys.hapticStrength) }
     }
 
     /// When the player page keeps the screen awake.
@@ -538,6 +584,8 @@ final class SettingsManager: ObservableObject {
         let storedFlowingLightSaturation = defaults.object(forKey: Keys.flowingLightSaturation) as? Double ?? 1.0
         flowingLightSaturation = min(max(storedFlowingLightSaturation, 0), 2.0)
         shrinksPausedArtwork = defaults.object(forKey: Keys.shrinksPausedArtwork) as? Bool ?? true
+        rippleCoverTransitionEnabled = defaults.object(forKey: Keys.rippleCoverTransition) as? Bool ?? false
+        hapticStrength = defaults.string(forKey: Keys.hapticStrength).flatMap(HapticStrength.init(rawValue:)) ?? .light
         playerScreenAwakeMode = defaults.string(forKey: Keys.playerScreenAwakeMode).flatMap(PlayerScreenAwakeMode.init(rawValue:)) ?? .lyrics
         volumeControlMode = defaults.string(forKey: Keys.volumeControlMode).flatMap(PlaybackVolumeControlMode.init(rawValue:)) ?? .system
         wifiAlwaysHighestAudioQuality = defaults.bool(forKey: Keys.highestQuality)

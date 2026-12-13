@@ -47,6 +47,11 @@ struct PlayerAppearanceSettingsView: View {
                     String(localized: "暂停时缩小封面"),
                     isOn: $settings.shrinksPausedArtwork
                 )
+
+                Toggle(
+                    String(localized: "封面水波纹过渡"),
+                    isOn: $settings.rippleCoverTransitionEnabled
+                )
             } header: {
                 Text("背景与封面", comment: "Player appearance background section")
             } footer: {
