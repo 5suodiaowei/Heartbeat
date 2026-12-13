@@ -233,6 +233,7 @@ private struct StandardHomeView: View {
     @ObservedObject private var albumPages = HomeViewModel.shared.albumPages
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accountMenuOpen) private var accountMenuOpen
     @EnvironmentObject private var account: AccountStore
     /// Observed so the "based on this song" list can follow track changes.
     @ObservedObject private var player = PlayerService.shared
@@ -362,7 +363,7 @@ private struct StandardHomeView: View {
         // way back to portrait. The preference below stays, for
         // iPad / Mac (`MainWindow`).
         .preference(key: LandscapeCoverFlowActiveKey.self, value: isLandscapePhone)
-        .toolbar(isLandscapePhone ? .hidden : .automatic, for: .tabBar)
+        .toolbar(isLandscapePhone || accountMenuOpen ? .hidden : .automatic, for: .tabBar)
         #endif
     }
 

@@ -772,6 +772,13 @@ public struct IOSMainWindow: View {
     /// tab bar) is open; the shell hides the mini player while it
     /// is, the way the system menu takes over the bottom chrome.
     @State private var accountMenuOpen = false
+    /// The system tab bar is minimized (scrolling down): reported
+    /// by the mini-player accessory, whose placement turns
+    /// `.inline` exactly then. Drives the avatar circle shrinking
+    /// to the collapsed tab circle's diameter. Kept across the
+    /// accessory hiding (menu open / landscape) — the last known
+    /// placement is still the bar's state when it returns.
+    @State private var tabBarMinimized = false
     /// Dummy query for the account placeholder tab's `.searchable`:
     /// iOS 27 only separates the search-role tab into its circle
     /// when the tab actually carries a search field (every working
@@ -1116,7 +1123,8 @@ public struct IOSMainWindow: View {
                 .modifier(MiniPlayerAccessoryModifier(
                     transitionNamespace: nowPlayingTransition,
                     colorScheme: resolvedColorScheme,
-                    isHidden: isLandscapePhone || accountMenuOpen
+                    isHidden: isLandscapePhone || accountMenuOpen,
+                    isMinimized: $tabBarMinimized
                 ))
             // The avatar circle floats level with the system tab
             // bar, separated from it like the search circle. The
@@ -1132,7 +1140,9 @@ public struct IOSMainWindow: View {
             // capsule + gap + circle spans the accessory's width.
             AccountAvatarChrome(isMenuOpen: $accountMenuOpen,
                                 trailingInset: 21, bottomInset: 21,
-                                buttonSize: 62)
+                                buttonSize: 62,
+                                isMinimized: tabBarMinimized,
+                                minimizedButtonSize: IOSMiniPlayerBar.minimizedChromeHeight)
                 .ignoresSafeArea(.container, edges: .bottom)
                 .opacity(isLandscapePhone ? 0 : 1)
                 .allowsHitTesting(!isLandscapePhone)
@@ -1351,7 +1361,15 @@ public struct IOSMainWindow: View {
     ) -> some View {
         NavigationStack(path: binding(for: tab)) {
             content().appDestinations()
+                // Account menu open: the system tab bar hides, so
+                // only the split cluster and menu sit at the
+                // bottom (the mini player already hides). The tab
+                // roots and pushed destinations apply the same
+                // from the environment below; this covers the
+                // stack root itself.
+                .modifier(AccountMenuTabBarHidden(isOpen: accountMenuOpen))
         }
+        .environment(\.accountMenuOpen, accountMenuOpen)
         .environment(\.currentTab, tab)
         .environment(\.tabReselectCount, tabReselectCounts[tab] ?? 0)
     }
@@ -1411,6 +1429,10 @@ private struct MiniPlayerAccessoryModifier: ViewModifier {
     /// orientation reading — never by a page reporting back (see
     /// `IOSMainWindow`).
     var isHidden = false
+    /// Written by the accessory content from its placement:
+    /// `.inline` while the tab bar is minimized. The shell
+    /// shrinks the avatar circle to match.
+    @Binding var isMinimized: Bool
 
     /// Always attached so the TabView keeps its identity: adding the
     /// accessory later would rebuild every tab on first playback.
@@ -1426,7 +1448,8 @@ private struct MiniPlayerAccessoryModifier: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.2, *) {
             content.tabViewBottomAccessory(isEnabled: !isHidden) {
-                IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace)
+                IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace,
+                                       isMinimized: $isMinimized)
                     .environment(\.colorScheme, colorScheme)
                     // Recreate the accessory when the flag flips, so a
                     // hide/show cycle cannot leave it laid out in the
@@ -1437,7 +1460,8 @@ private struct MiniPlayerAccessoryModifier: ViewModifier {
         } else {
             content.tabViewBottomAccessory {
                 if !isHidden {
-                    IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace)
+                    IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace,
+                                           isMinimized: $isMinimized)
                         .environment(\.colorScheme, colorScheme)
                 }
             }
@@ -1448,11 +1472,30 @@ private struct MiniPlayerAccessoryModifier: ViewModifier {
 @available(iOS 26.0, *)
 private struct IOSMiniPlayerAccessory: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let transitionNamespace: Namespace.ID
+    /// The tab bar is minimized, for the shell's avatar circle.
+    /// Placement is the one reliable signal: it flips to
+    /// `.inline` as the bar collapses and back to `.expanded`
+    /// as it returns, in step with the system animation.
+    @Binding var isMinimized: Bool
 
     var body: some View {
         IOSMiniPlayerBar(presentation: presentation)
             .nowPlayingTransitionSource(in: transitionNamespace)
+            .onAppear { reportPlacement() }
+            .onChange(of: placement) { _ in reportPlacement() }
+    }
+
+    private func reportPlacement() {
+        guard let placement else { return }
+        let minimized = placement == .inline
+        guard minimized != isMinimized else { return }
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15)
+                                   : .spring(response: 0.35,
+                                             dampingFraction: 0.85)) {
+            isMinimized = minimized
+        }
     }
 
     private var presentation: IOSMiniPlayerBar.Presentation {

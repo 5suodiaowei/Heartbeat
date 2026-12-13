@@ -35,6 +35,15 @@ struct AccountAvatarChrome: View {
     /// the system tab bar's height so the cluster covers the
     /// separated search-role circle exactly.
     var buttonSize: CGFloat = 56
+    /// The system tab bar is minimized (reported by the shell
+    /// from the mini-player accessory's placement): the closed
+    /// circle shrinks to `minimizedButtonSize`, the collapsed
+    /// tab circle's diameter, so collapsed circle, inline player
+    /// and avatar share one height. Opening the menu grows it
+    /// back to `buttonSize` with the split. Nil size (legacy
+    /// bar, which never minimizes) keeps the circle as-is.
+    var isMinimized = false
+    var minimizedButtonSize: CGFloat? = nil
 
     @EnvironmentObject private var account: AccountStore
     @Environment(\.openDestination) private var openDestination
@@ -64,7 +73,24 @@ struct AccountAvatarChrome: View {
     /// merge and separate instead of cross-fading.
     @Namespace private var glassNamespace
 
-    private var avatarSize: CGFloat { buttonSize - 10 }
+    /// Diameter of the cluster pieces right now: the minimized
+    /// size while the tab bar is collapsed and the menu is
+    /// closed, growing back to `buttonSize` as the menu opens
+    /// (the split pieces and capsule keep their full size).
+    private var clusterSize: CGFloat {
+        let resting = isMinimized ? (minimizedButtonSize ?? buttonSize)
+                                  : buttonSize
+        return lerp(resting, buttonSize, min(max(menuProgress, 0), 1))
+    }
+    /// Bottom inset for the cluster's current size, raised by
+    /// half the shrink so the circle stays centred on the
+    /// minimized row (the collapsed tab circle and the inline
+    /// player are centred on the expanded bar's centreline,
+    /// not bottom-aligned with it).
+    private var clusterBottomInset: CGFloat {
+        bottomInset + (buttonSize - clusterSize) / 2
+    }
+    private var avatarSize: CGFloat { clusterSize - 10 }
     private let menuGap: CGFloat = 10
     /// Gap between the split pieces once separated, and the width
     /// the avatar circle stretches to as the account capsule.
@@ -94,12 +120,19 @@ struct AccountAvatarChrome: View {
                 }
                 menu(width: geo.size.width)
                     .padding(.trailing, trailingInset)
-                    .padding(.bottom, bottomInset + buttonSize + menuGap)
+                    .padding(.bottom, clusterBottomInset + clusterSize + menuGap)
                 avatarCluster
                     .padding(.trailing, trailingInset)
-                    .padding(.bottom, bottomInset)
+                    .padding(.bottom, clusterBottomInset)
                     .opacity(keyboardVisible ? 0 : 1)
                     .allowsHitTesting(!keyboardVisible)
+                    // Shrink/grow with the system tab bar's own
+                    // minimize spring, so the circle tracks the
+                    // collapsed tab circle instead of snapping.
+                    .animation(reduceMotion ? .easeOut(duration: 0.15)
+                                            : .spring(response: 0.35,
+                                                      dampingFraction: 0.85),
+                               value: isMinimized)
             }
             // GeometryReader pins its child to the top-leading
             // corner and the ZStack shrink-wraps its content, so
@@ -209,7 +242,7 @@ struct AccountAvatarChrome: View {
         // Centre-to-centre distance from each circle to the closed
         // avatar circle in the laid-out row; offsetting by the
         // remainder of it stacks the pieces into one circle.
-        let step = buttonSize + splitGap
+        let step = clusterSize + splitGap
         return HStack(spacing: splitGap) {
             splitCircle(icon: "slider.vertical.3", label: "均衡器",
                         id: "equalizer") {
@@ -238,7 +271,7 @@ struct AccountAvatarChrome: View {
                 .foregroundStyle(.primary)
                 .scaleEffect(lerp(0.6, 1, fade(menuProgress, 0.35, 0.75)))
                 .opacity(fade(menuProgress, 0.35, 0.75))
-                .frame(width: buttonSize, height: buttonSize)
+                .frame(width: clusterSize, height: clusterSize)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -254,8 +287,8 @@ struct AccountAvatarChrome: View {
     /// into the account capsule (avatar, name, platform) as the
     /// cluster splits. Tapping it toggles the whole split + menu.
     private var avatarCapsule: some View {
-        let width = max(lerp(buttonSize, capsuleWidth, menuProgress),
-                        buttonSize)
+        let width = max(lerp(clusterSize, capsuleWidth, menuProgress),
+                        clusterSize)
         let textFade = fade(menuProgress, 0.45, 0.85)
         return Button {
             ButtonHaptics.tap()
@@ -269,7 +302,7 @@ struct AccountAvatarChrome: View {
             // closed — concentric with the system circle under it.
             ZStack(alignment: .leading) {
                 avatarView(url: currentDisplay.avatarURL, size: avatarSize)
-                    .padding(.leading, (buttonSize - avatarSize) / 2)
+                    .padding(.leading, (clusterSize - avatarSize) / 2)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(currentDisplay.name)
                         .font(.system(size: 15, weight: .semibold))
@@ -281,9 +314,9 @@ struct AccountAvatarChrome: View {
                         .lineLimit(1)
                 }
                 .opacity(textFade)
-                .offset(x: (buttonSize - avatarSize) / 2 + avatarSize + 10)
+                .offset(x: (clusterSize - avatarSize) / 2 + avatarSize + 10)
             }
-            .frame(width: width, height: buttonSize, alignment: .leading)
+            .frame(width: width, height: clusterSize, alignment: .leading)
             .clipped()
             .contentShape(Capsule())
         }
@@ -334,14 +367,14 @@ struct AccountAvatarChrome: View {
         // bounds are the capsule's (same width, height and corner
         // radius), shifted down over the cluster row.
         let morphWidth = max(lerp(capsuleWidth, menuWidth, p), 44)
-        let morphHeight = max(lerp(buttonSize, menuHeight, p), 44)
-        let cornerRadius = lerp(buttonSize / 2, 26, min(max(p, 0), 1))
+        let morphHeight = max(lerp(clusterSize, menuHeight, p), 44)
+        let cornerRadius = lerp(clusterSize / 2, 26, min(max(p, 0), 1))
         // At p = 0 the capsule-shaped card coincides with the
         // avatar capsule: the menu's resting bottom edge sits one
         // gap above the cluster, so shift down by the cluster
         // height plus that gap. The right edge needs no shift —
         // the morphing frame is trailing-aligned, like the capsule.
-        let buttonDrop = buttonSize + menuGap
+        let buttonDrop = clusterSize + menuGap
         return VStack(alignment: .leading, spacing: 0) {
             if manager.accounts.isEmpty {
                 Text("暂无已登录账户")

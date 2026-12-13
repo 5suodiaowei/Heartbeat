@@ -288,6 +288,7 @@ struct SearchView: View {
     @State private var searchPresented = false
     @Binding private var focusRequested: Bool
     @Environment(\.openDestination) private var openDestination
+    @Environment(\.accountMenuOpen) private var accountMenuOpen
     @State private var showSettings = false
     #if os(iOS)
     @State private var presentedListenTogetherInvitation: ListenTogetherClipboardInvitation?
@@ -451,7 +452,7 @@ struct SearchView: View {
             // it on the way back to portrait. The preference below
             // stays, for iPad / Mac (`MainWindow`).
             .preference(key: LandscapeCoverFlowActiveKey.self, value: isLandscapePhone)
-            .toolbar(isLandscapePhone ? .hidden : .automatic, for: .tabBar)
+            .toolbar(isLandscapePhone || accountMenuOpen ? .hidden : .automatic, for: .tabBar)
             #endif
     }
 

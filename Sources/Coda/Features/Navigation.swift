@@ -46,6 +46,15 @@ private struct TabReselectCountKey: EnvironmentKey {
     static let defaultValue = 0
 }
 
+/// The account split menu (avatar circle beside the tab bar) is
+/// open. Set by the shell that owns the menu; pages read it to
+/// hide the system tab bar while it is open, so only the split
+/// cluster and the menu sit at the bottom. False outside a tab
+/// window.
+private struct AccountMenuOpenKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     var popDestination: (() -> Void)? {
         get { self[PopDestinationKey.self] }
@@ -75,6 +84,11 @@ extension EnvironmentValues {
     var tabReselectCount: Int {
         get { self[TabReselectCountKey.self] }
         set { self[TabReselectCountKey.self] = newValue }
+    }
+
+    var accountMenuOpen: Bool {
+        get { self[AccountMenuOpenKey.self] }
+        set { self[AccountMenuOpenKey.self] = newValue }
     }
 }
 
@@ -193,9 +207,32 @@ extension Array where Element == Destination {
     }
 }
 
+/// Hides the system tab bar while the account split menu is
+/// open, so only the split cluster and the menu sit at the
+/// bottom. Applied only in the open state: the closed state
+/// must not force `.automatic` over a page's own tab-bar
+/// visibility (landscape pages hide it themselves).
+struct AccountMenuTabBarHidden: ViewModifier {
+    let isOpen: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if isOpen {
+            content.toolbar(.hidden, for: .tabBar)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
 /// Registers all shared navigation destinations on a stack.
 struct DestinationsModifier: ViewModifier {
     @Environment(\.compactWindowLayout) private var compactWindowLayout
+    @Environment(\.accountMenuOpen) private var accountMenuOpen
     @EnvironmentObject private var account: AccountStore
     #if os(iOS)
     @Environment(\.sceneScrollPage) private var scrollPage
@@ -213,6 +250,12 @@ struct DestinationsModifier: ViewModifier {
                 #endif
                 .playerContentInset()
                 .appNavigationBarBackground()
+                // The account menu takes over the bottom chrome:
+                // the system tab bar hides behind it on pushed
+                // pages too, not just the tab roots. Only applied
+                // while open, so landscape pages keep their own
+                // tab-bar visibility the rest of the time.
+                .modifier(AccountMenuTabBarHidden(isOpen: accountMenuOpen))
         }
     }
 
