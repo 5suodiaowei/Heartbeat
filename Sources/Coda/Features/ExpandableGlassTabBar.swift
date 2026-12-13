@@ -266,7 +266,10 @@ struct ExpandableBottomChrome: View {
                     withAnimation(barSpring) { selection = item.tab }
                 }
             } label: {
-                VStack(spacing: 3) {
+                // The label's layout height collapses with `minimize`,
+                // not just its opacity — otherwise the invisible label
+                // keeps pushing the icon above the shrunk circle's centre.
+                VStack(spacing: 3 * (1 - minimize)) {
                     if item.tab == .library {
                         LibraryTabIcon()
                     } else {
@@ -276,6 +279,8 @@ struct ExpandableBottomChrome: View {
                     }
                     Text(item.title)
                         .font(.system(size: 11, weight: .semibold))
+                        .frame(height: 13 * (1 - minimize))
+                        .clipped()
                         .opacity((1 - minimize) * (1 - stripOut))
                 }
                 .foregroundStyle(isSelected
