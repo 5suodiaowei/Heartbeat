@@ -788,6 +788,14 @@ public struct IOSMainWindow: View {
     /// 冷启动开屏封面墙：每次冷启动显示，点「音乐」后淡出；
     /// @State 随进程存活，从后台切回不重播。
     @State private var splashDismissed = false
+    /// 主界面延后挂载：以前三页+底栏+播放条在开屏后面和封面墙
+    /// 同一帧构建渲染、各自拉数据，开屏首帧就被抢主线程卡一下。
+    /// 现在开屏先单独出帧，动画稳定后（约 0.9 秒）再在开屏
+    /// 后面挂主界面；用户提前点「音乐」则立刻挂，不等。
+    @State private var mainInterfaceMounted = false
+    /// 已访问过的 tab（懒挂载）：没点过的页不构建、不拉数据，
+    /// 冷启动只建当前页；点过之后保持挂载，状态/滚动位置不丢。
+    @State private var visitedTabs: Set<IOSTab> = [.home]
     @State private var homePath: [Destination] = []
     @State private var searchPath: [Destination] = []
     @State private var libraryPath: [Destination] = []
@@ -831,7 +839,10 @@ public struct IOSMainWindow: View {
         // Tab switches tick here too, covering the iOS 26 system TabView
         // whose items are not Buttons (the GlassTabBar buttons tick
         // themselves and coalesce with this).
-        .onChange(of: selectedTab) { _ in IMusicHaptics.lightImpact() }
+        .onChange(of: selectedTab) { tab in
+            visitedTabs.insert(tab)
+            IMusicHaptics.lightImpact()
+        }
         .onChange(of: homePath) { notePathDepth($0, slot: 0) }
         .onChange(of: searchPath) { notePathDepth($0, slot: 1) }
         .onChange(of: libraryPath) { notePathDepth($0, slot: 2) }
@@ -845,7 +856,12 @@ public struct IOSMainWindow: View {
             .environment(\.openDestination, openDestination)
             .environment(\.switchTab, switchTab)
             .modifier(PlaybackLifecycle())
-            .task {
+            .task(priority: .utility) {
+                // 开屏头一秒不抢主线程：下载恢复/账号 bootstrap
+                // 都是后台活，晚 0.9 秒不影响进主页（主页数据
+                // 本来就异步加载）。主界面也在同一时刻挂载。
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                mainInterfaceMounted = true
                 await DownloadManager.shared.start()
                 await account.bootstrap()
                 if settings.autoCheckUpdates {
@@ -1015,7 +1031,12 @@ public struct IOSMainWindow: View {
 
     @ViewBuilder
     private var appContent: some View {
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        if !mainInterfaceMounted && !splashDismissed {
+            // 开屏未退、主界面未到挂载时机：只放同色背景
+            // （被开屏整屏盖住，看不见），不构建三页和底栏。
+            (resolvedColorScheme == .dark ? Color.black : Color.white)
+                .ignoresSafeArea()
+        } else if UIDevice.current.userInterfaceIdiom == .pad {
             if #available(iOS 26.0, *) {
                 NativeIPadRoot(path: $iPadPath)
             } else {
@@ -1173,10 +1194,15 @@ public struct IOSMainWindow: View {
         _ tab: IOSTab,
         @ViewBuilder _ content: () -> Content
     ) -> some View {
-        content()
-            .opacity(selectedTab == tab ? 1 : 0)
-            .allowsHitTesting(selectedTab == tab)
-            .zIndex(selectedTab == tab ? 1 : 0)
+        // 懒挂载：没访问过的 tab 不构建（冷启动少建两页、
+        // 少两页的数据加载和图片解码）；访问过后保持挂载，
+        // 切走再回来状态和滚动位置都在。
+        if visitedTabs.contains(tab) || selectedTab == tab {
+            content()
+                .opacity(selectedTab == tab ? 1 : 0)
+                .allowsHitTesting(selectedTab == tab)
+                .zIndex(selectedTab == tab ? 1 : 0)
+        }
     }
 
     private func binding(for tab: IOSTab) -> Binding<[Destination]> {

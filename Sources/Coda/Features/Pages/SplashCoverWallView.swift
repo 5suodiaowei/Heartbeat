@@ -288,7 +288,8 @@ private enum SplashCoverCache {
     private static func diskImage(for url: URL) -> PlatformImage? {
         let digest = Insecure.MD5.hash(data: Data(url.imageSourceURL.absoluteString.utf8))
         let key = digest.map { String(format: "%02x", $0) }.joined()
-        guard let data = try? Data(contentsOf: CodaPaths.imageCache.appendingPathComponent(key)),
+        guard let data = try? Data(contentsOf: CodaPaths.imageCache.appendingPathComponent(key),
+                                   options: .mappedIfSafe),
               let source = CGImageSourceCreateWithData(data as CFData, [
                   kCGImageSourceShouldCache: false,
               ] as CFDictionary) else { return nil }
@@ -296,7 +297,10 @@ private enum SplashCoverCache {
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: 400,
+            // 卡片实际显示约 96pt（@3x 约 288px），解到 300px
+            // 足够清晰；以前 400px 多解近一半像素、首帧纹理
+            // 上传也多近一半，冷启动那一下更明显。
+            kCGImageSourceThumbnailMaxPixelSize: 300,
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         else { return nil }
