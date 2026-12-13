@@ -9,9 +9,13 @@ import UIKit
 /// One progress value drives every frame, opacity, scale and the mid-morph
 /// blur, and the avatar is a single element throughout — no duplicate
 /// avatars or label ghosting mid-morph. No goo bubble, per the approved
-/// demo. Glass is the app's existing `FloatingGlassSurface` recipe
-/// (native `glassEffect` on iOS 26, the legacy material below it), the
-/// same surface the old tab bar used; the menu card uses it too.
+/// demo. Glass follows the source's structure: one
+/// `GlassEffectContainer` wrapping persistent segments (tab strip,
+/// split circles, account capsule), each segment interactive glass
+/// wrapping its own buttons, merging into one bar at rest and
+/// detaching liquidly when split. Older systems keep the previous
+/// whole-bar legacy underlay in the same layout; the menu card uses
+/// `FloatingGlassSurface` either way.
 ///
 /// Scrolling down shrinks the bar to the selected tab's round button and
 /// stretches the mini player into the row (the old iOS 26 system
@@ -32,6 +36,10 @@ struct ExpandableBottomChrome: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var manager = MusicAccountManager.shared
+    /// Identity space for the bar's glass segments inside their
+    /// `GlassEffectContainer`, so each segment morphs liquidly
+    /// between its frames instead of crossfading underlays.
+    @Namespace private var glassNamespace
 
     /// 0 = full tab bar, 1 = split into circles + account capsule.
     @State private var expansion: CGFloat = 0
@@ -281,56 +289,177 @@ struct ExpandableBottomChrome: View {
 
     // MARK: - Bar
 
+    /// True where native liquid glass exists. There the bar is built
+    /// the way the source builds it: one `GlassEffectContainer`
+    /// (spacing 6, the source's BAR_GLASS_SPACING) wrapping
+    /// persistent segments, each segment interactive glass wrapping
+    /// its own buttons — never an inert glass underlay under
+    /// separate controls, which cannot deform under the finger. At
+    /// rest the tab-strip segment and the avatar segment touch and
+    /// merge into one seamless bar; splitting shrinks the strip to
+    /// the 均衡器 circle while the 添加账户 circle grows out and
+    /// the account capsule detaches, the container's liquid neck
+    /// joining pieces that pass within spacing of each other.
+    /// Scroll-shrinking folds the strip into the round tab button
+    /// the same way. Only the glass layer changed: every frame,
+    /// position, spring and fade is the previous bar's. The
+    /// container wraps the same full-size coordinate space the
+    /// pieces were always positioned in (explicit frame, so the
+    /// container cannot collapse their layout — the failure that
+    /// scattered the first container attempt). Below iOS 26 the
+    /// previous whole-bar legacy underlay renders instead, in the
+    /// identical layout.
+    private var nativeGlass: Bool {
+        #if compiler(>=6.2) && os(iOS)
+        if #available(iOS 26.0, *) { return true }
+        #endif
+        return false
+    }
+
     private func bar(width: CGFloat, in size: CGSize) -> some View {
         let p = expansion
         let m = minimize
         let centerY = barCenterY(in: size)
         let profileX = horizontalInset + lerp(width - barHeight, (barHeight + barGap) * 2, p)
         let profileWidth = lerp(barHeight, width - (barHeight + barGap) * 2, p)
+        // Tab-strip segment: the tabs' span at rest, one circle when
+        // split or scroll-shrunk. Its right edge touches the avatar
+        // segment at rest, so the container merges them into the
+        // whole bar.
+        let stripWidth = lerp(width - barHeight, barHeight, max(p, m))
         return ZStack {
-            // Whole-bar glass: one seamless capsule at rest (and the
-            // scroll-shrunk circle). It crossfades with the split pieces
-            // under the mid-morph blur, so no seam ever shows.
-            glassPiece(Capsule())
-                .frame(width: lerp(width, barHeight, m), height: barHeight)
-                .position(x: horizontalInset + lerp(width, barHeight, m) / 2, y: centerY)
-                .opacity(1 - fade(p, 0.05, 0.45))
-            // Split pieces: two circles + the account capsule.
-            glassPiece(Circle())
-                .frame(width: barHeight, height: barHeight)
-                .position(x: horizontalInset + barHeight / 2, y: centerY)
-                .opacity(fade(p, 0.05, 0.45))
-            glassPiece(Circle())
-                .frame(width: barHeight, height: barHeight)
-                .position(x: horizontalInset + barHeight + barGap + barHeight / 2, y: centerY)
-                .opacity(fade(p, 0.05, 0.45))
-            glassPiece(Capsule())
-                .frame(width: profileWidth, height: barHeight)
-                .position(x: profileX + profileWidth / 2, y: centerY)
-                .opacity(fade(p, 0.05, 0.45))
+            if nativeGlass {
+                // One shared shadow under the segments (per-segment
+                // shadows would stack at the merged seam).
+                segmentShadow(x: horizontalInset, width: stripWidth, centerY: centerY)
+                segmentShadow(x: horizontalInset + barHeight + barGap,
+                              width: barHeight, centerY: centerY)
+                    .opacity(fade(p, 0.05, 0.45))
+                segmentShadow(x: profileX, width: profileWidth, centerY: centerY)
+                    .opacity(1 - m)
+            } else {
+                // Legacy whole-bar glass: one seamless capsule at
+                // rest (and the scroll-shrunk circle), crossfading
+                // with the split pieces under the mid-morph blur.
+                glassPiece(Capsule())
+                    .frame(width: lerp(width, barHeight, m), height: barHeight)
+                    .position(x: horizontalInset + lerp(width, barHeight, m) / 2, y: centerY)
+                    .opacity(1 - fade(p, 0.05, 0.45))
+                glassPiece(Circle())
+                    .frame(width: barHeight, height: barHeight)
+                    .position(x: horizontalInset + barHeight / 2, y: centerY)
+                    .opacity(fade(p, 0.05, 0.45))
+                glassPiece(Circle())
+                    .frame(width: barHeight, height: barHeight)
+                    .position(x: horizontalInset + barHeight + barGap + barHeight / 2, y: centerY)
+                    .opacity(fade(p, 0.05, 0.45))
+                glassPiece(Capsule())
+                    .frame(width: profileWidth, height: barHeight)
+                    .position(x: profileX + profileWidth / 2, y: centerY)
+                    .opacity(fade(p, 0.05, 0.45))
+            }
+
+            // The segments, in the bar's own full-size coordinate
+            // space. The selection pill stays outside the container:
+            // inside, the container would union it into the strip
+            // and the lens would vanish into the bar.
+            ZStack {
+                tabStripSegment(width: width, stripWidth: stripWidth, centerY: centerY)
+                addAccountSegment(centerY: centerY)
+                profileSegment(x: profileX, width: profileWidth, centerY: centerY)
+            }
+            .frame(width: size.width, height: size.height)
+            .compatGlassContainer(spacing: 6)
 
             selectionPill(width: width, centerY: centerY)
-            // Mid-morph blur only on the tab strip and circle icons.
-            // Blurring the whole bar smeared the avatar into a red
-            // halo ghost while it travelled; the avatar and glass
-            // stay crisp, single and un-duplicated throughout.
-            tabs(width: width, centerY: centerY)
-                .blur(radius: morphBlur * 0.35)
-            circleButtons(centerY: centerY)
-                .blur(radius: morphBlur * 0.35)
-            profileSegment(x: profileX, width: profileWidth, centerY: centerY)
         }
         .coordinateSpace(name: Self.barCoordinateSpace)
     }
 
     private static let barCoordinateSpace = "expandableTabBar"
 
+    /// Glass for one segment, wrapping its controls like the
+    /// source's segments: interactive, so presses land on the glass
+    /// and it deforms/refracts. Legacy systems get no segment glass
+    /// (the whole-bar underlay above carries them, unchanged).
+    private func segmentGlass<Content: View>(_ id: String,
+                                             @ViewBuilder content: @escaping () -> Content) -> some View {
+        Group {
+            if nativeGlass {
+                content()
+                    .modifier(FloatingGlassSurface(shape: Capsule(), interactive: true,
+                                                   shadow: false))
+                    .compatGlassID(id, in: glassNamespace)
+            } else {
+                content()
+            }
+        }
+    }
+
+    private func segmentShadow(x: CGFloat, width: CGFloat, centerY: CGFloat) -> some View {
+        Capsule()
+            .fill(Color.black.opacity(colorScheme == .dark ? 0.22 : 0.09))
+            .frame(width: width, height: barHeight)
+            .blur(radius: 12)
+            .offset(y: 4)
+            .position(x: x + width / 2, y: centerY)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    /// Tab strip + 均衡器 circle in one segment, as the source's
+    /// navigation segment holds both the strip and the collapsed
+    /// active icon. Content positions are segment-local; on screen
+    /// every tab sits exactly where it always did.
+    private func tabStripSegment(width: CGFloat, stripWidth: CGFloat,
+                                 centerY: CGFloat) -> some View {
+        segmentGlass("tabs") {
+            ZStack {
+                // Mid-morph blur only on the tab strip and circle
+                // icon. Blurring the whole bar smeared the avatar
+                // into a red halo ghost while it travelled; the
+                // avatar and glass stay crisp, single and
+                // un-duplicated throughout.
+                tabs(width: width)
+                    .blur(radius: morphBlur * 0.35)
+                circleButton(icon: "slider.vertical.3", label: "均衡器",
+                             shown: fade(expansion, 0.4, 0.7)) {
+                    collapse()
+                    showEqualizer = true
+                }
+                .blur(radius: morphBlur * 0.35)
+                .position(x: barHeight / 2, y: barHeight / 2)
+            }
+            .frame(width: stripWidth, height: barHeight)
+        }
+        .position(x: horizontalInset + stripWidth / 2, y: centerY)
+    }
+
+    /// 添加账户 circle: at rest it is scaled to nothing inside the
+    /// bar (the source hides its accessory glass the same way);
+    /// splitting grows it out of the strip's flank, liquidly
+    /// necking to its neighbours while they are within container
+    /// spacing, and it settles in its usual slot.
+    private func addAccountSegment(centerY: CGFloat) -> some View {
+        let grown = fade(expansion, 0, 0.5)
+        return segmentGlass("addAccount") {
+            circleButton(icon: "person.badge.plus", label: "添加账户",
+                         shown: fade(expansion, 0.4, 0.7)) {
+                collapse()
+                showAddAccount = true
+            }
+            .blur(radius: morphBlur * 0.35)
+            .frame(width: barHeight, height: barHeight)
+        }
+        .scaleEffect(nativeGlass ? lerp(0.01, 1, grown) : 1)
+        .opacity(nativeGlass ? fade(expansion, 0, 0.3) : 1)
+        .position(x: horizontalInset + barHeight + barGap + barHeight / 2,
+                  y: centerY)
+    }
+
     private func glassPiece<S: Shape>(_ shape: S) -> some View {
-        // Interactive, like every segment in the source
-        // (expandable-bottom-tabs sets `isInteractive` on each
-        // segment's glass): the whole bar, the split circles and the
-        // account capsule all deform/refract under the finger instead
-        // of sitting as inert material.
+        // Legacy underlay only (see `bar`): interactive, like every
+        // segment in the source.
         Color.clear
             .modifier(FloatingGlassSurface(shape: shape, interactive: true))
             .allowsHitTesting(false)
@@ -340,14 +469,15 @@ struct ExpandableBottomChrome: View {
         (width - barHeight) / 3
     }
 
+    /// Tab centre in the tab segment's local coordinates.
     private func tabCenterX(index: Int, width: CGFloat) -> CGFloat {
         let cell = tabCellWidth(width: width)
-        let rest = horizontalInset + cell * (CGFloat(index) + 0.5)
+        let rest = cell * (CGFloat(index) + 0.5)
         let item = IOSTab.barItems[index]
         // Shrunk: the selected tab slides into the round button; the
         // others fade out where they are.
         return item.tab == selection
-            ? lerp(rest, horizontalInset + barHeight / 2, minimize)
+            ? lerp(rest, barHeight / 2, minimize)
             : rest
     }
 
@@ -460,7 +590,7 @@ struct ExpandableBottomChrome: View {
             }
     }
 
-    private func tabs(width: CGFloat, centerY: CGFloat) -> some View {
+    private func tabs(width: CGFloat) -> some View {
         ForEach(Array(IOSTab.barItems.enumerated()), id: \.element.id) { index, item in
             let isSelected = selection == item.tab
             let stripOut = fade(expansion, 0, 0.35)
@@ -516,31 +646,12 @@ struct ExpandableBottomChrome: View {
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .scaleEffect(lerp(1, 0.55, stripOut))
             .opacity((1 - stripOut) * (isSelected ? 1 : 1 - minimize))
-            .position(x: tabCenterX(index: index, width: width), y: centerY)
+            .position(x: tabCenterX(index: index, width: width), y: barHeight / 2)
             .allowsHitTesting(expansion < 0.5 && (minimize < 0.5 || isSelected))
         }
     }
 
-    private func circleButtons(centerY: CGFloat) -> some View {
-        let shown = fade(expansion, 0.4, 0.7)
-        return Group {
-            circleButton(icon: "slider.vertical.3", label: "均衡器",
-                         centerX: horizontalInset + barHeight / 2, centerY: centerY,
-                         shown: shown) {
-                collapse()
-                showEqualizer = true
-            }
-            circleButton(icon: "person.badge.plus", label: "添加账户",
-                         centerX: horizontalInset + barHeight + barGap + barHeight / 2,
-                         centerY: centerY, shown: shown) {
-                collapse()
-                showAddAccount = true
-            }
-        }
-    }
-
-    private func circleButton(icon: String, label: String, centerX: CGFloat,
-                              centerY: CGFloat, shown: CGFloat,
+    private func circleButton(icon: String, label: String, shown: CGFloat,
                               action: @escaping () -> Void) -> some View {
         Button {
             ButtonHaptics.tap()
@@ -556,7 +667,6 @@ struct ExpandableBottomChrome: View {
         .accessibilityLabel(label)
         .scaleEffect(lerp(0.5, 1, shown))
         .opacity(shown)
-        .position(x: centerX, y: centerY)
         .allowsHitTesting(expansion > 0.5)
     }
 
@@ -565,6 +675,16 @@ struct ExpandableBottomChrome: View {
     private func profileSegment(x: CGFloat, width: CGFloat, centerY: CGFloat) -> some View {
         let p = expansion
         let textShown = fade(p, 0.65, 0.9)
+        return segmentGlass("profile") {
+            profileButton(width: width, textShown: textShown)
+        }
+        .opacity(1 - minimize)
+        .position(x: x + width / 2, y: centerY)
+        .allowsHitTesting(minimize < 0.5)
+    }
+
+    private func profileButton(width: CGFloat, textShown: CGFloat) -> some View {
+        let p = expansion
         return Button {
             ButtonHaptics.tap()
             if isExpanded { collapse() } else { expand() }
@@ -591,9 +711,6 @@ struct ExpandableBottomChrome: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(isExpanded ? "收起账户菜单" : "账户菜单")
-        .opacity(1 - minimize)
-        .position(x: x + width / 2, y: centerY)
-        .allowsHitTesting(minimize < 0.5)
     }
 
     private func avatarView(url: URL?, name: String, size: CGFloat, guest: Bool) -> some View {
@@ -906,7 +1023,7 @@ private struct SelectionPill: View, Animatable {
         // the bar and icons under it and deforms under the finger,
         // like the source's segments.
         Color.clear
-            .compatGlass(interactive: true,
+            .compatGlass(interactive: true, clear: true,
                          in: Capsule(style: .continuous))
             .frame(width: lerp(restWidth, barHeight - 8, minimize),
                    height: lerp((barHeight - 8) * heightScale * (1 + 0.22 * lift),
