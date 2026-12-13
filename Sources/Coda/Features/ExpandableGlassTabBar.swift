@@ -118,18 +118,12 @@ struct ExpandableBottomChrome: View {
     /// quicker, bouncier spring; the trailing edge follows slower, which
     /// is what stretches the capsule mid-flight.
     private var pillLeadSpring: Animation {
-        // Frame-by-frame against the system bar: on a tap the front
-        // edge shoots toward the target first, stretching the capsule
-        // across both tabs within ~0.15s, with a slight overshoot.
         reduceMotion ? .easeOut(duration: 0.15)
-                     : .spring(response: 0.26, dampingFraction: 0.68)
+                     : .spring(response: 0.32, dampingFraction: 0.74)
     }
     private var pillTrailSpring: Animation {
-        // The tail follows noticeably later and contracts into place;
-        // the whole travel reads as ~0.35s. The wider lead/trail gap
-        // is what makes the mid-flight stretch obvious.
         reduceMotion ? .easeOut(duration: 0.15)
-                     : .spring(response: 0.55, dampingFraction: 0.80)
+                     : .spring(response: 0.50, dampingFraction: 0.82)
     }
 
     init(selection: Binding<IOSTab>,
@@ -358,9 +352,8 @@ struct ExpandableBottomChrome: View {
                       barHeight: barHeight, horizontalInset: horizontalInset,
                       minimize: minimize, centerY: centerY, lift: pillDragLift,
                       opacity: 1 - fade(expansion, 0, 0.35),
-                      isDark: colorScheme == .dark,
-                      fill: colorScheme == .dark ? Color.white.opacity(0.22)
-                                                  : Color.black.opacity(0.15))
+                      fill: colorScheme == .dark ? Color.white.opacity(0.14)
+                                                  : Color.black.opacity(0.09))
     }
 
     /// Slides the pill to `tab`: the edge in the direction of travel
@@ -440,8 +433,8 @@ struct ExpandableBottomChrome: View {
                 // Front edge quick, back edge trailing hard: the span
                 // stretches liquidly with finger speed and relaxes
                 // back to one cell when the finger pauses.
-                let lead = Animation.spring(response: 0.13, dampingFraction: 0.80)
-                let trail = Animation.spring(response: 0.58, dampingFraction: 0.72)
+                let lead = Animation.spring(response: 0.16, dampingFraction: 0.82)
+                let trail = Animation.spring(response: 0.46, dampingFraction: 0.74)
                 withAnimation(movingRight ? trail : lead) {
                     pillLeading = centre - 0.5
                 }
@@ -888,7 +881,6 @@ private struct SelectionPill: View, Animatable {
     var centerY: CGFloat
     var lift: CGFloat
     var opacity: CGFloat
-    var isDark: Bool
     var fill: Color
 
     var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
@@ -905,42 +897,17 @@ private struct SelectionPill: View, Animatable {
         let restCenterX = horizontalInset + cellWidth * (leading + trailing) / 2
         // Scrubbing, the capsule swells past its cell like the system
         // tab bar's drag: taller and a little wider, glass lifted.
-        // At rest it nearly fills the bar height, as the system's
-        // does; stretched across two tabs it squeezes flatter.
-        let restWidth = max(cellWidth * span - 4 + 12 * lift, 0)
-        let heightScale = min(max(CGFloat(pow(Double(1 / span), 0.5)), 0.78), 1.12)
-        let width = lerp(restWidth, barHeight - 4, minimize)
-        let height = lerp((barHeight - 4) * heightScale * (1 + 0.22 * lift),
-                          barHeight - 4, minimize)
-        ZStack {
-            Capsule(style: .continuous)
-                .fill(fill)
-            // Lens rim: a bright top edge fading down the sides, the
-            // closest a flat capsule gets to the system pill's
-            // liquid-glass refraction edge.
-            Capsule(style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [Color.white.opacity(isDark ? 0.45 : 0.65),
-                                 Color.white.opacity(isDark ? 0.08 : 0.15),
-                                 Color.black.opacity(isDark ? 0.18 : 0.06)],
-                        startPoint: .top, endPoint: .bottom),
-                    lineWidth: 1)
-            // Top sheen inside the rim.
-            Capsule(style: .continuous)
-                .fill(Color.white.opacity(isDark ? 0.10 : 0.22))
-                .frame(height: height * 0.42)
-                .offset(y: -height * 0.26)
-                .blur(radius: 2)
-        }
-        .frame(width: width, height: height)
-        .clipShape(Capsule(style: .continuous))
-        .shadow(color: Color.black.opacity(0.18 + 0.14 * lift),
-                radius: 6 + 8 * lift, y: 2 + 3 * lift)
-        .position(x: lerp(restCenterX, horizontalInset + barHeight / 2, minimize),
-                  y: centerY)
-        .opacity(opacity)
-        .allowsHitTesting(false)
+        let restWidth = max(cellWidth * span - 8 + 10 * lift, 0)
+        let heightScale = min(max(CGFloat(pow(Double(1 / span), 0.35)), 0.86), 1.08)
+        Capsule(style: .continuous)
+            .fill(fill)
+            .frame(width: lerp(restWidth, barHeight - 8, minimize),
+                   height: lerp((barHeight - 8) * heightScale * (1 + 0.22 * lift),
+                                barHeight - 8, minimize))
+            .position(x: lerp(restCenterX, horizontalInset + barHeight / 2, minimize),
+                      y: centerY)
+            .opacity(opacity)
+            .allowsHitTesting(false)
     }
 
     private func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
@@ -992,32 +959,9 @@ private struct TabLabel: View, Animatable {
                 .opacity((1 - minimize) * (1 - stripOut))
         }
         .foregroundStyle(tint)
-        // Lens approximation: the system pill refracts what it covers,
-        // magnifying icon and label as its centre passes over them.
-        // A custom bar cannot refract, so scale by coverage instead —
-        // a little at rest on the selected tab, more while the
-        // capsule is stretched in travel or lifted under the finger,
-        // wider than tall the way the lens smears horizontally. The
-        // slight pull toward the pill centre fakes the refraction
-        // shift at the capsule's edges.
-        .scaleEffect(x: 1 + magnification, y: 1 + magnification * 0.62)
-        .offset(x: lensPull)
-    }
-
-    private var magnification: CGFloat {
-        let t = coverage
-        let eased = t * t * (3 - 2 * t)
-        let span = max(pillTrailing - pillLeading, 0)
-        let travelling = min(max(span - 1, 0), 1)
-        return eased * (0.08 + 0.16 * travelling + 0.14 * lift)
-            * (1 - minimize) * (1 - stripOut)
-    }
-
-    private var lensPull: CGFloat {
-        let pillCentre = (pillLeading + pillTrailing) / 2
-        let cellCentre = CGFloat(index) + 0.5
-        let delta = min(max(pillCentre - cellCentre, -1), 1)
-        return delta * coverage * 3 * (1 - minimize) * (1 - stripOut)
+        // Under the lifted scrubbing capsule the icon swells a touch,
+        // like the system tab bar.
+        .scaleEffect(1 + 0.12 * lift * coverage)
     }
 
     private var tint: Color {
