@@ -788,6 +788,10 @@ public struct IOSMainWindow: View {
     /// 冷启动开屏封面墙：每次冷启动显示，点「音乐」后淡出；
     /// @State 随进程存活，从后台切回不重播。
     @State private var splashDismissed = false
+    /// 主界面延后挂载：冷启动先只出开屏（快照首帧），三页+底栏
+    /// 不与开屏同帧构建抢主线程。点「音乐」立刻挂载；一直停在
+    /// 开屏则 2.5 秒后在开屏后面挂好，进主页不用等。
+    @State private var mainMounted = false
     @State private var homePath: [Destination] = []
     @State private var searchPath: [Destination] = []
     @State private var libraryPath: [Destination] = []
@@ -803,7 +807,19 @@ public struct IOSMainWindow: View {
     public init() {}
 
     public var body: some View {
-        presentationRoot
+        Group {
+            if mainMounted {
+                presentationRoot
+            } else {
+                // 开屏整屏盖住，这里只放同色背景，不白屏。
+                (resolvedColorScheme == .dark ? Color.black : Color.white)
+                    .ignoresSafeArea()
+            }
+        }
+        .task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            mainMounted = true
+        }
             .environment(\.nowPlayingTransitionNamespace, nowPlayingTransition)
             .modifier(OfflinePlaybackAlert(player: player, onDownloads: { openDestination(.downloaded) }, enabled: !player.showNowPlaying))
             .modifier(MeteredDownloadAlert(enabled: !player.showNowPlaying))
@@ -871,6 +887,7 @@ public struct IOSMainWindow: View {
             .overlay {
                 if !splashDismissed {
                     SplashCoverWallView {
+                        mainMounted = true
                         withAnimation(.easeOut(duration: 0.35)) { splashDismissed = true }
                     }
                     .environmentObject(account)

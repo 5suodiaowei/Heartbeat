@@ -19,6 +19,7 @@
 import CryptoKit
 import ImageIO
 import SwiftUI
+import UIKit
 
 /// 冷启动开屏页。每次冷启动显示（由 IOSMainWindow 的 @State 控制，
 /// 从后台切回不重播）；不自动跳转、不任意点跳转，只有按钮能走：
@@ -35,15 +36,34 @@ struct SplashCoverWallView: View {
     /// 墙上只放图片已经就绪的封面（URL + 已解码图片成对保存）。
     /// 没加载完的封面绝不上墙，漂移进屏幕的格子不会先白着再出图。
     @State private var readyCovers: [SplashReadyCover]
+    /// 上次生成的封面墙快照：冷启动第一帧直接显示它（只解一张图），
+    /// 真墙在后台解码好后无缝接管漂移。没快照时为 nil，走旧的
+    /// 同步种子路径（首次安装/主题或登录态变了/尺寸对不上）。
+    @State private var snapshot: PlatformImage?
+    /// 真墙是否已接管（快照路径下接管前 readyCovers 为空）。
+    @State private var wallReady: Bool
     @State private var showLoginList = false
     @State private var loginProvider: MusicProvider?
 
     init(onEnter: @escaping () -> Void) {
         self.onEnter = onEnter
-        // 同步种子：上次缓存的封面 URL + 已落盘的图片，第一帧直接显示。
-        // 以前 coverURLs 从空数组起步、靠 .task 异步填充，图片又要等
-        // ImageCache 异步读盘/网络，冷启动先白屏几秒。
-        _readyCovers = State(initialValue: SplashCoverCache.seed)
+        // 快照优先：第一帧只同步解一张整墙快照图（几十毫秒内），
+        // 不再同步解 60 张封面堵首帧；真墙后台解码好再接管，
+        // 快照就是真墙 t=0 的样子，接管不跳不闪。快照与当前
+        // 封面集合/主题/登录态/屏幕尺寸任一对不上就不用，
+        // 回退同步种子（上次缓存封面第一帧直接显示），
+        // 并在后台重新生成快照供下次冷启动。
+        let loggedIn = AccountStore.shared.hasAuthCookie
+            || !MusicAccountManager.shared.accounts.isEmpty
+        if let image = SplashSnapshot.load(loggedIn: loggedIn) {
+            _snapshot = State(initialValue: image)
+            _readyCovers = State(initialValue: [])
+            _wallReady = State(initialValue: false)
+        } else {
+            _snapshot = State(initialValue: nil)
+            _readyCovers = State(initialValue: SplashCoverCache.seed)
+            _wallReady = State(initialValue: true)
+        }
     }
 
     /// 冷启动第一帧 profile 还没加载（bootstrap 异步），isLoggedIn 会误判；
@@ -62,10 +82,30 @@ struct SplashCoverWallView: View {
                 // 封面墙铺满整个屏幕、延伸到标题和按钮后面，
                 // 不做底部模糊渐变淡出带；动画页没有 App 图标
                 // （图标只在系统静态启动图上）。
-                SplashCoverWall(covers: readyCovers, colorScheme: colorScheme)
-                    // 高度留 15% 余量盖住安全区，封面一直铺到屏幕上下边缘。
-                    .frame(width: geo.size.width, height: geo.size.height * 1.15)
-                    .ignoresSafeArea()
+                // 快照接管前显示快照图（与真墙 t=0 排版一致），
+                // 真墙解码好后淡入接管、快照撤下。
+                // 墙/快照按整屏尺寸排版（快照就是按整屏渲染的），
+                // 中心对齐屏幕中心：geo 中心是安全区中心，比屏幕
+                // 中心低 (上边距-下边距)/2，偏移补回来，接管不跳。
+                let screen = UIScreen.main.bounds.size
+                let centerOffsetY = -(geo.safeAreaInsets.top
+                                      - geo.safeAreaInsets.bottom) / 2
+                if let snapshot {
+                    Image(platformImage: snapshot)
+                        .resizable()
+                        .frame(width: screen.width, height: screen.height)
+                        .clipped()
+                        .offset(y: centerOffsetY)
+                        .ignoresSafeArea()
+                }
+                if wallReady {
+                    SplashCoverWall(covers: readyCovers, colorScheme: colorScheme)
+                        // 高度留 15% 余量盖住安全区，封面一直铺到屏幕上下边缘。
+                        .frame(width: screen.width, height: screen.height * 1.15)
+                        .offset(y: centerOffsetY)
+                        .ignoresSafeArea()
+                        .transition(.opacity)
+                }
                 // 不罩雾层：之前 background 28% 均匀罩在墙上，
                 // 浅色模式就是一层白雾，封面泛白不清晰。标题靠
                 // 自身阴影保证可读，封面恢复原图清晰度/饱和度。
@@ -90,6 +130,7 @@ struct SplashCoverWallView: View {
                        alignment: .bottom)
             }
         }
+        .task { await takeoverWallIfNeeded() }
         .task(id: isLoggedIn) { scheduleCoverRefresh() }
         .sheet(isPresented: $showLoginList) {
             loginList
@@ -145,6 +186,34 @@ struct SplashCoverWallView: View {
     /// 冷启动备缓存，赶在开屏动画头一秒里拉网络+预热解码，
     /// 只会和动画抢 CPU 把首帧拖卡。脱离视图生命周期跑，
     /// 用户提前点「音乐」进主页也不会把这次刷新取消掉。
+    /// 快照路径：后台解码种子封面，解好后真墙淡入接管漂移。
+    /// 真墙从 t=0 起步、快照就是 t=0 的排版，接管不跳；
+    /// 种子解不出一张（缓存被清）就一直显示快照，不换占位墙。
+    /// 无快照路径：真墙已在显示，延后生成快照供下次冷启动
+    /// （延后避开开屏头几秒，生成要占一小下主线程渲染）。
+    private func takeoverWallIfNeeded() async {
+        if snapshot != nil {
+            guard !wallReady else { return }
+            let loggedIn = isLoggedIn
+            let seed = await Task.detached(priority: .userInitiated) {
+                SplashCoverCache.makeSeed(loggedIn: loggedIn)
+            }.value
+            guard !seed.isEmpty, !wallReady else { return }
+            readyCovers = seed
+            withAnimation(.easeOut(duration: 0.18)) { wallReady = true }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            snapshot = nil
+        } else if !readyCovers.isEmpty {
+            let covers = readyCovers
+            let loggedIn = isLoggedIn
+            Task.detached(priority: .utility) {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                await SplashSnapshot.generateIfStale(covers: covers,
+                                                     loggedIn: loggedIn)
+            }
+        }
+    }
+
     private static var coverRefreshScheduled = false
     private func scheduleCoverRefresh() {
         guard !Self.coverRefreshScheduled else { return }
@@ -184,6 +253,10 @@ struct SplashCoverWallView: View {
         // 下次冷启动种子直接用新的；种子为空时本次全程占位墙，
         // 同样不中途换成真封面。
         await ImageCache.shared.prefetch(urls: Array(fetched.prefix(poolTarget)))
+        // 封面刷新后重新生成快照：最近播放变了，下次冷启动
+        // 第一帧就是新封面的墙，和「新封面下次打开生效」一致，
+        // 不是永远同一张。封面集合没变时直接跳过、不重渲。
+        await SplashSnapshot.regenerateAfterRefresh(loggedIn: loggedIn)
     }
 
     /// 封面池目标张数（iPhone 一屏墙格约 45 个，60 张足够不重复）。
@@ -235,49 +308,56 @@ private enum SplashCoverCache {
         UserDefaults.standard.set(urls.prefix(60).map(\.absoluteString), forKey: key)
     }
 
-    /// 冷启动同步种子：进程内只算一次（视图 struct 会被反复重建，
-    /// 不能每次 init 都读盘）。优先当前登录态对应的缓存，空了用另一份，
-    /// 保证只要以前拉到过封面，第一帧墙上就有真封面。
+    /// 种子封面 URL 顺序：当前登录态的缓存排前面、另一份补后面，
+    /// 合并去重取 60。快照的封面集合必须与这里完全一致，
+    /// 接管时排版才不跳；快照有效性也按这份名单的哈希校验。
+    static func seedURLs(loggedIn: Bool) -> [URL] {
+        var seen = Set<String>()
+        return Array((urls(forKey: loggedIn ? recentKey : hotKey)
+            + urls(forKey: loggedIn ? hotKey : recentKey))
+            .filter { seen.insert($0.absoluteString).inserted }
+            .prefix(60))
+    }
+
+    /// 冷启动同步种子（无快照时的回退路径）：进程内只算一次。
     @MainActor
     static let seed: [SplashReadyCover] = {
         let loggedIn = AccountStore.shared.hasAuthCookie
             || !MusicAccountManager.shared.accounts.isEmpty
-        // 两份缓存合并去重（当前登录态的排前面），种子池同样
-        // 扩到 60 张，第一帧就尽量不重复。
-        var seen = Set<String>()
-        let urls = (SplashCoverCache.urls(forKey: loggedIn ? recentKey : hotKey)
-            + SplashCoverCache.urls(forKey: loggedIn ? hotKey : recentKey))
-            .filter { seen.insert($0.absoluteString).inserted }
-        // 只保留图片同步可用的封面；读不到图片的 URL 不上墙，
-        // 免得格子先空着、异步加载回来才出图。
-        // 60 张读盘+解码必须并行：以前在主线程一张张串行解，
-        // 冷启动第一帧被堵几百毫秒，开屏动画一上来就卡一下。
-        // 并行解完仍是同步种子，第一帧整墙齐全、不白格、
-        // 之后也不换排版，只是把等待压到几分之一。
-        let candidates = Array(urls.prefix(60))
+        return makeSeed(loggedIn: loggedIn)
+    }()
+
+    /// 解码种子封面（只保留图片同步可用的，读不到的不上墙）。
+    /// 快照路径在后台线程跑它，不堵首帧；回退路径同步跑。
+    /// 60 张读盘+解码并行：串行解会堵主线程几百毫秒。
+    nonisolated static func makeSeed(loggedIn: Bool) -> [SplashReadyCover] {
+        decodeCovers(urls: seedURLs(loggedIn: loggedIn))
+    }
+
+    nonisolated static func decodeCovers(urls: [URL]) -> [SplashReadyCover] {
         final class DecodedBox {
             var covers: [SplashReadyCover?]
             let lock = NSLock()
             init(count: Int) { covers = Array(repeating: nil, count: count) }
         }
-        let box = DecodedBox(count: candidates.count)
-        DispatchQueue.concurrentPerform(iterations: candidates.count) { index in
-            let url = candidates[index]
+        let box = DecodedBox(count: urls.count)
+        DispatchQueue.concurrentPerform(iterations: urls.count) { index in
+            let url = urls[index]
             guard let image = ImageCache.shared.cachedImage(for: url) ?? diskImage(for: url)
             else { return }
             box.lock.lock()
             box.covers[index] = SplashReadyCover(url: url, image: image)
             box.lock.unlock()
         }
-        let seed = box.covers.compactMap { $0 }
+        let covers = box.covers.compactMap { $0 }
         // 种子图登记进 ImageCache 内存缓存：不登记的话，随后的
         // 预热会以为这 60 张都没缓存、再从磁盘重解一遍，
         // 和开屏动画抢 CPU，又卡一下。
-        for cover in seed {
+        for cover in covers {
             ImageCache.shared.registerDecodedImage(cover.image, for: cover.url)
         }
-        return seed
-    }()
+        return covers
+    }
 
     /// 同步直读 ImageCache 的磁盘文件（文件名是 URL 的 MD5，与
     /// ImageCache.cacheKey 一致）。必须在这里就把像素解码完：
@@ -285,7 +365,7 @@ private enum SplashCoverCache {
     /// 格子漂移进屏幕的那一帧就是白的、下一帧才出图。
     /// 用 ImageIO 缩略图接口立即解码并压到 400px 内（与
     /// ImageCache.decode 同一做法）。
-    private static func diskImage(for url: URL) -> PlatformImage? {
+    nonisolated private static func diskImage(for url: URL) -> PlatformImage? {
         let digest = Insecure.MD5.hash(data: Data(url.imageSourceURL.absoluteString.utf8))
         let key = digest.map { String(format: "%02x", $0) }.joined()
         guard let data = try? Data(contentsOf: CodaPaths.imageCache.appendingPathComponent(key),
@@ -308,6 +388,167 @@ private enum SplashCoverCache {
     }
 }
 
+
+/// 封面墙快照：整墙在 t=0 的样子渲染成一张 JPEG 缓存到磁盘。
+/// 冷启动第一帧只解这一张图就出帧，不再同步解 60 张封面；
+/// 真墙后台解码好后接管漂移。封面刷新后按新封面名单重新
+/// 生成（名单哈希变了才重渲），下次冷启动就是新墙，
+/// 和「新封面下次打开生效」同一规则，不是固定一张。
+private enum SplashSnapshot {
+    private static var fileURL: URL {
+        CodaPaths.applicationSupport.appendingPathComponent("splash-wall-snapshot.jpg")
+    }
+    private static let hashKey = "splash.snapshotCoverHash"
+    private static let metaKey = "splash.snapshotMeta"
+
+    /// 当前生效的深浅：设置主题优先，跟随系统时看系统外观，
+    /// 与 IOSMainWindow 给开屏挂的 preferredColorScheme 一致。
+    @MainActor
+    static func resolvedScheme() -> ColorScheme {
+        SettingsManager.shared.appearance.preferredColorScheme
+            ?? (UITraitCollection.current.userInterfaceStyle == .dark ? .dark : .light)
+    }
+
+    private static func coverHash(loggedIn: Bool) -> String {
+        let joined = SplashCoverCache.seedURLs(loggedIn: loggedIn)
+            .map(\.absoluteString).joined(separator: "\n")
+        return Insecure.MD5.hash(data: Data(joined.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func meta(loggedIn: Bool, scheme: ColorScheme,
+                             size: CGSize) -> String {
+        "\(loggedIn)-\(scheme == .dark ? "dark" : "light")-\(Int(size.width))x\(Int(size.height))"
+    }
+
+    /// 同步加载快照：封面名单/登录态/主题/屏幕尺寸任一对不上
+    /// 就不用（回退同步种子并在后台重生成）。只解一张图，
+    /// ImageIO 立即解码，第一帧直接能画。
+    /// 进程内缓存：视图 struct 会被反复重建、init 反复跑，
+    /// 快照只解一次，不能每次重建都解一张整屏图。
+    @MainActor private static var cachedLoad: (key: String, image: PlatformImage?)?
+
+    @MainActor
+    static func load(loggedIn: Bool) -> PlatformImage? {
+        let size = UIScreen.main.bounds.size
+        let defaults = UserDefaults.standard
+        let cacheKey = "\(coverHash(loggedIn: loggedIn))|"
+            + meta(loggedIn: loggedIn, scheme: resolvedScheme(), size: size)
+        if let cachedLoad, cachedLoad.key == cacheKey {
+            return cachedLoad.image
+        }
+        let image = decodeSnapshot(loggedIn: loggedIn, size: size)
+        cachedLoad = (cacheKey, image)
+        return image
+    }
+
+    @MainActor
+    private static func decodeSnapshot(loggedIn: Bool,
+                                       size: CGSize) -> PlatformImage? {
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: hashKey) == coverHash(loggedIn: loggedIn),
+              defaults.string(forKey: metaKey)
+                == meta(loggedIn: loggedIn, scheme: resolvedScheme(), size: size),
+              let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe),
+              let source = CGImageSourceCreateWithData(data as CFData, [
+                  kCGImageSourceShouldCache: false,
+              ] as CFDictionary) else { return nil }
+        let scale = UIScreen.main.scale
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(size.width, size.height) * scale,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(
+            source, 0, options as CFDictionary) else { return nil }
+        return PlatformImage(cgImage: image, scale: scale, orientation: .up)
+    }
+
+    /// 封面名单没变、快照还有效就不重渲（每次冷启动刷新都会
+    /// 走到这里，名单不变时零成本）。covers 必须是 seedURLs
+    /// 全名单解码的结果，少一张都会让接管排版对不上，不生成。
+    static func generateIfStale(covers: [SplashReadyCover], loggedIn: Bool) async {
+        let urls = SplashCoverCache.seedURLs(loggedIn: loggedIn)
+        guard !urls.isEmpty, covers.count == urls.count,
+              covers.map(\.url) == urls else { return }
+        await renderAndStore(covers: covers, loggedIn: loggedIn)
+    }
+
+    /// 刷新后重生成：按新名单把封面全部取到（走 ImageCache，
+    /// 与预热共用在途请求），全到齐才渲染存盘；取不齐就跳过，
+    /// 下次刷新再试，旧快照哈希对不上会自动失效走回退路径。
+    static func regenerateAfterRefresh(loggedIn: Bool) async {
+        let urls = SplashCoverCache.seedURLs(loggedIn: loggedIn)
+        guard !urls.isEmpty else { return }
+        let hash = coverHash(loggedIn: loggedIn)
+        let size = await MainActor.run { UIScreen.main.bounds.size }
+        let scheme = await resolvedScheme()
+        let defaults = UserDefaults.standard
+        if defaults.string(forKey: hashKey) == hash,
+           defaults.string(forKey: metaKey)
+            == meta(loggedIn: loggedIn, scheme: scheme, size: size),
+           FileManager.default.fileExists(atPath: fileURL.path) {
+            return
+        }
+        var images: [URL: PlatformImage] = [:]
+        await withTaskGroup(of: (URL, PlatformImage?).self) { group in
+            for url in urls {
+                group.addTask { (url, await ImageCache.shared.image(for: url)) }
+            }
+            for await (url, image) in group {
+                if let image { images[url] = image }
+            }
+        }
+        guard images.count == urls.count else { return }
+        let covers = urls.map { SplashReadyCover(url: $0, image: images[$0]!) }
+        await renderAndStore(covers: covers, loggedIn: loggedIn)
+    }
+
+    /// 用与真墙完全相同的视图在 t=0 渲染，保证接管不跳。
+    /// ImageRenderer 必须在主线程跑，渲染整墙约几十毫秒：
+    /// 只在封面名单变化时跑一次，且时机在刷新完成/延后生成，
+    /// 不在开屏首帧。
+    @MainActor
+    private static func renderAndStore(covers: [SplashReadyCover],
+                                       loggedIn: Bool) async {
+        let size = UIScreen.main.bounds.size
+        let scheme = resolvedScheme()
+        let hash = coverHash(loggedIn: loggedIn)
+        let defaults = UserDefaults.standard
+        if defaults.string(forKey: hashKey) == hash,
+           defaults.string(forKey: metaKey)
+            == meta(loggedIn: loggedIn, scheme: scheme, size: size),
+           FileManager.default.fileExists(atPath: fileURL.path) {
+            return
+        }
+        let content = ZStack {
+            (scheme == .dark ? Color.black : Color.white)
+            SplashCoverWall(covers: covers, colorScheme: scheme, frozen: true)
+                .frame(width: size.width, height: size.height * 1.15)
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+        let renderer = ImageRenderer(content: content)
+        renderer.proposedSize = ProposedViewSize(width: size.width,
+                                                 height: size.height)
+        renderer.scale = UIScreen.main.scale
+        guard let image = renderer.uiImage,
+              let data = image.jpegData(compressionQuality: 0.85) else { return }
+        do {
+            try FileManager.default.createDirectory(
+                at: CodaPaths.applicationSupport,
+                withIntermediateDirectories: true)
+            try data.write(to: fileURL, options: .atomic)
+            defaults.set(hash, forKey: hashKey)
+            defaults.set(meta(loggedIn: loggedIn, scheme: scheme, size: size),
+                         forKey: metaKey)
+        } catch {
+            // 存不下就下次冷启动走回退路径，不影响本次开屏。
+        }
+    }
+}
+
 // MARK: - 封面墙
 
 /// 倾斜漂移的封面墙：相邻行反向缓慢漂移，扫光每 5.5s 扫过，
@@ -317,6 +558,8 @@ private struct SplashCoverWall: View {
     /// 图片全部就绪的封面；为空时整墙显示彩色渐变占位（不白屏）。
     let covers: [SplashReadyCover]
     let colorScheme: ColorScheme
+    /// 快照渲染用：冻结在 t=0、无拖拽，与真墙起步排版一致。
+    var frozen = false
 
     // 参考实现参数按演示画布等比缩放：演示 pitchX 150、行交错 57、
     // 倾斜 -0.165 rad、漂移 600pt/22s、扫光周期 5.5s。真机按屏宽
@@ -388,6 +631,16 @@ private struct SplashCoverWall: View {
     @State private var isDragging = false
 
     var body: some View {
+        if frozen {
+            GeometryReader { geo in
+                wall(size: geo.size, time: 0, now: start)
+            }
+        } else {
+            liveWall
+        }
+    }
+
+    private var liveWall: some View {
         GeometryReader { geo in
             // 漂移只有 27pt/s、扫光 5.5s 一周期，60fps 足够顺；
             // 不限帧时 ProMotion 按 120Hz 每帧重建整墙视图，
