@@ -516,20 +516,17 @@ struct PlayerClearanceSpacer: View {
     private var clearanceHeight: CGFloat {
         #if os(iOS)
         if UIDevice.current.userInterfaceIdiom == .phone, verticalSizeClass != .compact {
-            // Portrait iPhone. On iOS 26 the system TabView's tab
-            // bar and bottom accessory expand the content safe
-            // area themselves, so only the breathing margin is
-            // needed — the last row rests above the mini player.
-            // Below iOS 26 the legacy chrome (mini player + tab
-            // bar) overlays the page and reserves
-            // no safe area, so the content carries the full
-            // clearance itself. (A safeAreaInset outside the
-            // NavigationStack never reaches the scroll views
-            // inside it.)
-            if #available(iOS 26.0, *) {
-                return Theme.Layout.scrollBreathingMargin
-            }
-            return Theme.Layout.FloatingChrome.fullChromeClearance
+            // Portrait iPhone: the custom glass chrome (mini player +
+            // tab bar) overlays the page on every iOS version and
+            // reserves no safe area, so the content itself must carry
+            // the full clearance or the last row ends up under the
+            // mini player. (The old native-TabView assumption — the
+            // bottom accessory expands the safe area — no longer
+            // holds, and a safeAreaInset outside the NavigationStack
+            // never reaches the scroll views inside it.) Landscape
+            // hides the chrome and reserves its own bottom row via
+            // safeAreaInset, so it keeps the breathing margin.
+            return ExpandableBottomChrome.contentBottomInset
         }
         // iPad and landscape phone: the chrome there reserves its own
         // space (safe-area inset / dock), breathing margin only.

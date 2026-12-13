@@ -154,48 +154,6 @@ struct LegacyIPadHostingSafeAreaProbe: UIViewRepresentable {
     }
 }
 
-/// Selected-tab red, applied to the real UITabBar instance.
-/// SwiftUI `.tint` alone left the item colours stuck at their
-/// first-render values on device (iOS 27.2: 推荐 stayed red
-/// while unselected, 资料库 stayed white while selected), and
-/// `UITabBar.appearance()` is ignored by the Liquid Glass bar.
-/// Setting `tintColor` on the instance itself is honoured, so
-/// walk to the tab bar controller and set it there, re-asserting
-/// on every selection change.
-private struct TabBarTintApplier: UIViewRepresentable {
-    var selection: IOSTab
-
-    func makeUIView(context: Context) -> Probe { Probe() }
-    func updateUIView(_ view: Probe, context: Context) { view.apply() }
-
-    final class Probe: UIView {
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            isUserInteractionEnabled = false
-            accessibilityElementsHidden = true
-        }
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            apply()
-        }
-        func apply() {
-            DispatchQueue.main.async { [weak self] in
-                guard let root = self?.window?.rootViewController else { return }
-                Self.apply(to: root)
-            }
-        }
-        private static func apply(to controller: UIViewController) {
-            if let tabController = controller as? UITabBarController {
-                let accent = UIColor(red: 0.925, green: 0.286, blue: 0.286, alpha: 1)
-                tabController.tabBar.tintColor = accent
-            }
-            for child in controller.children { apply(to: child) }
-            if let presented = controller.presentedViewController { apply(to: presented) }
-        }
-    }
-}
-
 /// Observe the keyboard in this window's coordinates, independently of
 /// SwiftUI's keyboard-safe-area propagation through NavigationStack on iOS 16.
 private struct LegacyIPadKeyboardObserver: UIViewRepresentable {
@@ -810,11 +768,6 @@ public struct IOSMainWindow: View {
     }
 
     @State private var selectedTab: IOSTab = .home
-    /// The account avatar menu (glass circle at the top-trailing
-    /// corner) is open. Nothing else in the shell reacts to it:
-    /// the tab bar and mini player stay exactly as they are, so
-    /// opening the menu never re-lays-out the page under it.
-    @State private var accountMenuOpen = false
 
     /// Whether the iPhone is in landscape, read by THIS shell from the
     /// window's own size — never reported up by a page. The shell's
@@ -1111,103 +1064,13 @@ public struct IOSMainWindow: View {
         .modifier(ToastOverlay())
     }
 
-    /// Portrait iPhone uses the system TabView again on iOS 26
-    /// (native capsule drag / refraction / minimize / bottom
-    /// accessory), three tabs at full width, exactly as before
-    /// the account experiments. The account avatar is a glass
-    /// circle at the top-trailing corner, clear of the bottom
-    /// chrome entirely. Below iOS 26 the legacy GlassTabBar
-    /// carries the tabs at full width the same way.
-    @ViewBuilder
+    /// Portrait iPhone always uses the custom expandable glass chrome
+    /// (avatar split + account menu + scroll shrink), on iOS 26 too —
+    /// the system TabView cannot morph into the account capsule, so its
+    /// tab bar, minimize behaviour and bottom accessory are replaced by
+    /// `ExpandableBottomChrome` on every version.
     private func tabInterface(isLandscapePhone: Bool) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            iOS26TabInterface(isLandscapePhone: isLandscapePhone)
-        } else {
-            customTabInterface(isLandscapePhone: isLandscapePhone)
-        }
-        #else
         customTabInterface(isLandscapePhone: isLandscapePhone)
-        #endif
-    }
-
-    #if compiler(>=6.2)
-    @available(iOS 26.0, *)
-    private func iOS26TabInterface(isLandscapePhone: Bool) -> some View {
-        ZStack {
-            iOS26TabView
-                // The tab bar shrinks away while scrolling down a
-                // list and comes back on scroll up.
-                .tabBarMinimizeBehavior(.onScrollDown)
-                // Landscape owns the bottom of the screen: the
-                // accessory mini-player goes, from the shell's own
-                // orientation reading. The landscape row (drawn by
-                // the page) is the only bottom chrome. Rotating
-                // back to portrait restores it at once. (The tab bar
-                // itself is hidden per page by a stateless
-                // `.toolbar` modifier — that already worked and
-                // stays where it was; only the accessory, the
-                // stateful part, moved to the shell.)
-                .modifier(MiniPlayerAccessoryModifier(
-                    transitionNamespace: nowPlayingTransition,
-                    colorScheme: resolvedColorScheme,
-                    isHidden: isLandscapePhone
-                ))
-            accountAvatar(isLandscapePhone: isLandscapePhone)
-        }
-        .onChange(of: isLandscapePhone) { landscape in
-            if landscape { accountMenuOpen = false }
-        }
-    }
-
-    @available(iOS 26.0, *)
-    private var iOS26TabView: some View {
-        // Plain system labels, no custom label views: a custom
-        // label's foregroundStyle is baked into the tab item at
-        // first render and never re-evaluated on selection, so
-        // only the initially-selected tab （推荐） rendered red
-        // and 资料库 stayed white when selected (device,
-        // iOS 27.2). The system label + TabView tint is what
-        // colours the selected item, for every tab.
-        TabView(selection: $selectedTab) {
-            Tab("推荐", systemImage: "house", value: .home) {
-                tabStack(.home) { HomeView() }
-            }
-            // A regular tab: the search field lives in the page, not the bar,
-            // and the 精选 playlist shelves sit under it.
-            Tab("搜索", systemImage: "magnifyingglass", value: .search) {
-                tabStack(.search) { SearchView(query: "").id(account.sessionRevision) }
-            }
-            Tab("资料库", systemImage: "square.stack", value: .library) {
-                tabStack(.library) { LibraryView(showLogin: $showLogin) }
-            }
-        }
-        // Selected tab icon/label in the accent red; unselected
-        // items keep the system colour. The applier sets the
-        // same red on the UITabBar instance — tint alone left
-        // the colours stuck at first render on device.
-        .tint(Theme.accent)
-        .background(TabBarTintApplier(selection: selectedTab))
-    }
-    #endif
-
-    /// The account avatar circle at the top-trailing corner,
-    /// level with the navigation bar row on the tab roots.
-    /// Portrait roots only: landscape owns the whole screen,
-    /// and pushed pages keep their own top chrome (the menu's
-    /// destinations close it before pushing, so it is never
-    /// open over a pushed page). It floats over the page —
-    /// opening it changes no layout, safe area or bottom
-    /// chrome, so nothing under it re-lays-out.
-    @ViewBuilder
-    private func accountAvatar(isLandscapePhone: Bool) -> some View {
-        let visible = !isLandscapePhone
-            && binding(for: selectedTab).wrappedValue.isEmpty
-        AccountAvatarChrome(isMenuOpen: $accountMenuOpen,
-                            trailingInset: 16, topInset: 2,
-                            buttonSize: 40)
-            .opacity(visible ? 1 : 0)
-            .allowsHitTesting(visible)
     }
 
     private func customTabInterface(isLandscapePhone: Bool) -> some View {
@@ -1222,8 +1085,12 @@ public struct IOSMainWindow: View {
             // chrome clearance in their content instead
             // (PlayerClearanceSpacer).
 
-            legacyBottomBar
-                .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
+            ExpandableBottomChrome(
+                selection: $selectedTab,
+                onReselect: reselectTab,
+                isLandscape: isLandscapePhone,
+                transitionNamespace: nowPlayingTransition
+            )
                 // Landscape owns the bottom of the screen: hide the
                 // shell's mini-player + tab bar with it (the landscape
                 // page's own bottom row is the only mini-player).
@@ -1232,26 +1099,7 @@ public struct IOSMainWindow: View {
                 // rotating back to portrait restores it at once.
                 .opacity(isLandscapePhone ? 0 : 1)
                 .allowsHitTesting(!isLandscapePhone)
-
-            accountAvatar(isLandscapePhone: isLandscapePhone)
         }
-        .onChange(of: isLandscapePhone) { landscape in
-            if landscape { accountMenuOpen = false }
-        }
-    }
-
-    /// The mini player sits above a tab bar that always stays
-    /// expanded, both at full width as before.
-    private var legacyBottomBar: some View {
-        VStack(spacing: Theme.Layout.FloatingChrome.barSpacing) {
-            IOSMiniPlayerBar(presentation: .legacyOverlay)
-                .frame(height: Theme.Layout.FloatingChrome.miniPlayerHeight)
-                .nowPlayingTransitionSource(in: nowPlayingTransition)
-
-            GlassTabBar(items: IOSTab.barItems, selection: $selectedTab, onReselect: reselectTab)
-                .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
-        }
-        .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
     }
 
     private func popToRoot(_ tab: IOSTab) {
@@ -1364,71 +1212,6 @@ private struct NowPlayingLoginPresenter: ViewModifier {
             }
     }
 }
-
-// MARK: - Mini player bar for iOS
-
-#if compiler(>=6.2)
-@available(iOS 26.0, *)
-private struct MiniPlayerAccessoryModifier: ViewModifier {
-    let transitionNamespace: Namespace.ID
-    let colorScheme: ColorScheme
-    /// The phone is in landscape (the landscape page draws its own
-    /// bottom row with its own mini-player): the accessory must
-    /// go. Set by the shell from its own orientation reading —
-    /// never by a page reporting back (see `IOSMainWindow`).
-    var isHidden = false
-
-    /// Always attached so the TabView keeps its identity: adding the
-    /// accessory later would rebuild every tab on first playback.
-    /// Hiding is done with the iOS 26.2 `tabViewBottomAccessory(isEnabled:)`
-    /// flag, not by emptying the content: since iOS 26.1 the system draws
-    /// the accessory's glass pill even around an empty view, so the old
-    /// `if !isHidden` form left an empty dark bar above the tab bar (and
-    /// below the landscape bottom row) on every 3D page. `isEnabled`
-    /// removes the pill itself, and flipping it keeps the selected tab.
-    /// iOS 26.0–26.1 keep the old form: on 26.0 empty content still hides
-    /// the pill; on 26.1 the empty pill can remain (the SDK that first
-    /// ships the flag is Xcode 26.2's, so the gate is 26.2).
-    func body(content: Content) -> some View {
-        if #available(iOS 26.2, *) {
-            content.tabViewBottomAccessory(isEnabled: !isHidden) {
-                IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace)
-                    .environment(\.colorScheme, colorScheme)
-                    // Recreate the accessory when the flag flips, so a
-                    // hide/show cycle cannot leave it laid out in the
-                    // old geometry (on the way back to portrait it came
-                    // back half-hidden behind the tab bar).
-                    .id(isHidden)
-            }
-        } else {
-            content.tabViewBottomAccessory {
-                if !isHidden {
-                    IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace)
-                        .environment(\.colorScheme, colorScheme)
-                }
-            }
-        }
-    }
-}
-
-@available(iOS 26.0, *)
-private struct IOSMiniPlayerAccessory: View {
-    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
-    let transitionNamespace: Namespace.ID
-
-    var body: some View {
-        IOSMiniPlayerBar(presentation: presentation)
-            .nowPlayingTransitionSource(in: transitionNamespace)
-    }
-
-    private var presentation: IOSMiniPlayerBar.Presentation {
-        let placementIsInline = placement.map { $0 == .inline }
-        return NowPlayingPresentationMetrics.shouldUseInlineMiniPlayerLayout(
-            placementIsInline: placementIsInline
-        ) ? .inlineAccessory : .bottomAccessory
-    }
-}
-#endif
 
 extension View {
     @ViewBuilder
