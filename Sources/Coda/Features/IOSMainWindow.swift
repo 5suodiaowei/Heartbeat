@@ -1185,6 +1185,13 @@ public struct IOSMainWindow: View {
         // TabView itself; unselected items keep the system
         // colour, and the pages already run on this tint.
         .tint(Theme.accent)
+        // iOS 27 keeps a search-role tab inside the bar by
+        // default; this opt-in restores the iOS 26 behaviour —
+        // the search tab separated into its own trailing circle,
+        // main capsule shrunk — which is the spot the avatar
+        // cluster covers. Without it the placeholder shows as a
+        // fourth "Search" tab in the capsule (device, iOS 27.2).
+        .tabViewSearchActivation(.searchTabSelection)
     }
     #endif
 

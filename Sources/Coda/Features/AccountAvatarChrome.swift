@@ -261,8 +261,15 @@ struct AccountAvatarChrome: View {
             ButtonHaptics.tap()
             if menuProgress > 0.5 { closeMenu() } else { openMenu() }
         } label: {
-            HStack(spacing: 10) {
+            // Avatar pinned at the leading inset, text overlaid
+            // beside it: in an HStack the (invisible) text still
+            // takes layout width, overflowing the closed circle's
+            // frame and shoving the avatar off-centre. Pinned,
+            // the avatar's centre is the circle's centre while
+            // closed — concentric with the system circle under it.
+            ZStack(alignment: .leading) {
                 avatarView(url: currentDisplay.avatarURL, size: avatarSize)
+                    .padding(.leading, (buttonSize - avatarSize) / 2)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(currentDisplay.name)
                         .font(.system(size: 15, weight: .semibold))
@@ -274,10 +281,9 @@ struct AccountAvatarChrome: View {
                         .lineLimit(1)
                 }
                 .opacity(textFade)
-                Spacer(minLength: 0)
+                .offset(x: (buttonSize - avatarSize) / 2 + avatarSize + 10)
             }
-            .padding(.leading, (buttonSize - avatarSize) / 2)
-            .frame(width: width, height: buttonSize)
+            .frame(width: width, height: buttonSize, alignment: .leading)
             .clipped()
             .contentShape(Capsule())
         }
@@ -299,6 +305,7 @@ struct AccountAvatarChrome: View {
                     .font(.system(size: size * 0.45, weight: .semibold))
                     .foregroundStyle(.white)
             }
+            .frame(width: size, height: size)
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
