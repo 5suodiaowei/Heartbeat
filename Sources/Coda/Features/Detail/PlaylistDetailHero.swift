@@ -275,6 +275,7 @@ struct PlaylistDetailHero<Actions: View>: View {
                     } label: {
                         Color.clear
                     }
+                    .menuOpenHaptic()
                     .accessibilityLabel(artworkMenuAccessibilityLabel ?? String(localized: "更多操作"))
                 }
         } else {

@@ -254,6 +254,7 @@ struct AlbumDetailView: View {
                     DownloadCollectionButton(tracks: tracks, owner: "album:\(albumID)",
                                              name: album.name, menuPresentation: true)
                 } label: { PlaylistMoreLabel() }
+                .menuOpenHaptic()
                 .accessibilityLabel("更多操作")
                 .accessibilityIdentifier("albumMoreActions")
             }

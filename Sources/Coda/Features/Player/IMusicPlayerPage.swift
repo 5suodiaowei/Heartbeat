@@ -359,10 +359,39 @@ enum IMusicPlaybackPositionPolicy {
 /// The "…" menu is Coda's `NowPlayingTrackMoreMenu` (kept as-is per the
 /// user's instruction), not the menu. The quality picker sheet is
 /// The `QualityPickerSheet` (kept as-is).
+/// Favourite star, observing AccountStore on its own: `likedTrackIDs`
+/// changing used to re-render the whole player page (artwork, blurred
+/// background, lyrics deck) in the same frame the symbol replace+bounce
+/// started, which is what made the animation stutter. Isolated here, a
+/// like toggle only re-renders this button. Animation unchanged.
+private struct IMusicLikeStarButton: View {
+    @EnvironmentObject private var account: AccountStore
+    let trackID: Int
+    let compact: Bool
+
+    var body: some View {
+        let liked = account.likedTrackIDs.contains(trackID)
+        Button {
+            ButtonHaptics.tap()
+            Task { await account.toggleLike(trackID: trackID) }
+        } label: {
+            Image(systemName: liked ? "star.fill" : "star")
+                .font(.system(size: compact ? 15 : 20, weight: .semibold))
+                .foregroundStyle(.white.opacity(liked ? 1 : 0.9))
+                .modifier(PlayerSymbolTransition(symbol: liked ? "star.fill" : "star"))
+                .modifier(PlayerSymbolBounce(trigger: liked ? 1 : 0))
+                .frame(width: compact ? 30 : 34, height: compact ? 30 : 34)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+        .accessibilityLabel(liked ? "取消收藏" : "收藏")
+    }
+}
+
 struct IMusicPlayerPage: View {
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var lyricsCursor = PlayerService.shared.lyricsCursor
-    @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var settings: SettingsManager
     @StateObject private var motionFrameRate = IMusicFrameRateLease()
 
@@ -1631,22 +1660,7 @@ struct IMusicPlayerPage: View {
                     // lists). The onAddToPlaylist callback is NOT used here:
                     // it toggles NowPlayingView's playlist panel, which is
                     // only rendered in Coda's own layouts, not this page.
-                    let liked = account.likedTrackIDs.contains(track.id)
-                    Button {
-                        ButtonHaptics.tap()
-                        Task { await account.toggleLike(trackID: track.id) }
-                    } label: {
-                        Image(systemName: liked ? "star.fill" : "star")
-                            .font(.system(size: compact ? 15 : 20, weight: .semibold))
-                            .foregroundStyle(.white.opacity(liked ? 1 : 0.9))
-                            .modifier(PlayerSymbolTransition(symbol: liked ? "star.fill" : "star"))
-                            .modifier(PlayerSymbolBounce(trigger: liked ? 1 : 0))
-                            .frame(width: compact ? 30 : 34, height: compact ? 30 : 34)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.pressable)
-                    .accessibilityLabel(liked ? "取消收藏" : "收藏")
+                    IMusicLikeStarButton(trackID: track.id, compact: compact)
 
                     NowPlayingTrackMoreMenu(track: track,
                                             onAddToPlaylist: onAddToPlaylist,
@@ -2196,6 +2210,7 @@ struct IMusicScrubber: View {
                         .padding(.horizontal, 8)
                         .contentShape(Rectangle())
                 }
+                .menuOpenHaptic()
                 .buttonStyle(.plain)
                 .accessibilityLabel("选择播放音质，当前为\(qualityDisplayName)")
                 Spacer()

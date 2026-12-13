@@ -14,14 +14,29 @@ enum ButtonHaptics {
 }
 
 /// Zero-size Menu-content child whose `onAppear` fires when the menu is
-/// presented (see MenuLifetimeView), giving the menu-opening tap — the
-/// "…" button, quality badge, submenu rows — its tick. Menu items tick
-/// through their own actions; coalescing keeps open+select to one each.
+/// first presented, giving submenu rows (排序方式, 前往歌手, 歌词来源,
+/// 睡眠定时 — rows inside another Menu, where no gesture can reach) their
+/// opening tick. Menu content is retained by the system menu after the
+/// first presentation, so `onAppear` does not fire again on later opens;
+/// top-level menus therefore tick through `menuOpenHaptic()` on the label
+/// tap instead, and this view is only their first-open backup (the 150 ms
+/// coalescing in `IMusicHaptics.lightImpact()` merges the two into one).
 struct MenuOpenHapticView: View {
     var body: some View {
         Color.clear
             .frame(width: 0, height: 0)
             .onAppear { ButtonHaptics.tap() }
+    }
+}
+
+extension View {
+    /// Tick on every tap that opens a top-level Menu. A simultaneous
+    /// gesture, so it recognises alongside the Menu's own presentation
+    /// instead of competing with it — unlike the List-row NavigationLink
+    /// case, where a row tap gesture ate the selection. Menu items tick
+    /// through their own actions; coalescing keeps open+select to one each.
+    func menuOpenHaptic() -> some View {
+        simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
     }
 }
 

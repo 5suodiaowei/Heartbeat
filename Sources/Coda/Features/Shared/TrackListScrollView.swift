@@ -614,6 +614,7 @@ struct MusicLibraryHeader: View {
                 #endif
                 moreActions
             } label: { PlaylistMoreLabel() }
+            .menuOpenHaptic()
                 .accessibilityLabel("更多操作")
         }
     }

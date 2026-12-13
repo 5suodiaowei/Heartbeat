@@ -776,6 +776,7 @@ struct AccountDetailsView: View {
                     }
                 }
             } label: { PlaylistMoreLabel() }
+            .menuOpenHaptic()
             .accessibilityLabel("账户选项")
             .accessibilityIdentifier("accountMoreActions")
         }

@@ -617,6 +617,7 @@ struct PlaylistDetailView: View {
         } label: {
             PlaylistMoreLabel()
         }
+        .menuOpenHaptic()
         .sheet(isPresented: $showFullDescription) {
             ScenePreservingScrollView {
                 Text(detail.description ?? "")

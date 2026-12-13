@@ -121,6 +121,7 @@ struct DailySongsView: View {
                                              enabled: !tracks.isEmpty && !isLoading,
                                              menuPresentation: true)
                 } label: { PlaylistMoreLabel() }
+                .menuOpenHaptic()
                 .accessibilityLabel("更多操作")
                 .accessibilityIdentifier("dailyMoreActions")
             }

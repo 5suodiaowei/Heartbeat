@@ -246,6 +246,7 @@ struct DownloadedMusicView: View {
                 Label("下载任务 (\(pendingCount))", systemImage: "arrow.down.circle")
             }
         } label: { MusicLibraryMoreLabel() }
+        .menuOpenHaptic()
         .buttonStyle(.pressable)
         .accessibilityLabel("更多操作")
     }
@@ -313,6 +314,7 @@ struct DownloadTasksView: View {
                             .frame(width: 30, height: 30)
                             .background(.primary.opacity(0.06), in: Circle())
                     }
+                    .menuOpenHaptic()
                     #if os(macOS)
                     .menuStyle(.borderlessButton)
                     #endif

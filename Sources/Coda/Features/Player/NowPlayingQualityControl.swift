@@ -110,6 +110,7 @@ struct NowPlayingQualityControl: View {
             .frame(maxWidth: .infinity, minHeight: 24)
             .contentShape(Rectangle())
         }
+        .menuOpenHaptic()
         .buttonStyle(.plain)
         .disabled(title.isEmpty || player.currentTrack == nil || player.isSwitchingAudioQuality)
         .accessibilityLabel("当前音质")

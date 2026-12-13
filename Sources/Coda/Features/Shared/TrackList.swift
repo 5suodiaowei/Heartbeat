@@ -439,6 +439,7 @@ struct TrackRow: View {
                     .frame(width: 28, height: 24)
                     .contentShape(Rectangle())
             }
+            .menuOpenHaptic()
             .buttonStyle(.plain)
             .accessibilityLabel("更多操作")
         }

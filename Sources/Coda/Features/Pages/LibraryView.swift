@@ -703,6 +703,7 @@ struct LibraryView: View {
                 #endif
                 profileMoreActions
             } label: { PlaylistMoreLabel() }
+            .menuOpenHaptic()
                 .accessibilityLabel("更多操作")
         }
     }

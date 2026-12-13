@@ -453,6 +453,7 @@ struct PodcastDetailView: View {
         } label: {
             Image(systemName: "arrow.up.arrow.down")
         }
+        .menuOpenHaptic()
         .accessibilityLabel("节目顺序")
     }
 

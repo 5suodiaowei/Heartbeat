@@ -61,6 +61,7 @@ struct MusicAccountsSection: View {
                 } label: {
                     actionLabel("添加账号", systemImage: "person.badge.plus")
                 }
+                .menuOpenHaptic()
                 .modifier(AccountActionStyle(isMenu: true))
                 .disabled(manager.isSwitching)
                 Button {

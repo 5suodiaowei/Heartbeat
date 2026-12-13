@@ -1928,6 +1928,7 @@ struct NowPlayingTrackMoreMenu: View {
         } label: {
             moreButtonLabel
         }
+        .menuOpenHaptic()
         .menuOrder(.fixed)
         .tint(.white)
         .preferredColorScheme(.dark)
