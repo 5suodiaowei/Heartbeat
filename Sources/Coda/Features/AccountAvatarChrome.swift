@@ -84,6 +84,15 @@ struct AccountAvatarChrome: View {
                     .opacity(keyboardVisible ? 0 : 1)
                     .allowsHitTesting(!keyboardVisible)
             }
+            // GeometryReader pins its child to the top-leading
+            // corner and the ZStack shrink-wraps its content, so
+            // without this the bottom-trailing alignment only
+            // applies inside a content-sized box in the top-left
+            // of the screen. Stretching to the full frame makes
+            // the alignment mean the screen's bottom-trailing
+            // corner, level with the tab bar.
+            .frame(maxWidth: .infinity, maxHeight: .infinity,
+                   alignment: .bottomTrailing)
         }
         .onChange(of: isMenuOpen) { open in
             // External reset (rotation to landscape): fold the menu
