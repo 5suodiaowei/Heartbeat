@@ -60,20 +60,21 @@ struct ExpandableBottomChrome: View {
     private let chromeGap: CGFloat = 8
     private let bottomMargin: CGFloat = 6
 
-    // Source springs, converted to SwiftUI response/dampingFraction:
-    // bar damping 20 / mass 0.9 / stiffness 260,
-    // menu open 15 / 0.6 / 140, menu close 22 / 0.6 / 150.
+    // Bar spring converted from the source (damping 20 / mass 0.9 /
+    // stiffness 260). The menu springs instead mimic the system menu:
+    // a quick grow out of the button with a slight liquid overshoot on
+    // open, and a faster, nearly critically damped shrink back on close.
     private var barSpring: Animation {
         reduceMotion ? .easeOut(duration: 0.15)
                      : .spring(response: 0.37, dampingFraction: 0.65)
     }
     private var menuOpenSpring: Animation {
         reduceMotion ? .easeOut(duration: 0.15)
-                     : .spring(response: 0.41, dampingFraction: 0.82)
+                     : .spring(response: 0.38, dampingFraction: 0.78)
     }
     private var menuCloseSpring: Animation {
         reduceMotion ? .easeOut(duration: 0.12)
-                     : .spring(response: 0.40, dampingFraction: 1.0)
+                     : .spring(response: 0.34, dampingFraction: 0.92)
     }
     /// Pill travel: the edge facing the direction of travel leads with a
     /// quicker, bouncier spring; the trailing edge follows slower, which
@@ -437,8 +438,36 @@ struct ExpandableBottomChrome: View {
 
     // MARK: - Menu
 
+    /// The account menu morphs like a system menu: it starts as a pill
+    /// exactly over the account capsule (same width, height and centre)
+    /// and grows up into the full card, its content blurred and faded
+    /// until the card is nearly formed; closing shrinks it back into
+    /// the capsule. The card's bounds animate, not a scale transform,
+    /// so the corner radius stays pill-like while small and settles to
+    /// the card radius. The menu sits below the mini player and the bar
+    /// in the ZStack and its final frame ends above the mini player, so
+    /// the player never moves, is never covered, and stays tappable
+    /// while the menu is open — the growing card passes behind it.
     private func menu(width: CGFloat) -> some View {
         let menuWidth = min(320, width * 0.82)
+        // Row heights are fixed, so the card height is known exactly:
+        // vertical padding + account rows (or the empty row) + divider
+        // + the three action rows.
+        let accountsHeight: CGFloat = manager.accounts.isEmpty
+            ? 48 : CGFloat(manager.accounts.count) * 56
+        let menuHeight = 12 + accountsHeight + 9 + 3 * 48
+        let capsuleWidth = max(width - (barHeight + barGap) * 2, barHeight)
+        let p = reduceMotion ? 1 : menuProgress
+        let morphWidth = max(lerp(capsuleWidth, menuWidth, p), 44)
+        let morphHeight = max(lerp(barHeight, menuHeight, p), 44)
+        let cornerRadius = lerp(barHeight / 2, 26, min(max(p, 0), 1))
+        // At p = 0 the pill's centre coincides with the capsule's: the
+        // menu's resting bottom edge sits a mini player plus gaps above
+        // the capsule centre, so shift down by that distance plus half
+        // the pill height. The right edge needs no shift — the morphing
+        // frame is trailing-aligned, so at capsule width its centre is
+        // already the capsule's centre.
+        let capsuleDrop = barHeight + chromeGap + miniHeight + 10
         return VStack(alignment: .leading, spacing: 0) {
             if manager.accounts.isEmpty {
                 Text("暂无已登录账户")
@@ -467,10 +496,18 @@ struct ExpandableBottomChrome: View {
         }
         .padding(.vertical, 6)
         .frame(width: menuWidth)
-        .modifier(FloatingGlassSurface(shape: RoundedRectangle(cornerRadius: 26, style: .continuous)))
-        .scaleEffect(lerp(0.9, 1, menuProgress), anchor: .bottomTrailing)
-        .offset(y: (1 - menuProgress) * 12)
-        .opacity(menuProgress)
+        // Content resolves out of a blur as the card grows, the way the
+        // system menu's rows sharpen while it expands.
+        .blur(radius: reduceMotion ? 0 : 14 * (1 - fade(p, 0.1, 0.7)))
+        .opacity(reduceMotion ? 1 : fade(p, 0.08, 0.5))
+        .scaleEffect(lerp(0.92, 1, fade(p, 0, 0.8)), anchor: .bottom)
+        .frame(width: morphWidth, height: morphHeight, alignment: .bottom)
+        .modifier(FloatingGlassSurface(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)))
+        .offset(y: (1 - p) * capsuleDrop)
+        // The glass itself is present almost immediately; only the
+        // content fades in. On close it stays solid while shrinking
+        // back into the capsule and fades at the very end.
+        .opacity(reduceMotion ? menuProgress : fade(menuProgress, 0, 0.22))
         .allowsHitTesting(menuProgress > 0.5)
         .accessibilityHidden(menuProgress < 0.5)
     }
@@ -593,7 +630,7 @@ struct ExpandableBottomChrome: View {
             expansion = 1
             minimize = 0
         }
-        withAnimation(menuOpenSpring.delay(reduceMotion ? 0 : 0.08)) {
+        withAnimation(menuOpenSpring.delay(reduceMotion ? 0 : 0.04)) {
             menuProgress = 1
         }
     }
