@@ -1179,6 +1179,12 @@ public struct IOSMainWindow: View {
                 Color.clear
             }
         }
+        // Selected tab icon/label in the accent red. The root
+        // tint alone doesn't reach the system tab bar items
+        // (资料库 selected rendered white), so set it on the
+        // TabView itself; unselected items keep the system
+        // colour, and the pages already run on this tint.
+        .tint(Theme.accent)
     }
     #endif
 
