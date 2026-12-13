@@ -96,7 +96,7 @@ struct SettingsView: View {
                                 .tag(mode)
                         }
                     } label: {
-                        Label("主题模式", systemImage: "circle.lefthalf.striped.horizontal")
+                        Label("主题模式", systemImage: "circle.lefthalf.filled")
                     }
                     // Open tick: simultaneous, so the tap still reaches the
                     // picker and its menu opens; selection ticks via onChange
