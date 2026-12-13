@@ -236,7 +236,7 @@ public final class CarPlayConnector: NSObject {
         // "Like" button — uses the system's "add to library" styled button.
         let like = CPNowPlayingAddToLibraryButton(handler: { _ in
             guard let trackID = PlayerService.shared.currentTrack?.id else { return }
-            Task { await AccountStore.shared.toggleLike(trackID: trackID) }
+            Task { await AccountStore.shared.toggleLike(trackID: trackID, haptic: false) }
         })
         like.isEnabled = true
         like.isSelected = PlayerService.shared.currentTrack

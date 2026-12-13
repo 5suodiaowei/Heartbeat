@@ -74,7 +74,7 @@ public struct CodaApp: App {
 
                 Button(player.currentTrack.map { AccountStore.shared.isLiked($0.id) ? String(localized: "取消喜欢") : String(localized: "喜欢") } ?? String(localized: "喜欢")) {
                     if let track = player.currentTrack {
-                        Task { await account.toggleLike(trackID: track.id) }
+                        Task { await account.toggleLike(trackID: track.id, haptic: false) }
                     }
                 }
                 .keyboardShortcut(shortcuts.shortcut(for: .toggleLike, isGlobal: false).keyboardShortcut)

@@ -243,6 +243,9 @@ struct ArtistDetailView: View {
 
     private func toggleFollow() {
         guard !isUpdatingFollow, !isLoadingFollow, account.isLoggedIn else { return }
+        #if os(iOS)
+        IMusicHaptics.lightImpact()
+        #endif
         refreshGate.invalidate()
         isUpdatingFollow = true
         let target = !isFollowed

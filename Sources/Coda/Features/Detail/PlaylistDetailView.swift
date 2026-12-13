@@ -778,6 +778,9 @@ struct PlaylistDetailView: View {
 
     private func toggleSubscribe(_ detail: PlaylistDetail) {
         guard !isSubscribing, canSubscribe(detail) else { return }
+        #if os(iOS)
+        IMusicHaptics.lightImpact()
+        #endif
         let binding = MusicProviderContext.shared.authenticationKey
         let target = !detail.subscribed
         isSubscribing = true

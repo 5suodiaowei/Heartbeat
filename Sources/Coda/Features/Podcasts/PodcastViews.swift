@@ -624,6 +624,9 @@ struct PodcastDetailView: View {
             return
         }
         guard !isSubscribing else { return }
+        #if os(iOS)
+        IMusicHaptics.lightImpact()
+        #endif
         let desiredState = !podcast.isSubscribed
         isSubscribing = true
         Task {

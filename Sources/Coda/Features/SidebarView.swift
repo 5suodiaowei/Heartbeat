@@ -429,6 +429,9 @@ struct SidebarView: View {
                 }
             } else if playlist.creator?.userId != account.profile?.userId, account.provider.supports(.playlistSubscriptions) {
                 Button("取消收藏") {
+                    #if os(iOS)
+                    IMusicHaptics.lightImpact()
+                    #endif
                     Task {
                         do {
                             try await NeteaseAPI.subscribePlaylist(id: playlist.id, subscribe: false)

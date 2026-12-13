@@ -283,7 +283,10 @@ final class AccountStore: ObservableObject {
         NowPlayingManager.shared.refreshLikeState()
     }
 
-    func toggleLike(trackID: Int) async {
+    /// `haptic` is for in-app taps (player-page star, track rows, menus);
+    /// remote paths (CarPlay, lock-screen like command, keyboard shortcut)
+    /// pass false so the phone doesn't buzz for an action taken elsewhere.
+    func toggleLike(trackID: Int, haptic: Bool = true) async {
         guard provider.supportsFavoriteChanges else { return }
         guard isLoggedIn else {
             ToastCenter.shared.show(String(localized: "登录后即可收藏歌曲"))
@@ -295,6 +298,9 @@ final class AccountStore: ObservableObject {
             guard pendingPlatformLikes[trackID] == nil else { return }
             pendingPlatformLikes[trackID] = session
         }
+        #if os(iOS)
+        if haptic { IMusicHaptics.lightImpact() }
+        #endif
         mutationRevision += 1
         pendingLikes += 1
         defer {

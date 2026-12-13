@@ -279,6 +279,9 @@ struct AlbumDetailView: View {
 
     private func toggleSubscribe() {
         guard !isSubscribing else { return }
+        #if os(iOS)
+        IMusicHaptics.lightImpact()
+        #endif
         refreshGate.invalidate()
         isSubscribing = true
         let binding = MusicProviderContext.shared.authenticationKey
