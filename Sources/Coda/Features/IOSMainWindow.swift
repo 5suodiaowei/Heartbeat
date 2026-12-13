@@ -1481,10 +1481,30 @@ private struct IOSMiniPlayerAccessory: View {
     @Binding var isMinimized: Bool
 
     var body: some View {
-        IOSMiniPlayerBar(presentation: presentation)
-            .nowPlayingTransitionSource(in: transitionNamespace)
-            .onAppear { reportPlacement() }
-            .onChange(of: placement) { _ in reportPlacement() }
+        // Expanded, the player pill ends where the tab capsule
+        // ends — it does not stretch over the avatar circle
+        // beside the capsule. The system sizes the accessory
+        // glass to its content, so the content is given the
+        // capsule's width (full width minus the 62 avatar and
+        // the 10 gap) and shifted left to keep the leading
+        // edges aligned. Inline (minimized) the pill already
+        // sits between the collapsed circle and the avatar, so
+        // it keeps the system's width untouched.
+        Group {
+            if presentation == .bottomAccessory {
+                GeometryReader { geometry in
+                    IOSMiniPlayerBar(presentation: presentation)
+                        .frame(width: geometry.size.width - 72)
+                        .offset(x: -36)
+                }
+                .frame(height: 52)
+            } else {
+                IOSMiniPlayerBar(presentation: presentation)
+            }
+        }
+        .nowPlayingTransitionSource(in: transitionNamespace)
+        .onAppear { reportPlacement() }
+        .onChange(of: placement) { _ in reportPlacement() }
     }
 
     private func reportPlacement() {
