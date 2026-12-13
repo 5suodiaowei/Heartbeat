@@ -37,6 +37,15 @@ private struct CurrentTabKey: EnvironmentKey {
     static let defaultValue: IOSTab? = nil
 }
 
+/// How many times the tab owning this stack has been re-tapped while
+/// already selected, counted by the window that owns the tabs. The tab
+/// roots' scroll views watch it to scroll back to the top, the system
+/// TabView re-select behaviour the custom bottom bar has to reproduce
+/// itself. Zero outside a tab window (and on stacks never re-tapped).
+private struct TabReselectCountKey: EnvironmentKey {
+    static let defaultValue = 0
+}
+
 extension EnvironmentValues {
     var popDestination: (() -> Void)? {
         get { self[PopDestinationKey.self] }
@@ -61,6 +70,11 @@ extension EnvironmentValues {
     var currentTab: IOSTab? {
         get { self[CurrentTabKey.self] }
         set { self[CurrentTabKey.self] = newValue }
+    }
+
+    var tabReselectCount: Int {
+        get { self[TabReselectCountKey.self] }
+        set { self[TabReselectCountKey.self] = newValue }
     }
 }
 

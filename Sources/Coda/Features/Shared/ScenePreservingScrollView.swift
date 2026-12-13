@@ -6,6 +6,11 @@ struct ScenePreservingScrollView<Content: View>: View {
     var axes: Axis.Set = .vertical
     var showsIndicators = true
     var isPrimaryContent = true
+    /// Tab roots only: re-tapping the selected tab scrolls this view
+    /// back to the top (the system TabView behaviour). Pushed pages
+    /// leave it off, so a re-tap that pops to the root never also
+    /// scrolls the page being popped away.
+    var scrollsToTopOnTabReselect = false
     @ViewBuilder var content: () -> Content
     @Environment(\.compactWindowLayout) private var compactWindowLayout
     #if os(macOS)
@@ -15,6 +20,7 @@ struct ScenePreservingScrollView<Content: View>: View {
     @StateObject private var position: SceneScrollPosition
     @Environment(\.sceneScrollStore) private var scrollStore
     @Environment(\.sceneScrollPage) private var scrollPage
+    @Environment(\.tabReselectCount) private var tabReselectCount
     @Environment(\.iPadChrome) private var iPadChrome
     @Environment(\.mainColumnGeometry) private var mainColumnGeometry
 
@@ -36,11 +42,13 @@ struct ScenePreservingScrollView<Content: View>: View {
     #endif
 
     init(_ axes: Axis.Set = .vertical, showsIndicators: Bool = true, isPrimaryContent: Bool = true,
+         scrollsToTopOnTabReselect: Bool = false,
          file: StaticString = #fileID, line: UInt = #line,
          @ViewBuilder content: @escaping () -> Content) {
         self.axes = axes
         self.showsIndicators = showsIndicators
         self.isPrimaryContent = isPrimaryContent
+        self.scrollsToTopOnTabReselect = scrollsToTopOnTabReselect
         self.content = content
         #if os(iOS)
         _position = StateObject(wrappedValue: SceneScrollPosition(label: "\(file):\(line)"))
@@ -70,6 +78,9 @@ struct ScenePreservingScrollView<Content: View>: View {
         #if os(iOS)
         .padding(.vertical, -fingerTouchClearance)
         .modifier(IPadScrollOverflow(enabled: allowsChromeOverflow))
+        .onChange(of: tabReselectCount) { _ in
+            if scrollsToTopOnTabReselect { position.scrollToTop() }
+        }
         #elseif os(macOS)
         .modifier(DesktopScrollOverflow(enabled: mainColumnGeometry != nil && !compactWindowLayout))
         #endif
@@ -459,6 +470,22 @@ private final class SceneScrollPosition: NSObject, ObservableObject {
         guard suspended else { return }
         suspended = false
         beginRestoring()
+    }
+
+    /// Tab re-select: animated scroll back to the top edge, keeping the
+    /// horizontal offset. The offset observation records the animated
+    /// positions like a user scroll, so the saved position ends at the
+    /// top too. Cancels any pending restore first — a restore landing
+    /// mid-animation would yank the page back down.
+    func scrollToTop() {
+        guard let scroll = scrollView, scroll.window != nil else { return }
+        settleWork?.cancel()
+        restoring = false
+        startsAtTop = false
+        let target = CGPoint(x: scroll.contentOffset.x,
+                             y: -scroll.adjustedContentInset.top)
+        guard scroll.contentOffset != target else { return }
+        scroll.setContentOffset(target, animated: true)
     }
 
     @objc private func userDidScroll() {

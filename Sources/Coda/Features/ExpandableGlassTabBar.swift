@@ -318,7 +318,12 @@ struct ExpandableBottomChrome: View {
             Button {
                 ButtonHaptics.tap()
                 if minimize > 0.5 {
+                    // Scroll-shrunk, the round button is the selected
+                    // tab: tapping it restores the bar and re-selects,
+                    // so one tap from the bottom of a page still goes
+                    // back to the top.
                     setMinimized(false)
+                    onReselect(item.tab)
                 } else if selection == item.tab {
                     onReselect(item.tab)
                 } else {

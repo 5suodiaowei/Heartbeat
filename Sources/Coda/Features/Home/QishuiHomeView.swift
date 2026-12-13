@@ -16,7 +16,7 @@ struct QishuiHomeView: View {
     private let layout = PhonePageLayout()
 
     var body: some View {
-        ScenePreservingScrollView {
+        ScenePreservingScrollView(scrollsToTopOnTabReselect: true) {
             LazyVStack(alignment: .leading, spacing: HomeLayout.sectionSpacing) {
                 listeningModes
                 HomeToplistsSection(model: charts, contentInset: layout.contentInset)

@@ -791,6 +791,10 @@ public struct IOSMainWindow: View {
     @State private var homePath: [Destination] = []
     @State private var searchPath: [Destination] = []
     @State private var libraryPath: [Destination] = []
+    /// Re-taps of the already-selected tab, per tab; each stack reads
+    /// its own count through `\.tabReselectCount` and the tab root's
+    /// scroll view scrolls to the top when it changes.
+    @State private var tabReselectCounts: [IOSTab: Int] = [:]
     @State private var iPadPath: [Destination] = []
     /// Last seen depth of each path above, to tell a push (tap a card/row
     /// into a detail page) from a pop or a reset.
@@ -1075,7 +1079,7 @@ public struct IOSMainWindow: View {
 
             ExpandableBottomChrome(
                 selection: $selectedTab,
-                onReselect: popToRoot,
+                onReselect: reselectTab,
                 isLandscape: isLandscapePhone,
                 transitionNamespace: nowPlayingTransition
             )
@@ -1095,6 +1099,25 @@ public struct IOSMainWindow: View {
         case .home: homePath = []
         case .search: searchPath = []
         case .library: libraryPath = []
+        }
+    }
+
+    /// Re-tapping the selected tab, the system TabView behaviour: on
+    /// the root it scrolls the page back to the top; from a pushed
+    /// page it pops to the root first and scrolls to the top once the
+    /// pop has landed. The count bump is what the root's scroll view
+    /// observes (`\.tabReselectCount`).
+    private func reselectTab(_ tab: IOSTab) {
+        let bump = { tabReselectCounts[tab, default: 0] += 1 }
+        guard !binding(for: tab).wrappedValue.isEmpty else {
+            bump()
+            return
+        }
+        popToRoot(tab)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            // Still on the root: if the user already pushed somewhere
+            // new, leave that page (and the root under it) alone.
+            if binding(for: tab).wrappedValue.isEmpty { bump() }
         }
     }
 
@@ -1138,6 +1161,7 @@ public struct IOSMainWindow: View {
             content().appDestinations()
         }
         .environment(\.currentTab, tab)
+        .environment(\.tabReselectCount, tabReselectCounts[tab] ?? 0)
     }
 
     @ViewBuilder

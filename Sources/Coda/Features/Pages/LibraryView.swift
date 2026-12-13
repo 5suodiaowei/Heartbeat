@@ -246,7 +246,7 @@ struct LibraryView: View {
     }
 
     private var phonePage: some View {
-        ProfileDetailPage() {
+        ProfileDetailPage(scrollsToTopOnTabReselect: true) {
             if account.provider.supports(.accountSync) { SyncedLoginButtons() }
             if let profile = account.profile {
                 PlaylistDetailHero(

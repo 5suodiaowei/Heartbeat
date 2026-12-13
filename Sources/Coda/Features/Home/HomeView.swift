@@ -253,7 +253,7 @@ private struct StandardHomeView: View {
     /// from the real layout size (same gate as the 3D pages).
     private func homeContent(size: CGSize, safeAreaInsets: EdgeInsets) -> some View {
         let isLandscapePhone = phoneLayout.isEnabled && size.width >= 600 && size.height <= size.width
-        return ScenePreservingScrollView {
+        return ScenePreservingScrollView(scrollsToTopOnTabReselect: true) {
             homeBody
         }
         // iPhone landscape only: the shared bottom row sits in its own

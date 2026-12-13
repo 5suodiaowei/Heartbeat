@@ -14,19 +14,24 @@ struct ProfileDetailLayout: DynamicProperty {
 struct ProfileDetailPage<Content: View>: View {
     var artworkBackdropURL: String?
     var usesArtworkBackdrop: Bool
+    /// Tab roots only （资料库）: re-tapping the selected tab scrolls
+    /// back to the top. Artist / user profile pages leave it off.
+    var scrollsToTopOnTabReselect: Bool
     @ViewBuilder var content: () -> Content
     private var layout = ProfileDetailLayout()
     @Environment(\.colorScheme) private var colorScheme
 
     init(artworkBackdropURL: String? = nil, usesArtworkBackdrop: Bool = false,
+         scrollsToTopOnTabReselect: Bool = false,
          @ViewBuilder content: @escaping () -> Content) {
         self.artworkBackdropURL = artworkBackdropURL
         self.usesArtworkBackdrop = usesArtworkBackdrop
+        self.scrollsToTopOnTabReselect = scrollsToTopOnTabReselect
         self.content = content
     }
 
     var body: some View {
-        ScenePreservingScrollView() {
+        ScenePreservingScrollView(scrollsToTopOnTabReselect: scrollsToTopOnTabReselect) {
             VStack(alignment: .leading, spacing: layout.sectionSpacing) {
                 content()
             }

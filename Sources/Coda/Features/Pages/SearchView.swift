@@ -468,7 +468,7 @@ struct SearchView: View {
     }
 
     private var mixedResults: some View {
-        ScenePreservingScrollView {
+        ScenePreservingScrollView(scrollsToTopOnTabReselect: true) {
             VStack(alignment: .leading, spacing: Theme.Spacing.section) {
                 if searchText.trimmingCharacters(in: .whitespaces).isEmpty {
                     // 没打字时只显示浏览类别（不抄热门推荐）。
