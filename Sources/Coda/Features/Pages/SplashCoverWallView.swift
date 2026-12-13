@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// 开屏封面墙：上部倾斜漂移的封面墙 + 扫光，向下渐隐到背景色；
-// 下方标题/胶囊按钮。动画页没有 App 图标（图标只在静态启动图上）。
+// 开屏封面墙：倾斜漂移的封面墙 + 扫光，铺满整个屏幕、
+// 延伸到标题和按钮后面；标题/胶囊按钮叠在墙上面。
+// 动画页没有 App 图标（图标只在静态启动图上）。
 //
 // 动效改编自 Stringers 手机动效库的「弧光海报引导流」
 // (living-posters-carousel, https://stringers.io/motion/,
@@ -14,11 +15,13 @@
 // 详见 ThirdPartyNotices/StringersLivingPosters.md。
 
 #if os(iOS)
+import CryptoKit
 import SwiftUI
 
 /// 冷启动开屏页。每次冷启动显示（由 IOSMainWindow 的 @State 控制，
 /// 从后台切回不重播）；不自动跳转、不任意点跳转，只有按钮能走：
 /// 未登录「登陆」进账号登录页，已登录「音乐」进主页。
+@MainActor
 struct SplashCoverWallView: View {
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var manager = MusicAccountManager.shared
@@ -27,10 +30,19 @@ struct SplashCoverWallView: View {
     /// 点「音乐」后由根视图淡出开屏页。
     var onEnter: () -> Void
 
-    @State private var coverURLs: [URL] = []
+    /// 墙上只放图片已经就绪的封面（URL + 已解码图片成对保存）。
+    /// 没加载完的封面绝不上墙，漂移进屏幕的格子不会先白着再出图。
+    @State private var readyCovers: [SplashReadyCover]
     @State private var showLoginList = false
     @State private var loginProvider: MusicProvider?
-    @State private var appeared = false
+
+    init(onEnter: @escaping () -> Void) {
+        self.onEnter = onEnter
+        // 同步种子：上次缓存的封面 URL + 已落盘的图片，第一帧直接显示。
+        // 以前 coverURLs 从空数组起步、靠 .task 异步填充，图片又要等
+        // ImageCache 异步读盘/网络，冷启动先白屏几秒。
+        _readyCovers = State(initialValue: SplashCoverCache.seed)
+    }
 
     /// 冷启动第一帧 profile 还没加载（bootstrap 异步），isLoggedIn 会误判；
     /// 用同步可读的 cookie / 已保存账号判断，和 FirstLaunchOnboarding 一致。
@@ -45,38 +57,32 @@ struct SplashCoverWallView: View {
         GeometryReader { geo in
             ZStack {
                 background.ignoresSafeArea()
-                // 演示布局：封面墙只占上部约三分之二，向下渐隐到背景色；
-                // 动画页没有 App 图标（图标只在系统静态启动图上）。
-                SplashCoverWall(coverURLs: coverURLs, colorScheme: colorScheme)
-                    .frame(width: geo.size.width, height: geo.size.height * 0.72)
-                    .mask(
-                        LinearGradient(
-                            stops: [
-                                .init(color: .black, location: 0),
-                                .init(color: .black, location: 0.68),
-                                .init(color: .clear, location: 1),
-                            ],
-                            startPoint: .top, endPoint: .bottom)
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                // 封面墙铺满整个屏幕、延伸到标题和按钮后面，
+                // 不做底部模糊渐变淡出带；动画页没有 App 图标
+                // （图标只在系统静态启动图上）。
+                SplashCoverWall(covers: readyCovers, colorScheme: colorScheme)
+                    // 高度留 15% 余量盖住安全区，封面一直铺到屏幕上下边缘。
+                    .frame(width: geo.size.width, height: geo.size.height * 1.15)
                     .ignoresSafeArea()
+                // 整体均匀轻压一层（不是渐变），保证标题在
+                // 深色/浅色封面上都看得清。
+                background.opacity(0.28)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
                 VStack(spacing: 0) {
                     Spacer()
                     Text("Heartbeat")
                         .font(.system(size: 42, weight: .bold))
                         .foregroundStyle(foreground)
+                        .shadow(color: background.opacity(0.55), radius: 12)
                     SplashNeonButton(title: isLoggedIn ? "音乐" : "登陆", colorScheme: colorScheme) {
                         if isLoggedIn { onEnter() } else { showLoginList = true }
                     }
                     .padding(.top, 20)
                 }
+                // 标题/按钮第一帧就是正常颜色，不做淡入（以前先灰后黑）。
                 .padding(.bottom, geo.size.height * 0.13)
-                .opacity(appeared ? 1 : 0)
-                .offset(y: appeared ? 0 : 14)
             }
-        }
-        .onAppear {
-            withAnimation(.spring(response: 0.8, dampingFraction: 0.85)) { appeared = true }
         }
         .task(id: isLoggedIn) { await loadCovers() }
         .sheet(isPresented: $showLoginList) {
@@ -128,22 +134,43 @@ struct SplashCoverWallView: View {
 
     // MARK: - 封面数据
 
-    /// 先用上次缓存的封面 URL 立刻显示，再异步刷新并回写缓存；
-    /// 拉不到就保持缓存/占位，绝不白屏卡住。
+    /// 第一帧已用同步种子（缓存里图片就绪的封面）显示；这里异步刷新：
+    /// 新封面整批预加载完、只保留加载成功的，再整墙替换。没加载到的
+    /// 封面不上墙，所以漂移过程中不会出现白格再加载出来。
     private func loadCovers() async {
         let key = isLoggedIn ? SplashCoverCache.recentKey : SplashCoverCache.hotKey
-        let cached = SplashCoverCache.urls(forKey: key)
-        if !cached.isEmpty { coverURLs = cached }
-
-        let fetched: [URL]
-        if isLoggedIn {
-            fetched = await Self.recentCoverURLs()
-        } else {
-            fetched = await Self.hotCoverURLs()
+        var fetched = isLoggedIn ? await Self.recentCoverURLs() : await Self.hotCoverURLs()
+        if fetched.isEmpty {
+            // 网络拉不到就退回上次缓存的 URL，同样整批预加载后再上墙。
+            fetched = SplashCoverCache.urls(forKey: key)
         }
         guard !Task.isCancelled, !fetched.isEmpty else { return }
-        coverURLs = fetched
         SplashCoverCache.store(fetched, forKey: key)
+        // 墙上最多用 36 张（排列会打散重复），整批加载完才替换。
+        let wanted = Array(fetched.prefix(36))
+        guard wanted != readyCovers.map(\.url) else { return }
+        let loaded = await Self.preload(wanted)
+        guard !Task.isCancelled, !loaded.isEmpty else { return }
+        withAnimation(.easeInOut(duration: 0.35)) { readyCovers = loaded }
+    }
+
+    /// 并发预加载整批封面，只返回加载成功的（保持原顺序）。
+    private static func preload(_ urls: [URL]) async -> [SplashReadyCover] {
+        await withTaskGroup(of: (Int, SplashReadyCover?).self) { group in
+            for (offset, url) in urls.enumerated() {
+                group.addTask {
+                    guard let image = await ImageCache.shared.image(for: url) else {
+                        return (offset, nil)
+                    }
+                    return (offset, SplashReadyCover(url: url, image: image))
+                }
+            }
+            var results: [(Int, SplashReadyCover)] = []
+            for await (offset, cover) in group {
+                if let cover { results.append((offset, cover)) }
+            }
+            return results.sorted { $0.0 < $1.0 }.map(\.1)
+        }
     }
 
     /// 已登录：最近播放封面（与主页最近播放同一接口）。
@@ -170,6 +197,13 @@ struct SplashCoverWallView: View {
     }
 }
 
+/// 图片已经就绪的开屏封面：URL 与已解码图片成对保存，
+/// 墙上每一格渲染时直接用现成图片，不做逐格异步加载。
+private struct SplashReadyCover {
+    let url: URL
+    let image: PlatformImage
+}
+
 /// 开屏封面 URL 的本地缓存（只存 URL 字符串，图片本身走 ImageCache 磁盘缓存）。
 private enum SplashCoverCache {
     static let recentKey = "splash.recentCoverURLs"
@@ -182,20 +216,52 @@ private enum SplashCoverCache {
     static func store(_ urls: [URL], forKey key: String) {
         UserDefaults.standard.set(urls.prefix(60).map(\.absoluteString), forKey: key)
     }
+
+    /// 冷启动同步种子：进程内只算一次（视图 struct 会被反复重建，
+    /// 不能每次 init 都读盘）。优先当前登录态对应的缓存，空了用另一份，
+    /// 保证只要以前拉到过封面，第一帧墙上就有真封面。
+    @MainActor
+    static let seed: [SplashReadyCover] = {
+        let loggedIn = AccountStore.shared.hasAuthCookie
+            || !MusicAccountManager.shared.accounts.isEmpty
+        var urls = SplashCoverCache.urls(forKey: loggedIn ? recentKey : hotKey)
+        if urls.isEmpty {
+            urls = SplashCoverCache.urls(forKey: loggedIn ? hotKey : recentKey)
+        }
+        // 只保留图片同步可用的封面；读不到图片的 URL 不上墙，
+        // 免得格子先空着、异步加载回来才出图。
+        return urls.prefix(36).compactMap { url in
+            guard let image = ImageCache.shared.cachedImage(for: url) ?? diskImage(for: url)
+            else { return nil }
+            return SplashReadyCover(url: url, image: image)
+        }
+    }()
+
+    /// 同步直读 ImageCache 的磁盘文件（文件名是 URL 的 MD5，与
+    /// ImageCache.cacheKey 一致）。只为开屏第一帧用，读不到就返回 nil，
+    /// 卡片先显示内置占位、异步加载回来再淡入。
+    private static func diskImage(for url: URL) -> PlatformImage? {
+        let digest = Insecure.MD5.hash(data: Data(url.imageSourceURL.absoluteString.utf8))
+        let key = digest.map { String(format: "%02x", $0) }.joined()
+        guard let data = try? Data(contentsOf: CodaPaths.imageCache.appendingPathComponent(key))
+        else { return nil }
+        return PlatformImage(data: data)
+    }
 }
 
 // MARK: - 封面墙
 
 /// 倾斜漂移的封面墙：相邻行反向缓慢漂移，扫光每 5.5s 扫过，
 /// 拖动整墙跟随、松手带惯性（衰减 exp(-2.6t)，同参考实现）。
+@MainActor
 private struct SplashCoverWall: View {
-    let coverURLs: [URL]
+    /// 图片全部就绪的封面；为空时整墙显示彩色渐变占位（不白屏）。
+    let covers: [SplashReadyCover]
     let colorScheme: ColorScheme
 
     // 参考实现参数按演示画布等比缩放：演示 pitchX 150、行交错 57、
     // 倾斜 -0.165 rad、漂移 600pt/22s、扫光周期 5.5s。真机按屏宽
-    // 算 pitch，保证一排约 3.5–4 张可见（演示密度），而不是固定
-    // 150pt 在手机上只剩约 2 张巨型封面。
+    // 算 pitch，一排约 3 张出头可见，封面明显放大。
     private struct Metrics {
         let pitchX: CGFloat
         let pitchY: CGFloat
@@ -208,7 +274,7 @@ private struct SplashCoverWall: View {
 
     private func metrics(for size: CGSize) -> Metrics {
         let scale: CGFloat = 1.16
-        let pitchX = min(108, max(78, size.width / 4.55))
+        let pitchX = min(132, max(92, size.width / 3.7))
         let pitchY = pitchX * 1.15
         let visibleWidth = size.width / scale
         let visibleHeight = size.height / scale
@@ -275,12 +341,24 @@ private struct SplashCoverWall: View {
         let drift = CGFloat(t) * 600 / 22
         let drag = dragOffset(now: now)
         let cycle = m.pitchX * CGFloat(m.cardsPerRow)
+        let steps = Self.arrangementSteps(count: covers.count, cardsPerRow: m.cardsPerRow)
         ZStack {
-            VStack(spacing: m.pitchY - m.cardSize) {
+            // 绝对定位逐张摆放，不用 VStack/HStack：墙的理想尺寸比容器大，
+            // 栈布局会把封面纵向压缩成横长方形（真机上脸被拉扁就是这个），
+            // 甚至压成细条露出大片空白。绝对定位下每张恒为正方形。
+            ZStack {
                 ForEach(0..<m.rowCount, id: \.self) { row in
-                    rowView(row: row, metrics: m, drift: drift, drag: drag, cycle: cycle)
+                    ForEach(0..<(m.cardsPerRow * 2), id: \.self) { col in
+                        coverCard(row: row, col: col, metrics: m, steps: steps)
+                            .position(x: cardX(row: row, col: col, metrics: m,
+                                               drift: drift, drag: drag, cycle: cycle)
+                                        + m.cardSize / 2,
+                                      y: CGFloat(row) * m.pitchY + m.cardSize / 2)
+                    }
                 }
             }
+            .frame(width: cycle * 2, height: m.pitchY * CGFloat(m.rowCount),
+                   alignment: .topLeading)
             .rotationEffect(.radians(-0.165))
             .scaleEffect(m.scale)
             sweep(size: size, time: t)
@@ -289,35 +367,69 @@ private struct SplashCoverWall: View {
         .clipped()
     }
 
-    private func rowView(row: Int, metrics m: Metrics, drift: CGFloat, drag: CGFloat, cycle: CGFloat) -> some View {
+    private func cardX(row: Int, col: Int, metrics m: Metrics,
+                       drift: CGFloat, drag: CGFloat, cycle: CGFloat) -> CGFloat {
         let direction: CGFloat = row % 2 == 0 ? 1 : -1
         var offset = direction * drift + drag + CGFloat(row) * m.stagger
         offset = offset.truncatingRemainder(dividingBy: cycle)
         if offset > 0 { offset -= cycle }
-        return HStack(spacing: m.pitchX - m.cardSize) {
-            ForEach(0..<(m.cardsPerRow * 2), id: \.self) { col in
-                coverCard(index: row * m.cardsPerRow + (col % m.cardsPerRow), size: m.cardSize)
+        return offset + CGFloat(col) * m.pitchX
+    }
+
+    /// 打散排列步长：封面序号 = (列×stepX + 行×stepY) mod 总数。
+    /// 选让横/竖/斜相邻及行周期接缝处序号距离都尽量大的步长，
+    /// 同一张封面不再相邻重复，重复间隔拉到最远。
+    private static var stepCache: [String: (Int, Int)] = [:]
+    private static func arrangementSteps(count: Int, cardsPerRow: Int) -> (Int, Int) {
+        guard count > 2 else { return (1, 1) }
+        let cacheKey = "\(count)-\(cardsPerRow)"
+        if let cached = stepCache[cacheKey] { return cached }
+        func circularDistance(_ value: Int) -> Int {
+            let r = ((value % count) + count) % count
+            return min(r, count - r)
+        }
+        var best = (1, 1)
+        var bestScore = -1
+        for stepX in 1..<count {
+            for stepY in 1..<count {
+                let score = min(circularDistance(stepX), circularDistance(stepY),
+                                circularDistance(stepX + stepY), circularDistance(stepX - stepY),
+                                circularDistance((cardsPerRow - 1) * stepX))
+                if score > bestScore {
+                    bestScore = score
+                    best = (stepX, stepY)
+                }
             }
         }
-        .offset(x: offset)
-        .frame(height: m.cardSize)
+        stepCache[cacheKey] = best
+        return best
     }
 
     @ViewBuilder
-    private func coverCard(index: Int, size: CGFloat) -> some View {
-        let url = coverURLs.isEmpty ? nil : coverURLs[index % coverURLs.count]
+    private func coverCard(row: Int, col: Int, metrics m: Metrics, steps: (Int, Int)) -> some View {
+        let size = m.cardSize
+        let index = covers.isEmpty ? 0
+            : ((col % m.cardsPerRow) * steps.0 + row * steps.1) % covers.count
         let radius = max(10, size * 0.15)
-        CachedAsyncImage(url: url, animated: false) {
-            // 内置兜底：渐变 + 音符，封面没拉到时也不白屏。
-            ZStack {
+        ZStack {
+            if covers.isEmpty {
+                // 一张就绪封面都没有（首次安装/缓存被清）：彩色渐变占位，
+                // 第一帧就显示，绝不白屏；新封面整批加载完再整墙替换。
                 LinearGradient(colors: Self.placeholderColors[index % Self.placeholderColors.count],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
                 Image(systemName: "music.note")
                     .font(.system(size: size * 0.32, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.85))
+            } else {
+                // 图片已就绪，渲染时直接用，不逐格异步加载，
+                // 漂移进屏幕的格子不会先白着再出图。
+                Image(platformImage: covers[index].image)
+                    .resizable()
+                    .scaledToFill()
             }
         }
         .frame(width: size, height: size)
+        .fixedSize()
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -373,16 +485,19 @@ private struct SplashNeonButton: View {
                     .padding(.vertical, 10)
                     .frame(minWidth: 84, minHeight: 40)
                     .background(
-                        Capsule().fill((colorScheme == .dark ? Color.white : Color.black)
-                            .opacity(colorScheme == .dark ? 0.10 : 0.05))
+                        ZStack {
+                            // Outer glow only: blurred rim sits behind the
+                            // solid fill, so it can only show outside.
+                            Capsule()
+                                .stroke(glow.opacity(0.35 + 0.35 * breathe), lineWidth: 2)
+                                .blur(radius: CGFloat(6 + 5 * breathe))
+                            // Solid fill matching the background (demo:
+                            // clean interior, colour only around the edge).
+                            Capsule().fill(colorScheme == .dark ? Color.black : Color.white)
+                        }
                     )
                     .overlay(
                         Capsule().strokeBorder(glow.opacity(0.65 + 0.35 * breathe), lineWidth: 1.4)
-                    )
-                    .overlay(
-                        Capsule()
-                            .stroke(glow.opacity(0.35 + 0.35 * breathe), lineWidth: 2)
-                            .blur(radius: CGFloat(6 + 5 * breathe))
                     )
                     .shadow(color: glow.opacity(0.45 + 0.35 * breathe),
                             radius: CGFloat(10 + 10 * breathe), y: 0)
