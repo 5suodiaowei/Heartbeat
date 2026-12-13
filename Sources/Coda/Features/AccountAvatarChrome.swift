@@ -12,8 +12,8 @@ import UIKit
 /// glass pieces in one GlassEffectContainer, merged into the
 /// single circle while closed and separating liquidly as they
 /// spread left — and grows the account menu down out of the
-/// capsule like a system menu (content resolving from a brief
-/// blur, closing shrinks back up into the capsule as the
+/// avatar circle like a system menu (content resolving from a brief
+/// blur, closing shrinks back up into the circle as the
 /// pieces merge). Opening it touches nothing else: no tab
 /// bar, mini player, safe area or page layout changes, so
 /// nothing under it re-lays-out.
@@ -75,11 +75,11 @@ struct AccountAvatarChrome: View {
     /// nearly critically damped shrink back on close.
     private var menuOpenSpring: Animation {
         reduceMotion ? .easeOut(duration: 0.15)
-                     : .spring(response: 0.36, dampingFraction: 0.86)
+                     : .spring(response: 0.38, dampingFraction: 0.82)
     }
     private var menuCloseSpring: Animation {
         reduceMotion ? .easeOut(duration: 0.12)
-                     : .spring(response: 0.30, dampingFraction: 0.95)
+                     : .spring(response: 0.28, dampingFraction: 0.95)
     }
 
     var body: some View {
@@ -320,14 +320,15 @@ struct AccountAvatarChrome: View {
             ? 48 : CGFloat(manager.accounts.count) * 56
         let menuHeight = 12 + accountsHeight + 9 + 3 * 48
         let p = reduceMotion ? 1 : menuProgress
-        // The card grows out of the account capsule: at p = 0 its
-        // bounds are the capsule's (same width, height and corner
-        // radius), shifted down over the cluster row.
-        let morphWidth = max(lerp(capsuleWidth, menuWidth, p), 44)
-        let morphHeight = max(lerp(clusterSize, menuHeight, p), 44)
-        let cornerRadius = lerp(clusterSize / 2, 26, min(max(p, 0), 1))
-        // At p = 0 the capsule-shaped card coincides with the
-        // avatar capsule: the menu's resting top edge sits one
+        // The card grows out of the avatar circle itself, like a
+        // system menu out of its button: at p = 0 its bounds are
+        // the circle's (same size, same corner radius), trailing
+        // edge aligned with the circle's, shifted up over it.
+        let morphWidth = max(lerp(clusterSize, menuWidth, p), clusterSize)
+        let morphHeight = max(lerp(clusterSize, menuHeight, p), clusterSize)
+        let cornerRadius = lerp(clusterSize / 2, 24, min(max(p, 0), 1))
+        // At p = 0 the circle-shaped card coincides with the
+        // avatar circle: the menu's resting top edge sits one
         // gap below the cluster, so shift up by the cluster
         // height plus that gap. The right edge needs no shift —
         // the morphing frame is trailing-aligned, like the capsule.
@@ -367,12 +368,12 @@ struct AccountAvatarChrome: View {
         // is clipped to the growing card, so showing it early cannot
         // spill over the button.
         .blur(radius: reduceMotion ? 0
-            : (menuClosing ? 6 * (1 - fade(p, 0.3, 0.6))
-                           : 10 * (1 - fade(p, 0.1, 0.5))))
+            : (menuClosing ? 8 * (1 - fade(p, 0.5, 0.85))
+                           : 12 * (1 - fade(p, 0.05, 0.45))))
         .opacity(reduceMotion ? 1
-            : (menuClosing ? fade(p, 0.35, 0.65) : fade(p, 0.15, 0.45)))
-        .scaleEffect(lerp(0.94, 1, fade(p, 0, 0.55)), anchor: .topTrailing)
-        .frame(width: morphWidth, height: morphHeight, alignment: .top)
+            : (menuClosing ? fade(p, 0.5, 0.8) : fade(p, 0.08, 0.4)))
+        .frame(width: morphWidth, height: morphHeight, alignment: .topTrailing)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .modifier(FloatingGlassSurface(
             shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
             interactive: true))
@@ -380,7 +381,7 @@ struct AccountAvatarChrome: View {
         // The glass itself is present almost immediately; only the
         // content fades in. On close it stays solid while shrinking
         // back into the circle and fades at the very end.
-        .opacity(reduceMotion ? menuProgress : fade(menuProgress, 0, 0.22))
+        .opacity(reduceMotion ? menuProgress : fade(menuProgress, 0, 0.05))
         .allowsHitTesting(menuProgress > 0.5)
         .accessibilityHidden(menuProgress < 0.5)
     }
