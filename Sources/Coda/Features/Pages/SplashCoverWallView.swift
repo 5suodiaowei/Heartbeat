@@ -10,7 +10,7 @@
 // (600pt / 22s)、扫光周期 5.5s、拖拽惯性衰减 exp(-2.6t)、
 // 入场弹簧 (response 0.8, damping 0.85) 与按钮按压弹簧
 // (response 0.3, damping 0.45)。原版海报是 Metal 逐像素程序绘制，
-// 这里换成真实歌曲封面（SwiftUI 视图 + 现有 ImageCache），背景跟随
+// 这里换成真实歌曲封面（单个 Canvas 绘制 + 现有 ImageCache），背景跟随
 // 设置里的主题模式（默认深色；跟随系统时才看系统外观，由
 // IOSMainWindow 给开屏单独挂 .preferredColorScheme），按钮改为霓虹呼吸黑白版。
 // 详见 ThirdPartyNotices/StringersLivingPosters.md。
@@ -429,7 +429,14 @@ private struct SplashCoverWall: View {
         return offset
     }
 
-    @ViewBuilder
+    // 整墙单个 Canvas 绘制，不再是几十个卡片视图：以前
+    // TimelineView 每帧重建约 70 张卡的视图树（每张 ZStack+
+    // Image+clip+描边），冷启动头几帧还要叠加主界面构建和
+    // 纹理上传，就是那一下卡顿掉帧。原版 Stringers 是 Metal
+    // 逐像素绘制，整墙一个绘制面；Canvas 同理一个图层，
+    // 每帧只是把已解码封面按原坐标画一遍。布局数学与旧版
+    // 完全一致：metrics/cardX/排列步长/剔除条件/倾斜/缩放
+    // 都没动，封面大小、间隙、排版、标题按钮位置不变。
     private func wall(size: CGSize, time t: TimeInterval, now: Date) -> some View {
         let m = metrics(for: size)
         // 漂移速度同参考（600pt/22s），连续累计后按行周期取模，无缝循环。
@@ -438,43 +445,41 @@ private struct SplashCoverWall: View {
         let cycle = m.pitchX * CGFloat(m.cardsPerRow)
         let steps = Self.arrangementSteps(count: covers.count, cardsPerRow: m.cardsPerRow,
                                           rowCount: m.rowCount)
-        ZStack {
-            // 绝对定位逐张摆放，不用 VStack/HStack：墙的理想尺寸比容器大，
-            // 栈布局会把封面纵向压缩成横长方形（真机上脸被拉扁就是这个），
-            // 甚至压成细条露出大片空白。绝对定位下每张恒为正方形。
-            ZStack {
-                // 四边各多铺 overscan 行/列，倾斜后四角也被封面
-                // 盖住；位置整体平移同样的量，墙中心不变，
-                // 封面大小/间距/标题按钮位置都不受影响。
-                // 但逻辑上铺满的约 200 张卡只有约三分之一在
-                // 屏幕内：中心超出屏幕探出量+一张卡余量的卡
-                // 完全在屏外，直接不渲染，首帧少光栅化一百多
-                // 张、每帧也少重建一百多个视图。余量有一整张
-                // 卡，漂移/拖拽时卡都是在屏外进出，不会露白、
-                // 不会闪，四角覆盖和以前完全一样。
-                let innerWidth = cycle * 2 + CGFloat(m.overscanCols * 2) * m.pitchX
-                let innerHeight = m.pitchY * CGFloat(m.rowCount + m.overscanRows * 2)
-                ForEach(-m.overscanRows..<(m.rowCount + m.overscanRows), id: \.self) { row in
-                    ForEach(-m.overscanCols..<(m.cardsPerRow * 2 + m.overscanCols), id: \.self) { col in
+        let innerWidth = cycle * 2 + CGFloat(m.overscanCols * 2) * m.pitchX
+        let innerHeight = m.pitchY * CGFloat(m.rowCount + m.overscanRows * 2)
+        return ZStack {
+            Canvas(opaque: false) { context, canvasSize in
+                // 与旧版坐标系等价：内层墙在外层居中，绕中心
+                // 旋转 -0.165 rad 再缩放 scale。
+                context.translateBy(x: canvasSize.width / 2, y: canvasSize.height / 2)
+                context.rotate(by: .radians(-0.165))
+                context.scaleBy(x: m.scale, y: m.scale)
+                context.translateBy(x: -innerWidth / 2, y: -innerHeight / 2)
+                for row in -m.overscanRows..<(m.rowCount + m.overscanRows) {
+                    for col in -m.overscanCols..<(m.cardsPerRow * 2 + m.overscanCols) {
                         let x = cardX(row: row, col: col, metrics: m,
                                       drift: drift, drag: drag, cycle: cycle)
                             + CGFloat(m.overscanCols) * m.pitchX
                             + m.cardSize / 2
                         let y = CGFloat(row + m.overscanRows) * m.pitchY
                             + m.cardSize / 2
-                        if abs(x - innerWidth / 2) <= m.reachX + m.cardSize,
-                           abs(y - innerHeight / 2) <= m.reachY + m.cardSize {
-                            coverCard(row: row, col: col, metrics: m, steps: steps)
-                                .position(x: x, y: y)
-                        }
+                        // 屏外剔除条件与旧版一致（中心超出探出量
+                        // +一张卡余量才跳过），四角覆盖不变。
+                        guard abs(x - innerWidth / 2) <= m.reachX + m.cardSize,
+                              abs(y - innerHeight / 2) <= m.reachY + m.cardSize
+                        else { continue }
+                        drawCard(context: context, row: row, col: col,
+                                 center: CGPoint(x: x, y: y),
+                                 metrics: m, steps: steps)
                     }
                 }
+            } symbols: {
+                // 占位墙的音符（无封面时用），尺寸在绘制时缩放。
+                Image(systemName: "music.note")
+                    .font(.system(size: 32, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .tag(1)
             }
-            .frame(width: cycle * 2 + CGFloat(m.overscanCols * 2) * m.pitchX,
-                   height: m.pitchY * CGFloat(m.rowCount + m.overscanRows * 2),
-                   alignment: .topLeading)
-            .rotationEffect(.radians(-0.165))
-            .scaleEffect(m.scale)
             sweep(size: size, time: t)
         }
         .frame(width: size.width, height: size.height)
@@ -562,8 +567,11 @@ private struct SplashCoverWall: View {
         return best
     }
 
-    @ViewBuilder
-    private func coverCard(row: Int, col: Int, metrics m: Metrics, steps: (Int, Int)) -> some View {
+    /// 在 Canvas 里画一张卡，样子与旧 coverCard 完全一致：
+    /// 深灰垫底、封面 scaledToFill、圆角裁剪、0.5pt 描边；
+    /// 无封面时彩色渐变+音符占位。
+    private func drawCard(context: GraphicsContext, row: Int, col: Int,
+                          center: CGPoint, metrics m: Metrics, steps: (Int, Int)) {
         let size = m.cardSize
         // overscan 行/列的 row/col 可为负，序号取模要归一到正数。
         let colIndex = ((col % m.cardsPerRow) + m.cardsPerRow) % m.cardsPerRow
@@ -571,38 +579,47 @@ private struct SplashCoverWall: View {
         let index = covers.isEmpty ? 0
             : ((rawIndex % covers.count) + covers.count) % covers.count
         let radius = max(10, size * 0.15)
-        ZStack {
-            // 不透明白底绝不能当卡片底色：图片光栅化慢一帧时
-            // 露出的就是白格子。垫一层深灰，正常被封面完全盖住，
-            // 万一慢一帧也不是白闪。
-            Color(white: 0.12)
-            if covers.isEmpty {
-                // 一张就绪封面都没有（首次安装/缓存被清）：彩色渐变占位，
-                // 第一帧就显示，绝不白屏；本次开屏全程占位，
-                // 异步刷到的真封面只存缓存，下次冷启动再生效。
-                LinearGradient(colors: Self.placeholderColors[index % Self.placeholderColors.count],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                Image(systemName: "music.note")
-                    .font(.system(size: size * 0.32, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.85))
-            } else {
-                // 图片已就绪，渲染时直接用，不逐格异步加载，
-                // 漂移进屏幕的格子不会先白着再出图。
-                Image(platformImage: covers[index].image)
-                    .resizable()
-                    .scaledToFill()
+        let rect = CGRect(x: center.x - size / 2, y: center.y - size / 2,
+                          width: size, height: size)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let path = shape.path(in: rect)
+        // 不透明白底绝不能当卡片底色：垫一层深灰，正常被封面
+        // 完全盖住，万一慢一帧也不是白闪。
+        context.fill(path, with: .color(Color(white: 0.12)))
+        var clipped = context
+        clipped.clip(to: path)
+        if covers.isEmpty {
+            // 一张就绪封面都没有（首次安装/缓存被清）：彩色渐变
+            // 占位，第一帧就显示，绝不白屏。
+            let colors = Self.placeholderColors[index % Self.placeholderColors.count]
+            clipped.fill(path, with: .linearGradient(
+                Gradient(colors: colors),
+                startPoint: rect.origin,
+                endPoint: CGPoint(x: rect.maxX, y: rect.maxY)))
+            if let note = clipped.resolveSymbol(id: 1) {
+                let noteHeight = size * 0.32
+                clipped.draw(note, in: CGRect(
+                    x: center.x - noteHeight * 0.4, y: center.y - noteHeight / 2,
+                    width: noteHeight * 0.8, height: noteHeight))
             }
+        } else {
+            // 图片已就绪直接画，不逐格异步加载，漂移进屏幕的
+            // 格子不会先白着再出图。scaledToFill 等价裁剪。
+            let image = covers[index].image
+            let imageSize = image.size
+            let fillScale = max(size / max(imageSize.width, 1),
+                                size / max(imageSize.height, 1))
+            let drawSize = CGSize(width: imageSize.width * fillScale,
+                                  height: imageSize.height * fillScale)
+            clipped.draw(Image(platformImage: image), in: CGRect(
+                x: center.x - drawSize.width / 2,
+                y: center.y - drawSize.height / 2,
+                width: drawSize.width, height: drawSize.height))
         }
-        .frame(width: size, height: size)
-        .fixedSize()
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(.white.opacity(colorScheme == .dark ? 0.12 : 0.18), lineWidth: 0.5)
-        )
-        // 不给每张卡加 shadow：整墙约 90 张卡随 TimelineView 逐帧
-        // 移动，clip+shadow 每帧都要离屏渲染，掉帧时刚漂移进
-        // 屏幕的格子来不及光栅化、先白一帧才出图。描边足够分层。
+        // 描边与旧版 strokeBorder 一致（内侧 0.5pt）。
+        context.stroke(shape.path(in: rect.insetBy(dx: 0.25, dy: 0.25)),
+                       with: .color(.white.opacity(colorScheme == .dark ? 0.12 : 0.18)),
+                       lineWidth: 0.5)
     }
 
     /// 扫光：5.5s 一周期，斜向光带扫过整墙（参考实现的 sweep）。
