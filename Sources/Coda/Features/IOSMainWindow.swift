@@ -1076,16 +1076,10 @@ public struct IOSMainWindow: View {
                 page(.search) { tabStack(.search) { SearchView(query: "").id(account.sessionRevision) } }
                 page(.library) { tabStack(.library) { LibraryView(showLogin: $showLogin) } }
             }
-            // The chrome overlays the pages and reserves no layout, so
-            // without this the last row of every scroll view (root pages
-            // and pushed pages alike) ends up hidden under the mini
-            // player + tab bar. Landscape hides the chrome and owns its
-            // own bottom row, so it gets no inset.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                Color.clear
-                    .frame(height: isLandscapePhone ? 0 : ExpandableBottomChrome.contentBottomInset)
-                    .allowsHitTesting(false)
-            }
+            // No bottom safeAreaInset here: it never reaches the scroll
+            // views inside the NavigationStacks. The pages carry the
+            // chrome clearance in their content instead
+            // (PlayerClearanceSpacer).
 
             ExpandableBottomChrome(
                 selection: $selectedTab,
