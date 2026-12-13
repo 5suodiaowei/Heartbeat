@@ -98,6 +98,10 @@ struct SettingsView: View {
                     } label: {
                         Label("主题模式", systemImage: "circle.lefthalf.striped.horizontal")
                     }
+                    // Open tick: simultaneous, so the tap still reaches the
+                    // picker and its menu opens; selection ticks via onChange
+                    // (re-picking the current mode only ticks on open).
+                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
                     .onChange(of: settings.appearance) { _ in ButtonHaptics.tap() }
                     Text("跟随系统会根据设备外观自动切换浅色和深色主题。")
                         .font(Theme.Typography.caption)

@@ -137,6 +137,9 @@ struct CustomSourcesSection: View {
                     .contentShape(Rectangle())
             }
             .animation(.easeInOut(duration: 0.3), value: isImportExpanded)
+            // Tick on expand/collapse via state change, never a tap gesture
+            // on the row: gestures on Form rows can swallow the row action.
+            .onChange(of: isImportExpanded) { _ in ButtonHaptics.tap() }
         } header: {
             HStack {
                 Text("自定义音源")

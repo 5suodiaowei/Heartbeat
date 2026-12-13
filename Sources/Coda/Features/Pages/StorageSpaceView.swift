@@ -40,6 +40,9 @@ struct SongCacheControls: View {
             } label: {
                 Label("上限", systemImage: "arrow.up.to.line")
             }
+            // Open tick, simultaneous so the menu still opens; selection
+            // ticks in the binding setter above.
+            .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
         }
         #endif
     }
