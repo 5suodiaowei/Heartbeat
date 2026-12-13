@@ -247,11 +247,16 @@ struct ExpandableBottomChrome: View {
                 .opacity(fade(p, 0.05, 0.45))
 
             selectionPill(width: width, centerY: centerY)
+            // Mid-morph blur only on the tab strip and circle icons.
+            // Blurring the whole bar smeared the avatar into a red
+            // halo ghost while it travelled; the avatar and glass
+            // stay crisp, single and un-duplicated throughout.
             tabs(width: width, centerY: centerY)
+                .blur(radius: morphBlur * 0.35)
             circleButtons(centerY: centerY)
+                .blur(radius: morphBlur * 0.35)
             profileSegment(x: profileX, width: profileWidth, centerY: centerY)
         }
-        .blur(radius: morphBlur * 0.35)
     }
 
     private func glassPiece<S: Shape>(_ shape: S) -> some View {
@@ -422,19 +427,18 @@ struct ExpandableBottomChrome: View {
     }
 
     private func avatarView(url: URL?, name: String, size: CGFloat, guest: Bool) -> some View {
-        CachedAsyncImage(url: url) {
+        // One consistent placeholder everywhere (capsule, menu rows):
+        // the grey person. The old red first-letter placeholder showed
+        // through mid-morph whenever a second avatar instance (menu
+        // row) had not loaded yet, or under the loaded image during
+        // the crossfade — the red "5" ghost. `animated: false` also
+        // stops the placeholder being drawn under a loaded avatar.
+        CachedAsyncImage(url: url, animated: false) {
             ZStack {
-                Circle().fill(guest ? AnyShapeStyle(Color.secondary.opacity(0.35))
-                                    : AnyShapeStyle(Theme.accentGradient))
-                if guest {
-                    Image(systemName: "person.fill")
-                        .font(.system(size: size * 0.45, weight: .semibold))
-                        .foregroundStyle(.white)
-                } else {
-                    Text(String(name.prefix(1)))
-                        .font(.system(size: size * 0.42, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
+                Circle().fill(Color.secondary.opacity(0.35))
+                Image(systemName: "person.fill")
+                    .font(.system(size: size * 0.45, weight: .semibold))
+                    .foregroundStyle(.white)
             }
         }
         .frame(width: size, height: size)
@@ -502,9 +506,14 @@ struct ExpandableBottomChrome: View {
         .padding(.vertical, 6)
         .frame(width: menuWidth)
         // Content resolves out of a blur as the card grows, the way the
-        // system menu's rows sharpen while it expands.
-        .blur(radius: reduceMotion ? 0 : 14 * (1 - fade(p, 0.1, 0.7)))
-        .opacity(reduceMotion ? 1 : fade(p, 0.08, 0.5))
+        // system menu's rows sharpen while it expands. It stays fully
+        // transparent until the card is mostly formed and clear of the
+        // capsule: fading in earlier left the account rows' avatar and
+        // name semi-transparent on top of the capsule avatar mid-morph
+        // (the red "5" ghost), and on close the same window fades the
+        // content out before the card shrinks back into the capsule.
+        .blur(radius: reduceMotion ? 0 : 14 * (1 - fade(p, 0.45, 0.9)))
+        .opacity(reduceMotion ? 1 : fade(p, 0.5, 0.85))
         .scaleEffect(lerp(0.92, 1, fade(p, 0, 0.8)), anchor: .bottom)
         .frame(width: morphWidth, height: morphHeight, alignment: .bottom)
         .modifier(FloatingGlassSurface(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)))
