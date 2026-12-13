@@ -236,7 +236,13 @@ struct IOSMiniPlayerBar: View {
         }
         .padding(.horizontal, presentation.isInline ? 8 : 12)
         .padding(.vertical, presentation.isInline ? 3 : 6)
-        .frame(maxWidth: .infinity)
+        // Overlay presentations own their frame height (52 at rest,
+        // 62 scroll-shrunk beside the round tab button): fill it, or
+        // the glass capsule stays at the content's intrinsic 52 and
+        // sits shorter than the circles flanking it. Accessory
+        // presentations keep the system's sizing.
+        .frame(maxWidth: .infinity,
+               maxHeight: presentation.drawsBackground ? .infinity : nil)
     }
 
     private var trackSummary: some View {

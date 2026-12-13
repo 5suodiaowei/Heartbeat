@@ -374,7 +374,14 @@ struct ExpandableBottomChrome: View {
                     .opacity(nativeGlass ? fade(p, 0, 0.3) : 0)
                     .position(x: horizontalInset + barHeight + barGap + barHeight / 2,
                               y: centerY)
+                // Scroll-shrunk, the avatar segment must be gone —
+                // the player stretches into its slot. Opacity alone
+                // did not remove it on device (the container kept
+                // rendering the piece over the player's next-track
+                // button), so scale it away like the add-account
+                // circle scales in.
                 glassSegment("profile", width: profileWidth)
+                    .scaleEffect(max(1 - m, 0.01))
                     .opacity(1 - m)
                     .position(x: profileX + profileWidth / 2, y: centerY)
             }
@@ -445,6 +452,7 @@ struct ExpandableBottomChrome: View {
                       y: centerY)
             profileButton(width: profileWidth,
                           textShown: fade(expansion, 0.65, 0.9))
+                .scaleEffect(max(1 - minimize, 0.01))
                 .opacity(1 - minimize)
                 .position(x: profileX + profileWidth / 2, y: centerY)
                 .allowsHitTesting(minimize < 0.5)
