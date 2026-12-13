@@ -40,6 +40,12 @@ struct ExpandableBottomChrome: View {
     /// 0 = full bar, 1 = scroll-shrunk (round tab button + wide player).
     @State private var minimize: CGFloat = 0
     @State private var isExpanded = false
+    /// True while the menu is shrinking back, so its content can fade
+    /// out earlier than it faded in (system menus clear their rows
+    /// quickly on the way back instead of smearing them).
+    @State private var menuClosing = false
+    /// 1 = mini player visible, 0 = hidden while the menu is open.
+    @State private var playerVisibility: CGFloat = 1
     /// Selection pill edges in tab units (at rest the pill spans
     /// [index, index + 1]). The two edges spring at different speeds, so
     /// the pill stretches liquidly while travelling between tabs and
@@ -77,11 +83,11 @@ struct ExpandableBottomChrome: View {
     }
     private var menuOpenSpring: Animation {
         reduceMotion ? .easeOut(duration: 0.15)
-                     : .spring(response: 0.38, dampingFraction: 0.78)
+                     : .spring(response: 0.36, dampingFraction: 0.86)
     }
     private var menuCloseSpring: Animation {
         reduceMotion ? .easeOut(duration: 0.12)
-                     : .spring(response: 0.34, dampingFraction: 0.92)
+                     : .spring(response: 0.30, dampingFraction: 0.95)
     }
     /// Pill travel: the edge facing the direction of travel leads with a
     /// quicker, bouncier spring; the trailing edge follows slower, which
@@ -118,12 +124,16 @@ struct ExpandableBottomChrome: View {
                         .contentShape(Rectangle())
                         .onTapGesture { collapse() }
                 }
+                miniPlayer(width: width, in: geo.size)
+                bar(width: width, in: geo.size)
+                // Above the bar: the growing card covers the capsule it
+                // morphs out of, like a system menu replacing its
+                // button, instead of showing blurred content through
+                // two layers of glass.
                 menu(width: width)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     .padding(.trailing, horizontalInset)
-                    .padding(.bottom, bottomMargin + barHeight + chromeGap + miniHeight + 10)
-                miniPlayer(width: width, in: geo.size)
-                bar(width: width, in: geo.size)
+                    .padding(.bottom, bottomMargin + barHeight + chromeGap)
             }
         }
         .background {
@@ -138,9 +148,11 @@ struct ExpandableBottomChrome: View {
         .onChange(of: isLandscape) { landscape in
             if landscape {
                 isExpanded = false
+                menuClosing = false
                 expansion = 0
                 menuProgress = 0
                 minimize = 0
+                playerVisibility = 1
             }
         }
         .sheet(isPresented: $showSettings) {
@@ -217,10 +229,19 @@ struct ExpandableBottomChrome: View {
         let centerX = horizontalInset + lerp(0, barHeight + barGap, m) + miniWidth / 2
         let centerY = lerp(barCenterY(in: size) - barHeight / 2 - chromeGap - miniHeight / 2,
                            barCenterY(in: size), m)
+        // While the account menu is open the player hides (sinks toward
+        // the bar and fades), the way the system menu takes over the
+        // bottom chrome; it comes back as the menu closes.
+        let hidden = 1 - playerVisibility
         return IOSMiniPlayerBar(presentation: .legacyOverlay)
             .frame(width: miniWidth, height: lerp(miniHeight, barHeight, m))
             .nowPlayingTransitionSource(in: transitionNamespace)
             .position(x: centerX, y: centerY)
+            .scaleEffect(lerp(1, 0.92, hidden))
+            .offset(y: 16 * hidden)
+            .opacity(playerVisibility)
+            .allowsHitTesting(playerVisibility > 0.5)
+            .accessibilityHidden(playerVisibility < 0.5)
     }
 
     // MARK: - Bar
@@ -456,14 +477,12 @@ struct ExpandableBottomChrome: View {
 
     /// The account menu morphs like a system menu: it starts as a pill
     /// exactly over the account capsule (same width, height and centre)
-    /// and grows up into the full card, its content blurred and faded
-    /// until the card is nearly formed; closing shrinks it back into
-    /// the capsule. The card's bounds animate, not a scale transform,
-    /// so the corner radius stays pill-like while small and settles to
-    /// the card radius. The menu sits below the mini player and the bar
-    /// in the ZStack and its final frame ends above the mini player, so
-    /// the player never moves, is never covered, and stays tappable
-    /// while the menu is open — the growing card passes behind it.
+    /// and grows up into the full card resting just above the capsule,
+    /// its content resolving from a brief blur early in the grow;
+    /// closing shrinks it back into the capsule. The card's bounds
+    /// animate, not a scale transform, so the corner radius stays
+    /// pill-like while small and settles to the card radius. The mini
+    /// player hides while the menu is open and returns as it closes.
     private func menu(width: CGFloat) -> some View {
         let menuWidth = min(320, width * 0.82)
         // Row heights are fixed, so the card height is known exactly:
@@ -478,12 +497,11 @@ struct ExpandableBottomChrome: View {
         let morphHeight = max(lerp(barHeight, menuHeight, p), 44)
         let cornerRadius = lerp(barHeight / 2, 26, min(max(p, 0), 1))
         // At p = 0 the pill's centre coincides with the capsule's: the
-        // menu's resting bottom edge sits a mini player plus gaps above
-        // the capsule centre, so shift down by that distance plus half
-        // the pill height. The right edge needs no shift — the morphing
-        // frame is trailing-aligned, so at capsule width its centre is
-        // already the capsule's centre.
-        let capsuleDrop = barHeight + chromeGap + miniHeight + 10
+        // menu's resting bottom edge sits one gap above the bar, so
+        // shift down by the bar height plus that gap. The right edge
+        // needs no shift — the morphing frame is trailing-aligned, so
+        // at capsule width its centre is already the capsule's centre.
+        let capsuleDrop = barHeight + chromeGap
         return VStack(alignment: .leading, spacing: 0) {
             if manager.accounts.isEmpty {
                 Text("暂无已登录账户")
@@ -512,16 +530,20 @@ struct ExpandableBottomChrome: View {
         }
         .padding(.vertical, 6)
         .frame(width: menuWidth)
-        // Content resolves out of a blur as the card grows, the way the
-        // system menu's rows sharpen while it expands. It stays fully
-        // transparent until the card is mostly formed and clear of the
-        // capsule: fading in earlier left the account rows' avatar and
-        // name semi-transparent on top of the capsule avatar mid-morph
-        // (the red "5" ghost), and on close the same window fades the
-        // content out before the card shrinks back into the capsule.
-        .blur(radius: reduceMotion ? 0 : 14 * (1 - fade(p, 0.45, 0.9)))
-        .opacity(reduceMotion ? 1 : fade(p, 0.5, 0.85))
-        .scaleEffect(lerp(0.92, 1, fade(p, 0, 0.8)), anchor: .bottom)
+        // Content resolves out of a brief blur early in the grow, the
+        // way the system menu's rows sharpen almost immediately while
+        // it expands. The previous long window (transparent until the
+        // card was mostly formed, blurred until 0.9) left text smeared
+        // across most of the morph — the trailing ghost. The content
+        // is clipped to the growing card, so showing it early cannot
+        // spill over the capsule. On close it clears out sooner than
+        // it arrived, before the card shrinks back into the capsule.
+        .blur(radius: reduceMotion ? 0
+            : (menuClosing ? 6 * (1 - fade(p, 0.3, 0.6))
+                           : 10 * (1 - fade(p, 0.1, 0.5))))
+        .opacity(reduceMotion ? 1
+            : (menuClosing ? fade(p, 0.35, 0.65) : fade(p, 0.15, 0.45)))
+        .scaleEffect(lerp(0.94, 1, fade(p, 0, 0.55)), anchor: .bottomTrailing)
         .frame(width: morphWidth, height: morphHeight, alignment: .bottom)
         .modifier(FloatingGlassSurface(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)))
         .offset(y: (1 - p) * capsuleDrop)
@@ -623,7 +645,9 @@ struct ExpandableBottomChrome: View {
 
     private func selectAccount(_ item: MusicAccount) {
         // Menu folds, the capsule stays split and follows the new account.
+        menuClosing = true
         withAnimation(menuCloseSpring) { menuProgress = 0 }
+        showPlayer()
         guard item.id != manager.currentID else { return }
         Task {
             do {
@@ -647,19 +671,34 @@ struct ExpandableBottomChrome: View {
 
     private func expand() {
         isExpanded = true
+        menuClosing = false
         withAnimation(barSpring) {
             expansion = 1
             minimize = 0
         }
-        withAnimation(menuOpenSpring.delay(reduceMotion ? 0 : 0.04)) {
+        withAnimation(menuOpenSpring.delay(reduceMotion ? 0 : 0.03)) {
             menuProgress = 1
+        }
+        withAnimation(.easeOut(duration: reduceMotion ? 0.12 : 0.18)) {
+            playerVisibility = 0
         }
     }
 
     private func collapse() {
         isExpanded = false
+        menuClosing = true
         withAnimation(menuCloseSpring) { menuProgress = 0 }
         withAnimation(barSpring) { expansion = 0 }
+        showPlayer()
+    }
+
+    /// The player returns just behind the closing menu, so the two
+    /// never cross visibly.
+    private func showPlayer() {
+        withAnimation(.easeOut(duration: reduceMotion ? 0.12 : 0.22)
+            .delay(reduceMotion ? 0 : 0.08)) {
+            playerVisibility = 1
+        }
     }
 
     private func setMinimized(_ shrink: Bool) {
