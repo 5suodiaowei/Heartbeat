@@ -1600,7 +1600,7 @@ struct LandscapeCoverFlowBottomRow: View {
         switch currentTab {
         case .home: return .home
         case .search: return .search
-        case .library: return .account
+        case .library, .account: return .account
         case nil: return nil
         }
     }

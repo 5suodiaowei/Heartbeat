@@ -1116,8 +1116,15 @@ public struct IOSMainWindow: View {
             // inset is measured from the screen edge, where the
             // system bar's own geometry lives. Landscape hides it
             // with the rest of the shell chrome.
+            // Measured from the device screenshot: the system bar
+            // (and the accessory above it) spans 21pt margins, the
+            // bar is 62 tall with its bottom 21 above the screen
+            // edge, so a 62 circle at trailing/bottom 21 sits
+            // exactly over the separated search-role circle, and
+            // capsule + gap + circle spans the accessory's width.
             AccountAvatarChrome(isMenuOpen: $accountMenuOpen,
-                                trailingInset: 16, bottomInset: 20)
+                                trailingInset: 21, bottomInset: 21,
+                                buttonSize: 62)
                 .ignoresSafeArea(.container, edges: .bottom)
                 .opacity(isLandscapePhone ? 0 : 1)
                 .allowsHitTesting(!isLandscapePhone)
@@ -1127,9 +1134,29 @@ public struct IOSMainWindow: View {
         }
     }
 
+    /// Selection for the system TabView. The account circle is a
+    /// search-role tab (below) only so the system shrinks the main
+    /// capsule and separates a circle at the trailing end, making
+    /// capsule + circle span the same width as the mini-player
+    /// accessory. Tapping it must not switch pages: the setter
+    /// swallows `.account` and opens the account split menu over
+    /// the current page instead. (The avatar cluster floats over
+    /// the circle and normally takes the tap itself; this is the
+    /// backstop for taps that land on the circle's edge.)
+    private var tabSelection: Binding<IOSTab> {
+        Binding(get: { selectedTab }, set: { tab in
+            if tab == .account {
+                IMusicHaptics.lightImpact()
+                accountMenuOpen = true
+            } else {
+                selectedTab = tab
+            }
+        })
+    }
+
     @available(iOS 26.0, *)
     private var iOS26TabView: some View {
-        TabView(selection: $selectedTab) {
+        TabView(selection: tabSelection) {
             Tab("推荐", systemImage: "house", value: .home) {
                 tabStack(.home) { HomeView() }
             }
@@ -1140,6 +1167,16 @@ public struct IOSMainWindow: View {
             }
             Tab("资料库", systemImage: "square.stack", value: .library) {
                 tabStack(.library) { LibraryView(showLogin: $showLogin) }
+            }
+            // The avatar's spot: a search-role tab is the one tab
+            // iOS 26 separates into its own circle at the trailing
+            // end, shrinking the main capsule so the two together
+            // span the accessory's width. Its system label (the
+            // magnifier) sits under the avatar cluster floating
+            // exactly over the circle, and selection is intercepted
+            // in `tabSelection`, so this content never shows.
+            Tab(value: .account, role: .search) {
+                Color.clear
             }
         }
     }
@@ -1211,6 +1248,7 @@ public struct IOSMainWindow: View {
         case .home: homePath = []
         case .search: searchPath = []
         case .library: libraryPath = []
+        case .account: break
         }
     }
 
@@ -1292,6 +1330,7 @@ public struct IOSMainWindow: View {
         case .home: return $homePath
         case .search: return $searchPath
         case .library: return $libraryPath
+        case .account: return $homePath
         }
     }
 }

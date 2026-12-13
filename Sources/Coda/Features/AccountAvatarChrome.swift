@@ -30,6 +30,11 @@ struct AccountAvatarChrome: View {
     @Binding var isMenuOpen: Bool
     var trailingInset: CGFloat = 16
     var bottomInset: CGFloat = 20
+    /// Diameter of the closed avatar circle (and of each split
+    /// circle). 56 beside the legacy bar; 62 on iOS 26, matching
+    /// the system tab bar's height so the cluster covers the
+    /// separated search-role circle exactly.
+    var buttonSize: CGFloat = 56
 
     @EnvironmentObject private var account: AccountStore
     @Environment(\.openDestination) private var openDestination
@@ -59,8 +64,7 @@ struct AccountAvatarChrome: View {
     /// merge and separate instead of cross-fading.
     @Namespace private var glassNamespace
 
-    private let buttonSize: CGFloat = 56
-    private let avatarSize: CGFloat = 46
+    private var avatarSize: CGFloat { buttonSize - 10 }
     private let menuGap: CGFloat = 10
     /// Gap between the split pieces once separated, and the width
     /// the avatar circle stretches to as the account capsule.
@@ -108,10 +112,15 @@ struct AccountAvatarChrome: View {
                    alignment: .bottomTrailing)
         }
         .onChange(of: isMenuOpen) { open in
-            // External reset (rotation to landscape): fold the menu
-            // away. Internal opens/closes drive the progress
-            // themselves and only report through the binding.
-            if !open, menuProgress > 0 {
+            // Internal opens/closes drive the progress themselves
+            // and only report through the binding. External changes
+            // are the shell's: rotation to landscape resets it
+            // (fold away), and a tap that landed on the system
+            // search-role circle under the cluster sets it (open
+            // the split menu the same way the avatar tap does).
+            if open, menuProgress == 0 {
+                openMenu()
+            } else if !open, menuProgress > 0 {
                 menuClosing = true
                 withAnimation(menuCloseSpring) { menuProgress = 0 }
             }

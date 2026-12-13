@@ -2,6 +2,12 @@ import SwiftUI
 
 enum IOSTab: Hashable {
     case home, search, library
+    /// Not a page: the iOS 26 search-role tab whose separated
+    /// circle reserves the avatar's spot beside the shrunken tab
+    /// capsule. Selection of it is intercepted by the shell and
+    /// opens the account split menu instead of switching pages,
+    /// so it is never the selected tab and never in `barItems`.
+    case account
 }
 
 extension IOSTab {
