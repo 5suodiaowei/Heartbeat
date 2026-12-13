@@ -242,6 +242,15 @@ private struct CompatibleGlassSurface<S: Shape>: ViewModifier {
         }
     }
 
+    #if compiler(>=6.2) && (os(iOS) || os(macOS))
+    @available(iOS 26.0, macOS 26.0, *)
+    private var glassStyle: Glass {
+        var glass: Glass = interactive ? .regular.interactive() : .regular
+        if let tint { glass = glass.tint(tint) }
+        return glass
+    }
+    #endif
+
     @ViewBuilder
     private func nativeOrLegacy(_ content: Content) -> some View {
         #if compiler(<6.2)
@@ -249,18 +258,14 @@ private struct CompatibleGlassSurface<S: Shape>: ViewModifier {
                                             tint: tint))
         #elseif os(macOS)
         if #available(macOS 26.0, *) {
-            var glass: Glass = interactive ? .regular.interactive() : .regular
-            if let tint { glass = glass.tint(tint) }
-            content.glassEffect(glass, in: shape)
+            content.glassEffect(glassStyle, in: shape)
         } else {
             content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive,
                                                 tint: tint))
         }
         #elseif os(iOS)
         if #available(iOS 26.0, *) {
-            var glass: Glass = interactive ? .regular.interactive() : .regular
-            if let tint { glass = glass.tint(tint) }
-            content.glassEffect(glass, in: shape)
+            content.glassEffect(glassStyle, in: shape)
         } else {
             content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive,
                                                 tint: tint))
