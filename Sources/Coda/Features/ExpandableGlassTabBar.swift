@@ -62,6 +62,9 @@ struct ExpandableBottomChrome: View {
     /// asymmetric springs, so the capsule stretches liquidly behind the
     /// finger exactly as it does on a tap-travel.
     @State private var pillDragCenter: CGFloat?
+    /// 0 at rest, 1 while scrubbing: the pill lifts and swells under
+    /// the finger like the system tab bar's drag, then settles back.
+    @State private var pillDragLift: CGFloat = 0
     /// A drag that started out vertical (scroll intent) never becomes a
     /// pill scrub for the rest of that touch.
     @State private var pillDragRejected = false
@@ -161,6 +164,10 @@ struct ExpandableBottomChrome: View {
             .frame(width: 0, height: 0)
         }
         .onChange(of: selection) { tab in
+            // Mid-scrub the selection switches live under the finger
+            // and the pill is already following it; only tap-travel
+            // needs the pill sprung home here.
+            guard pillDragCenter == nil else { return }
             movePill(to: tab)
         }
         .onChange(of: isLandscape) { landscape in
@@ -333,7 +340,7 @@ struct ExpandableBottomChrome: View {
         SelectionPill(leading: pillLeading, trailing: pillTrailing,
                       cellWidth: tabCellWidth(width: width),
                       barHeight: barHeight, horizontalInset: horizontalInset,
-                      minimize: minimize, centerY: centerY,
+                      minimize: minimize, centerY: centerY, lift: pillDragLift,
                       opacity: 1 - fade(expansion, 0, 0.35),
                       fill: colorScheme == .dark ? Color.white.opacity(0.10)
                                                   : Color.black.opacity(0.075))
@@ -391,16 +398,32 @@ struct ExpandableBottomChrome: View {
                 let centre = min(max((value.location.x - horizontalInset) / cell,
                                      0.5), 2.5)
                 let movingRight = centre >= (pillDragCenter ?? centre)
+                if pillDragCenter == nil {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
+                        pillDragLift = 1
+                    }
+                }
                 pillDragCenter = centre
+                // Live switch, like the system tab bar: the page under
+                // the finger changes as the capsule crosses into it,
+                // with a tick per tab, not only on release.
+                let index = min(max(Int((centre - 0.5).rounded()), 0),
+                                IOSTab.barItems.count - 1)
+                let tab = IOSTab.barItems[index].tab
+                if tab != selection {
+                    ButtonHaptics.tap()
+                    selection = tab
+                }
                 guard !reduceMotion else {
                     pillLeading = centre - 0.5
                     pillTrailing = centre + 0.5
                     return
                 }
-                // Front edge quick, back edge trailing: the span grows
-                // with finger speed and settles back to one cell.
-                let lead = Animation.spring(response: 0.22, dampingFraction: 0.85)
-                let trail = Animation.spring(response: 0.36, dampingFraction: 0.80)
+                // Front edge quick, back edge trailing hard: the span
+                // stretches liquidly with finger speed and relaxes
+                // back to one cell when the finger pauses.
+                let lead = Animation.spring(response: 0.16, dampingFraction: 0.82)
+                let trail = Animation.spring(response: 0.46, dampingFraction: 0.74)
                 withAnimation(movingRight ? trail : lead) {
                     pillLeading = centre - 0.5
                 }
@@ -410,21 +433,16 @@ struct ExpandableBottomChrome: View {
             }
             .onEnded { _ in
                 pillDragRejected = false
-                guard let centre = pillDragCenter else { return }
+                guard pillDragCenter != nil else { return }
                 pillDragCenter = nil
                 // Swallow the button tap this touch may still deliver.
                 suppressTapUntil = Date().addingTimeInterval(0.15)
-                let index = min(max(Int((centre - 0.5).rounded()), 0),
-                                IOSTab.barItems.count - 1)
-                let tab = IOSTab.barItems[index].tab
-                if tab == selection {
-                    movePill(to: tab)
-                } else {
-                    ButtonHaptics.tap()
-                    withAnimation(barSpring) { selection = tab }
-                    // onChange(of: selection) springs the pill home
-                    // from wherever the finger left it.
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+                    pillDragLift = 0
                 }
+                // Selection already switched live; just settle the
+                // pill home from wherever the finger left it.
+                movePill(to: selection)
             }
     }
 
@@ -452,7 +470,7 @@ struct ExpandableBottomChrome: View {
             } label: {
                 TabLabel(icon: item.icon, title: item.title, index: index,
                          pillLeading: pillLeading, pillTrailing: pillTrailing,
-                         minimize: minimize, stripOut: stripOut,
+                         minimize: minimize, stripOut: stripOut, lift: pillDragLift,
                          isDark: colorScheme == .dark)
                     .frame(width: tabCellWidth(width: width), height: barHeight)
                     .contentShape(Rectangle())
@@ -832,26 +850,31 @@ private struct SelectionPill: View, Animatable {
     var horizontalInset: CGFloat
     var minimize: CGFloat
     var centerY: CGFloat
+    var lift: CGFloat
     var opacity: CGFloat
     var fill: Color
 
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(leading, trailing) }
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
+        get { AnimatablePair(AnimatablePair(leading, trailing), lift) }
         set {
-            leading = newValue.first
-            trailing = newValue.second
+            leading = newValue.first.first
+            trailing = newValue.first.second
+            lift = newValue.second
         }
     }
 
     var body: some View {
         let span = max(trailing - leading, 0.2)
         let restCenterX = horizontalInset + cellWidth * (leading + trailing) / 2
-        let restWidth = max(cellWidth * span - 8, 0)
+        // Scrubbing, the capsule swells past its cell like the system
+        // tab bar's drag: taller and a little wider, glass lifted.
+        let restWidth = max(cellWidth * span - 8 + 10 * lift, 0)
         let heightScale = min(max(CGFloat(pow(Double(1 / span), 0.35)), 0.86), 1.08)
         Capsule(style: .continuous)
             .fill(fill)
             .frame(width: lerp(restWidth, barHeight - 8, minimize),
-                   height: lerp((barHeight - 8) * heightScale, barHeight - 8, minimize))
+                   height: lerp((barHeight - 8) * heightScale * (1 + 0.22 * lift),
+                                barHeight - 8, minimize))
             .position(x: lerp(restCenterX, horizontalInset + barHeight / 2, minimize),
                       y: centerY)
             .opacity(opacity)
@@ -874,14 +897,22 @@ private struct TabLabel: View, Animatable {
     var pillTrailing: CGFloat
     var minimize: CGFloat
     var stripOut: CGFloat
+    var lift: CGFloat
     var isDark: Bool
 
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(pillLeading, pillTrailing) }
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
+        get { AnimatablePair(AnimatablePair(pillLeading, pillTrailing), lift) }
         set {
-            pillLeading = newValue.first
-            pillTrailing = newValue.second
+            pillLeading = newValue.first.first
+            pillTrailing = newValue.first.second
+            lift = newValue.second
         }
+    }
+
+    private var coverage: CGFloat {
+        let cellStart = CGFloat(index)
+        return min(max(min(pillTrailing, cellStart + 1)
+                       - max(pillLeading, cellStart), 0), 1)
     }
 
     var body: some View {
@@ -899,12 +930,13 @@ private struct TabLabel: View, Animatable {
                 .opacity((1 - minimize) * (1 - stripOut))
         }
         .foregroundStyle(tint)
+        // Under the lifted scrubbing capsule the icon swells a touch,
+        // like the system tab bar.
+        .scaleEffect(1 + 0.12 * lift * coverage)
     }
 
     private var tint: Color {
-        let cellStart = CGFloat(index)
-        let overlap = min(max(min(pillTrailing, cellStart + 1)
-                              - max(pillLeading, cellStart), 0), 1)
+        let overlap = coverage
         let t = overlap * overlap * (3 - 2 * overlap)
         // Unselected is primary at 0.8 (white on dark, black on light);
         // selected is Theme.accent (#EC4949).
