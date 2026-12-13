@@ -706,7 +706,7 @@ private struct SelectionPill: View, Animatable {
 /// passes over them instead of switching the instant a tab is tapped.
 private struct TabLabel: View, Animatable {
     var icon: String
-    var title: String
+    var title: LocalizedStringKey
     var index: Int
     var pillLeading: CGFloat
     var pillTrailing: CGFloat
