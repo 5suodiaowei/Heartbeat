@@ -405,41 +405,82 @@ private struct SplashCoverWall: View {
             reachY: reachY)
     }
 
-    @State private var start = Date()
+    /// 漂移相位：driftBase 是 driftAnchor 时刻已累计的漂移距离。
+    /// 拖动时冻结相位（手指下封面不再自己走，拖到哪停在哪），
+    /// 松手后从冻结处继续漂移，不再回到原来的运行轨迹。
+    @State private var driftBase: CGFloat = 0
+    @State private var driftAnchor = Date()
     @State private var dragBase: CGFloat = 0
     @State private var dragVelocity: CGFloat = 0
     @State private var releaseTime: Date?
     @State private var dragTranslation: CGFloat = 0
     @State private var isDragging = false
 
+    /// 漂移速度同参考（600pt/22s）。
+    private static let driftSpeed: CGFloat = 600 / 22
+
+    private func driftDistance(now: Date) -> CGFloat {
+        if isDragging { return driftBase }
+        return driftBase + CGFloat(now.timeIntervalSince(driftAnchor)) * Self.driftSpeed
+    }
+
+    /// 手指位移投影到墙的横轴（墙倾斜 -0.165 rad）：沿行方向
+    /// 1:1 跟随，斜着滑也不会和封面错位。
+    private static let tiltCos = CGFloat(cos(0.165))
+    private static let tiltSin = CGFloat(sin(0.165))
+    private func wallTranslation(_ translation: CGSize) -> CGFloat {
+        translation.width * Self.tiltCos - translation.height * Self.tiltSin
+    }
+
     var body: some View {
         GeometryReader { geo in
             // 漂移只有 27pt/s，60fps 足够顺；
             // 不限帧时 ProMotion 按 120Hz 每帧重建整墙视图，
             // 冷启动头几帧还要叠加纹理上传，就是那一下掉帧。
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
-                let t = timeline.date.timeIntervalSince(start)
-                wall(size: geo.size, time: t, now: timeline.date)
+            // 拖动时暂停定时刷新：漂移已冻结，画面只随手指动，
+            // 触摸事件本身驱动重绘；不暂停就是定时 60fps 加
+            // 触摸刷新双重重绘整墙，拖动时反而更容易掉帧。
+            // 松手恢复，惯性和漂移靠定时刷新推进。
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0,
+                                    paused: isDragging)) { timeline in
+                wall(size: geo.size, drift: driftDistance(now: timeline.date),
+                     now: timeline.date)
             }
         }
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 4)
                 .onChanged { value in
-                    isDragging = true
-                    releaseTime = nil
-                    dragTranslation = value.translation.width
+                    if !isDragging {
+                        // 抓取瞬间定格：漂移相位冻结，上一次惯性
+                        // 已经滑出的距离并入 dragBase。以前惯性
+                        // 位移只挂在 releaseTime 上，一抓就被清掉，
+                        // 墙跳回惯性前的旧位置。
+                        let now = Date()
+                        driftBase = driftDistance(now: now)
+                        dragBase = dragOffset(now: now)
+                        releaseTime = nil
+                        dragVelocity = 0
+                        isDragging = true
+                    }
+                    dragTranslation = wallTranslation(value.translation)
                 }
                 .onEnded { value in
                     // 惯性：松手速度按 exp(-2.6t) 衰减，解析积分见 dragOffset。
                     // DragGesture.Value.velocity 是 iOS 17+，用预测落点估算
-                    // （与 LandscapeCoverFlowHost 同一做法）。
-                    dragBase += value.translation.width
-                    let projected = value.predictedEndTranslation.width - value.translation.width
-                    dragVelocity = max(-1600, min(1600, projected / 0.25))
-                    releaseTime = Date()
+                    // （与 LandscapeCoverFlowHost 同一做法）：预测多滑的
+                    // 距离就是惯性总距离，速度 = 距离 × 衰减系数，
+                    // 落点和系统预测一致，不多滑也不回弹。
+                    let now = Date()
+                    dragBase += wallTranslation(value.translation)
+                    let projected = wallTranslation(value.predictedEndTranslation)
+                        - wallTranslation(value.translation)
+                    dragVelocity = max(-1600, min(1600, projected * 2.6))
+                    releaseTime = now
                     dragTranslation = 0
                     isDragging = false
+                    // 漂移从拖到的新位置继续，不回原轨迹。
+                    driftAnchor = now
                 }
         )
         .accessibilityHidden(true)
@@ -462,10 +503,10 @@ private struct SplashCoverWall: View {
     // 每帧只是把已解码封面按原坐标画一遍。布局数学与旧版
     // 完全一致：metrics/cardX/排列步长/剔除条件/倾斜/缩放
     // 都没动，封面大小、间隙、排版、标题按钮位置不变。
-    private func wall(size: CGSize, time t: TimeInterval, now: Date) -> some View {
+    private func wall(size: CGSize, drift: CGFloat, now: Date) -> some View {
         let m = metrics(for: size)
-        // 漂移速度同参考（600pt/22s），连续累计后按行周期取模，无缝循环。
-        let drift = CGFloat(t) * 600 / 22
+        // 漂移距离由 driftDistance 给出（拖动时冻结），
+        // 连续累计后按行周期取模，无缝循环。
         let drag = dragOffset(now: now)
         let cycle = m.pitchX * CGFloat(m.cardsPerRow)
         let steps = Self.arrangementSteps(count: covers.count, cardsPerRow: m.cardsPerRow,
