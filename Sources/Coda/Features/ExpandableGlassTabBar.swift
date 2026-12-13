@@ -44,6 +44,11 @@ struct ExpandableBottomChrome: View {
     /// out earlier than it faded in (system menus clear their rows
     /// quickly on the way back instead of smearing them).
     @State private var menuClosing = false
+    /// Account order for the open menu, snapshotted when it opens:
+    /// the current account first, the rest in their saved order.
+    /// Snapshotting keeps rows from reshuffling mid-close after a
+    /// switch; the next open re-sorts around the new current account.
+    @State private var menuAccountIDs: [String] = []
     /// 1 = mini player visible, 0 = hidden while the menu is open.
     @State private var playerVisibility: CGFloat = 1
     /// Selection pill edges in tab units (at rest the pill spans
@@ -597,7 +602,7 @@ struct ExpandableBottomChrome: View {
                     .frame(height: 48)
                     .padding(.horizontal, 16)
             } else {
-                ForEach(manager.accounts) { item in
+                ForEach(menuAccounts) { item in
                     accountRow(item)
                 }
             }
@@ -640,6 +645,16 @@ struct ExpandableBottomChrome: View {
         .opacity(reduceMotion ? menuProgress : fade(menuProgress, 0, 0.22))
         .allowsHitTesting(menuProgress > 0.5)
         .accessibilityHidden(menuProgress < 0.5)
+    }
+
+    /// Menu rows in the order snapshotted at open (current account
+    /// first). Accounts added since the snapshot append in saved
+    /// order; removed ones drop out.
+    private var menuAccounts: [MusicAccount] {
+        let byID = Dictionary(uniqueKeysWithValues: manager.accounts.map { ($0.id, $0) })
+        let ordered = menuAccountIDs.compactMap { byID[$0] }
+        let rest = manager.accounts.filter { !menuAccountIDs.contains($0.id) }
+        return ordered + rest
     }
 
     private func accountRow(_ item: MusicAccount) -> some View {
@@ -759,6 +774,11 @@ struct ExpandableBottomChrome: View {
     private func expand() {
         isExpanded = true
         menuClosing = false
+        // Current account first, the rest keep their saved order.
+        menuAccountIDs = manager.accounts
+            .sorted { ($0.id == manager.currentID ? 0 : 1)
+                    < ($1.id == manager.currentID ? 0 : 1) }
+            .map(\.id)
         withAnimation(barSpring) {
             expansion = 1
             minimize = 0
