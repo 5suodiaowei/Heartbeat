@@ -1175,10 +1175,10 @@ private struct SelectionPill: View, Animatable {
                 .opacity(opacity)
                 .allowsHitTesting(false)
         } else {
-            // Resting selection under the label: black in dark
-            // mode, grey in light mode (user's pick, not the
-            // source's bg-white / dark:bg-neutral-700); the
-            // selected label stays red on top of it.
+            // Resting selection under the label, source colours:
+            // bg-white in light mode, dark:bg-neutral-700
+            // (#404040) in dark mode; the selected label stays
+            // red on top of it.
             // Scroll-shrunk, it folds into the round button.
             let width = max(cellWidth * span - 8 + 10 * lift, 0)
             let heightScale = min(max(CGFloat(pow(Double(1 / span), 0.35)), 0.86), 1.08)
@@ -1187,7 +1187,7 @@ private struct SelectionPill: View, Animatable {
                                       * (1 + 0.22 * lift),
                                   barHeight - 8, minimize)
             Capsule(style: .continuous)
-                .fill(isDark ? Color.black : Color(white: 0.85))
+                .fill(isDark ? Color(red: 0x40 / 255, green: 0x40 / 255, blue: 0x40 / 255) : Color.white)
             .frame(width: pillWidth, height: pillHeight)
             .position(x: centerX, y: centerY)
             .opacity(opacity)
