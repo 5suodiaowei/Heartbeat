@@ -1208,15 +1208,14 @@ private struct SelectionPill: View, Animatable {
                 .opacity(opacity)
                 .allowsHitTesting(false)
         } else {
-            // Resting selection under the label: glass, not a
-            // solid block — regular glass (frosted, content
-            // behind still shows through, native edge highlight)
-            // with a grey tint to mark the selection: the
-            // source's neutral-700 direction in dark mode, light
-            // grey in light mode, both translucent so it never
-            // reads as a flat white/black slab. The selected
-            // label stays red on top of it. Scroll-shrunk, it
-            // folds into the round button.
+            // Resting selection under the label: clear glass
+            // with the demo source's grey (neutral-700
+            // #404040) as a translucent tint in BOTH light
+            // and dark mode — transparent at rest too, no
+            // white block, no solid face. Content behind
+            // shows through; the selection reads by the
+            // grey glass and the red label.
+            // Scroll-shrunk, it folds into the round button.
             let width = max(cellWidth * span - 8 + 10 * lift, 0)
             let heightScale = min(max(CGFloat(pow(Double(1 / span), 0.35)), 0.86), 1.08)
             let pillWidth = lerp(width, barHeight - 8, minimize)
@@ -1224,10 +1223,9 @@ private struct SelectionPill: View, Animatable {
                                       * (1 + 0.22 * lift),
                                   barHeight - 8, minimize)
             Color.clear
-                .compatGlass(tint: isDark
-                                 ? Color(red: 0x40 / 255, green: 0x40 / 255,
-                                         blue: 0x40 / 255).opacity(0.55)
-                                 : Color(white: 0.85).opacity(0.45),
+                .compatGlass(tint: Color(red: 0.25, green: 0.25, blue: 0.25)
+                                 .opacity(0.45),
+                             clear: true,
                              in: Capsule(style: .continuous))
                 .overlay {
                     // Rim highlight, same language as the
