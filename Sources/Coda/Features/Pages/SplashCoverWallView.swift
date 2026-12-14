@@ -10,7 +10,7 @@
 // (600pt / 22s)、拖拽惯性衰减 exp(-2.6t)、
 // 入场弹簧 (response 0.8, damping 0.85) 与按钮按压弹簧
 // (response 0.3, damping 0.45)。原版海报是 Metal 逐像素程序绘制，
-// 这里换成真实歌曲封面（单个 Canvas 绘制 + 现有 ImageCache），背景跟随
+// 这里换成真实歌曲封面（整排预合成贴图平移 + 现有 ImageCache），背景跟随
 // 设置里的主题模式（默认深色；跟随系统时才看系统外观，由
 // IOSMainWindow 给开屏单独挂 .preferredColorScheme），按钮改为霓虹呼吸黑白版。
 // 详见 ThirdPartyNotices/StringersLivingPosters.md。
@@ -26,32 +26,38 @@ import SwiftUI
 /// 不用先登录，登录入口在主页里）。封面仍分登录态：已登录
 /// 最近播放，未登录热门封面。
 @MainActor
-struct SplashCoverWallView: View {
-    @EnvironmentObject private var account: AccountStore
-    @ObservedObject private var manager = MusicAccountManager.shared
+struct SplashCoverWallView: View, Equatable {
     @Environment(\.colorScheme) private var colorScheme
+
+    /// 只决定封面数据源（已登录最近播放 / 未登录热门），界面和
+    /// 按钮不分登录态。由根视图在挂载时同步算好传入（cookie /
+    /// 已保存账号，bootstrap 还没跑也不会误判）。
+    /// 本视图不观察 AccountStore / MusicAccountManager：以前
+    /// @EnvironmentObject + @ObservedObject 挂着，账号任何一次
+    /// @Published（bootstrap、资料库刷新）都把开屏整页重绘
+    /// 一遍，和漂移动画抢同一帧。Equatable 同理：根视图因
+    /// 播放进度等发布重算 body 时，开屏 body 不跟着重跑，
+    /// 只有 TimelineView 的漂移在动。
+    let isLoggedIn: Bool
 
     /// 点「音乐」后由根视图淡出开屏页。
     var onEnter: () -> Void
+
+    static func == (lhs: SplashCoverWallView, rhs: SplashCoverWallView) -> Bool {
+        lhs.isLoggedIn == rhs.isLoggedIn
+    }
 
     /// 墙上只放图片已经就绪的封面（URL + 已解码图片成对保存）。
     /// 没加载完的封面绝不上墙，漂移进屏幕的格子不会先白着再出图。
     @State private var readyCovers: [SplashReadyCover]
 
-    init(onEnter: @escaping () -> Void) {
+    init(isLoggedIn: Bool, onEnter: @escaping () -> Void) {
+        self.isLoggedIn = isLoggedIn
         self.onEnter = onEnter
         // 同步种子：上次缓存的封面 URL + 已落盘的图片，第一帧直接显示。
         // 以前 coverURLs 从空数组起步、靠 .task 异步填充，图片又要等
         // ImageCache 异步读盘/网络，冷启动先白屏几秒。
         _readyCovers = State(initialValue: SplashCoverCache.seed)
-    }
-
-    /// 只决定封面数据源（已登录最近播放 / 未登录热门），界面和
-    /// 按钮不分登录态。冷启动第一帧 profile 还没加载（bootstrap
-    /// 异步），isLoggedIn 会误判；用同步可读的 cookie / 已保存
-    /// 账号判断，和 FirstLaunchOnboarding 一致。
-    private var isLoggedIn: Bool {
-        account.hasAuthCookie || !manager.accounts.isEmpty
     }
 
     private var background: Color { colorScheme == .dark ? .black : .white }
@@ -92,27 +98,24 @@ struct SplashCoverWallView: View {
                        alignment: .bottom)
             }
         }
-        .task(id: isLoggedIn) { scheduleCoverRefresh() }
     }
 
     // MARK: - 封面数据
 
-    /// 刷新只跑一次、且故意晚 6 秒再开始：它纯粹是给下次
-    /// 冷启动备缓存。以前晚 1.5 秒，正好和 2 秒主界面挂载、
-    /// bootstrap 挤在同一段，拉网络+预热 44 张封面解码和
-    /// 漂移动画抢 CPU，视频里漂移头几秒周期性冻一帧就是
-    /// 这几路后台活叠在一起。6 秒后开屏动画早跑顺、主界面
-    /// 也加载完了；用户已进主页的，这路 utility 活在后台
-    /// 慢慢跑不碍事。脱离视图生命周期跑，用户提前点
-    /// 「音乐」进主页也不会把这次刷新取消掉。
+    /// 刷新只跑一次，由根视图在开屏退出、进主页后触发，再晚
+    /// 6 秒开始：它纯粹是给下次冷启动备缓存。以前开屏一出现
+    /// 就倒计时 6 秒，用户在开屏停超过 6 秒时，拉网络+预热
+    /// 44 张封面解码正好砸在漂移动画上（视频里 6.7 秒那记
+    /// 冻帧就是它）。现在开屏停留期间什么后台活都不跑；
+    /// 进主页 6 秒后主界面早加载完了，这路 utility 活在后台
+    /// 慢慢跑不碍事。脱离视图生命周期跑，不会被取消。
     private static var coverRefreshScheduled = false
-    private func scheduleCoverRefresh() {
-        guard !Self.coverRefreshScheduled else { return }
-        Self.coverRefreshScheduled = true
-        let loggedIn = isLoggedIn
+    static func scheduleCoverRefresh(loggedIn: Bool) {
+        guard !coverRefreshScheduled else { return }
+        coverRefreshScheduled = true
         Task.detached(priority: .utility) {
             try? await Task.sleep(nanoseconds: 6_000_000_000)
-            await Self.loadCovers(loggedIn: loggedIn)
+            await loadCovers(loggedIn: loggedIn)
         }
     }
 
@@ -181,33 +184,28 @@ struct SplashCoverWallView: View {
 private struct SplashReadyCover {
     let url: URL
     let image: PlatformImage
-    /// 预先裁成正方形+圆角的 SwiftUI Image：种子时在并行
-    /// 解码里一次渲染好，Canvas 每帧每格只是把现成位图贴
-    /// 进卡片矩形。以前每帧每格都要建圆角路径、clip 再画
-    /// scaledToFill，一屏四十几格 60fps 全屏重绘，GPU 余量
-    /// 被吃光，后台稍有动静就冻一帧。样子不变：正方居中
-    /// 裁剪等价 scaledToFill，圆角半径同为边长 15%。
-    let swiftUIImage: Image
+    /// 预先裁成正方形+圆角的位图：种子时在并行解码里一次
+    /// 渲染好，整排预合成时直接贴进排图。样子不变：正方
+    /// 居中裁剪等价 scaledToFill，圆角半径同为边长 15%。
+    let roundedImage: UIImage
 
     init(url: URL, image: PlatformImage) {
         self.url = url
         self.image = image
-        self.swiftUIImage = Self.roundedCardImage(image)
+        self.roundedImage = Self.roundedCardImage(image)
     }
 
-    private static func roundedCardImage(_ image: PlatformImage) -> Image {
-        guard let cg = image.cgImage else { return Image(platformImage: image) }
+    private static func roundedCardImage(_ image: PlatformImage) -> UIImage {
+        guard let cg = image.cgImage else { return image }
         let side = min(cg.width, cg.height)
         let crop = CGRect(x: (cg.width - side) / 2, y: (cg.height - side) / 2,
                           width: side, height: side)
-        guard let cropped = cg.cropping(to: crop) else {
-            return Image(platformImage: image)
-        }
+        guard let cropped = cg.cropping(to: crop) else { return image }
         let target = min(side, 400)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = false
-        let rendered = UIGraphicsImageRenderer(
+        return UIGraphicsImageRenderer(
             size: CGSize(width: target, height: target), format: format
         ).image { _ in
             let rect = CGRect(x: 0, y: 0, width: target, height: target)
@@ -215,7 +213,6 @@ private struct SplashReadyCover {
                          cornerRadius: CGFloat(target) * 0.14).addClip()
             UIImage(cgImage: cropped).draw(in: rect)
         }
-        return Image(platformImage: rendered)
     }
 }
 
@@ -419,13 +416,10 @@ private struct SplashCoverWall: View {
             let steps = Self.arrangementSteps(count: covers.count,
                                               cardsPerRow: m.cardsPerRow,
                                               rowCount: m.rowCount)
-            // 漂移只有 27pt/s，60fps 足够顺；
-            // 不限帧时 ProMotion 按 120Hz 每帧重建整墙视图，
-            // 冷启动头几帧还要叠加纹理上传，就是那一下掉帧。
-            // 拖动时暂停定时刷新：漂移已冻结，画面只随手指动，
-            // 触摸事件本身驱动重绘；不暂停就是定时 60fps 加
-            // 触摸刷新双重重绘整墙，拖动时反而更容易掉帧。
-            // 松手恢复，惯性和漂移靠定时刷新推进。
+            // 漂移只有 27pt/s，60fps 足够顺；每帧只是更新
+            // 每排贴图的平移量，不重绘。拖动时暂停定时刷新：
+            // 漂移已冻结，画面只随手指动，触摸事件本身驱动
+            // 更新；松手恢复，惯性和漂移靠定时刷新推进。
             TimelineView(.animation(minimumInterval: 1.0 / 60.0,
                                     paused: isDragging)) { timeline in
                 wall(size: geo.size, drift: driftDistance(now: timeline.date),
@@ -480,14 +474,16 @@ private struct SplashCoverWall: View {
         return offset
     }
 
-    // 整墙单个 Canvas 绘制，不再是几十个卡片视图：以前
-    // TimelineView 每帧重建约 70 张卡的视图树（每张 ZStack+
-    // Image+clip+描边），冷启动头几帧还要叠加主界面构建和
-    // 纹理上传，就是那一下卡顿掉帧。原版 Stringers 是 Metal
-    // 逐像素绘制，整墙一个绘制面；Canvas 同理一个图层，
-    // 每帧只是把已解码封面按原坐标画一遍。布局数学与旧版
-    // 完全一致：metrics/cardX/排列步长/剔除条件/倾斜/缩放
-    // 都没动，封面大小、间隙、排版、标题按钮位置不变。
+    // 整排预合成贴图平移，不再每帧整屏重绘：以前单个
+    // Canvas 每帧把四十几张封面+描边在整屏图层上重画一遍
+    // （旋转采样、约三倍过绘），帧时贴着 16.7ms 上限，
+    // 后台稍有动静就掉一帧，视频里漂移全程偶发冻帧就是
+    // 没有余量。现在每一排先预合成一张周期宽的位图
+    // （封面/圆角/描边/间隙背景全烘进去，只渲一次），
+    // 每帧只是把每排的贴图横向平移，系统合成器搬纹理，
+    // 主线程和 GPU 都只剩平移。布局数学与旧版完全一致：
+    // metrics/排列步长/倾斜/缩放/剔除都没动，封面大小、
+    // 间隙、排版、标题按钮位置不变。
     private func wall(size: CGSize, drift: CGFloat, now: Date,
                       metrics m: Metrics, steps: (Int, Int)) -> some View {
         // 漂移距离由 driftDistance 给出（拖动时冻结），
@@ -496,55 +492,57 @@ private struct SplashCoverWall: View {
         let cycle = m.pitchX * CGFloat(m.cardsPerRow)
         let innerWidth = cycle * 2 + CGFloat(m.overscanCols * 2) * m.pitchX
         let innerHeight = m.pitchY * CGFloat(m.rowCount + m.overscanRows * 2)
-        return Canvas(opaque: true) { context, canvasSize in
-            // 不透明画布先填背景色（墙后本来就是纯色背景），
-            // 省掉整屏 alpha 合成；间隙露出的还是这个颜色。
-            context.fill(Path(CGRect(origin: .zero, size: canvasSize)),
-                         with: .color(colorScheme == .dark ? .black : .white))
-            // 与旧版坐标系等价：内层墙在外层居中，绕中心
-            // 旋转 -0.165 rad 再缩放 scale。
-            context.translateBy(x: canvasSize.width / 2, y: canvasSize.height / 2)
-            context.rotate(by: .radians(-0.165))
-            context.scaleBy(x: m.scale, y: m.scale)
-            context.translateBy(x: -innerWidth / 2, y: -innerHeight / 2)
-            for row in -m.overscanRows..<(m.rowCount + m.overscanRows) {
-                for col in -m.overscanCols..<(m.cardsPerRow * 2 + m.overscanCols) {
-                    let x = cardX(row: row, col: col, metrics: m,
-                                  drift: drift, drag: drag, cycle: cycle)
-                        + CGFloat(m.overscanCols) * m.pitchX
-                        + m.cardSize / 2
-                    let y = CGFloat(row + m.overscanRows) * m.pitchY
-                        + m.cardSize / 2
-                    // 屏外剔除：卡片中心超出探出量再加半对角线
-                    // （0.72×边长）就整张在屏幕外，跳过不画；
-                    // 余量比旧版一整张卡紧，四角覆盖不变，
-                    // 边缘少画几张。
-                    guard abs(x - innerWidth / 2) <= m.reachX + m.cardSize * 0.72,
-                          abs(y - innerHeight / 2) <= m.reachY + m.cardSize * 0.72
-                    else { continue }
-                    drawCard(context: context, row: row, col: col,
-                             center: CGPoint(x: x, y: y),
-                             metrics: m, steps: steps)
+        // 屏外剔除同旧版：整排中心超出探出量再加半对角线
+        // 就整排在屏幕外，不挂贴图也不预合成；四角覆盖不变。
+        let visibleRows = (-m.overscanRows..<(m.rowCount + m.overscanRows))
+            .filter { row in
+                let y = CGFloat(row + m.overscanRows) * m.pitchY + m.cardSize / 2
+                return abs(y - innerHeight / 2) <= m.reachY + m.cardSize * 0.72
+            }
+        let strips = rowStrips(rows: visibleRows, metrics: m,
+                               steps: steps, cycle: cycle)
+        return ZStack(alignment: .topLeading) {
+            // 墙后纯色背景（间隙和四角露出的都是这个颜色，
+            // 与旧版 Canvas 先填的背景一致）。
+            Rectangle()
+                .fill(colorScheme == .dark ? Color.black : Color.white)
+                .frame(width: innerWidth, height: innerHeight)
+            ForEach(visibleRows, id: \.self) { row in
+                // 本排贴图原点：与旧版 cardX 同式（方向漂移+
+                // 拖动+行交错，按周期取模到 (-cycle, 0]），
+                // 再加 overscan 列宽。贴图按周期平铺三张，
+                // 盖住横向探出范围；平铺相位随取模连续，
+                // 接缝处封面序号周期重复，无缝。
+                let base = CGFloat(m.overscanCols) * m.pitchX
+                    + rowOffset(row: row, metrics: m, drift: drift,
+                                drag: drag, cycle: cycle)
+                let minX = innerWidth / 2 - m.reachX - m.cardSize
+                let firstTile = Int(floor((minX - base) / cycle))
+                ForEach(0..<3, id: \.self) { tile in
+                    Image(uiImage: strips[row]!)
+                        .frame(width: cycle, height: m.pitchY)
+                        .offset(x: base + CGFloat(firstTile + tile) * cycle,
+                                y: CGFloat(row + m.overscanRows) * m.pitchY)
                 }
             }
-        } symbols: {
-            // 占位墙的音符（无封面时用），尺寸在绘制时缩放。
-            Image(systemName: "music.note")
-                .font(.system(size: 32, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.85))
-                .tag(1)
         }
+        .frame(width: innerWidth, height: innerHeight, alignment: .topLeading)
+        // 与旧版坐标系等价：内层墙居中，绕中心缩放 scale
+        // 再旋转 -0.165 rad（均匀缩放与旋转可交换）。
+        .scaleEffect(m.scale)
+        .rotationEffect(.radians(-0.165))
         .frame(width: size.width, height: size.height)
         .clipped()
+        .onDisappear { Self.stripCache.removeAll() }
     }
 
-    private func cardX(row: Int, col: Int, metrics m: Metrics,
-                       drift: CGFloat, drag: CGFloat, cycle: CGFloat) -> CGFloat {
+    private func rowOffset(row: Int, metrics m: Metrics,
+                           drift: CGFloat, drag: CGFloat, cycle: CGFloat) -> CGFloat {
         let direction: CGFloat = row % 2 == 0 ? 1 : -1
         var offset = direction * drift + drag + CGFloat(row) * m.stagger
         offset = offset.truncatingRemainder(dividingBy: cycle)
         if offset > 0 { offset -= cycle }
-        return offset + CGFloat(col) * m.pitchX
+        return offset
     }
 
     /// 打散排列步长：封面序号 = (列×stepX + 行×stepY) mod 总数。
@@ -619,55 +617,116 @@ private struct SplashCoverWall: View {
         return best
     }
 
-    /// 在 Canvas 里画一张卡，样子与旧 coverCard 完全一致：
-    /// 深灰垫底、封面 scaledToFill、圆角裁剪、0.5pt 描边；
-    /// 无封面时彩色渐变+音符占位。
-    private func drawCard(context: GraphicsContext, row: Int, col: Int,
-                          center: CGPoint, metrics m: Metrics, steps: (Int, Int)) {
-        let size = m.cardSize
-        // overscan 行/列的 row/col 可为负，序号取模要归一到正数。
-        let colIndex = ((col % m.cardsPerRow) + m.cardsPerRow) % m.cardsPerRow
-        let rawIndex = colIndex * steps.0 + row * steps.1
-        let index = covers.isEmpty ? 0
-            : ((rawIndex % covers.count) + covers.count) % covers.count
-        let radius = max(10, size * 0.15)
-        let rect = CGRect(x: center.x - size / 2, y: center.y - size / 2,
-                          width: size, height: size)
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let path = shape.path(in: rect)
-        if covers.isEmpty {
-            var clipped = context
-            clipped.clip(to: path)
-            // 渐变不透明全盖卡片，不白格。真封面同样不垫底——
-            // 图片不透明、scaledToFill 全盖，垫底每帧每格白填一遍。
-            // 一张就绪封面都没有（首次安装/缓存被清）：彩色渐变
-            // 占位，第一帧就显示，绝不白屏。
-            let colors = Self.placeholderColors[index % Self.placeholderColors.count]
-            clipped.fill(path, with: .linearGradient(
-                Gradient(colors: colors),
-                startPoint: rect.origin,
-                endPoint: CGPoint(x: rect.maxX, y: rect.maxY)))
-            if let note = clipped.resolveSymbol(id: 1) {
-                let noteHeight = size * 0.32
-                clipped.draw(note, in: CGRect(
-                    x: center.x - noteHeight * 0.4, y: center.y - noteHeight / 2,
-                    width: noteHeight * 0.8, height: noteHeight))
+    /// 每排预合成一张周期宽的贴图（键为 row），只渲可见排、
+    /// 只渲一次并缓存；开屏退出时清掉，不常驻内存。
+    /// 贴图内坐标与旧版逐卡绘制一致：卡片矩形
+    /// (col*pitchX, 0, cardSize, cardSize)，间隙在右/下，
+    /// 描边内侧 0.5pt；无封面时彩色渐变+音符占位。
+    private static var stripCache: [String: [Int: UIImage]] = [:]
+    private func rowStrips(rows: [Int], metrics m: Metrics, steps: (Int, Int),
+                           cycle: CGFloat) -> [Int: UIImage] {
+        let key = "\(covers.count)-\(covers.first?.url.absoluteString ?? "empty")"
+            + "-\(m.pitchX)-\(m.cardsPerRow)-\(m.rowCount)-\(m.overscanRows)"
+            + "-\(colorScheme == .dark ? "dark" : "light")"
+        var strips = Self.stripCache[key] ?? [:]
+        let missing = rows.filter { strips[$0] == nil }
+        if !missing.isEmpty {
+            // 首帧并行渲染各排（与种子解码同理），不让整排
+            // 预合成串行堵住第一帧。
+            final class StripBox {
+                var images: [Int: UIImage] = [:]
+                let lock = NSLock()
             }
-        } else {
-            // 图片已就绪直接画，不逐格异步加载，漂移进屏幕的
-            // 格子不会先白着再出图。种子时已裁成正方形圆角
-            // 位图，这里整张贴进卡片矩形，不 clip 不缩放计算。
-            context.draw(covers[index].swiftUIImage, in: rect)
+            let box = StripBox()
+            DispatchQueue.concurrentPerform(iterations: missing.count) { index in
+                let row = missing[index]
+                let image = Self.renderRowStrip(
+                    row: row, covers: covers, colorScheme: colorScheme,
+                    metrics: m, steps: steps, cycle: cycle)
+                box.lock.lock()
+                box.images[row] = image
+                box.lock.unlock()
+            }
+            strips.merge(box.images) { _, new in new }
+            Self.stripCache[key] = strips
         }
-        // 描边与旧版 strokeBorder 一致（内侧 0.5pt）。
-        context.stroke(shape.path(in: rect.insetBy(dx: 0.25, dy: 0.25)),
-                       with: .color(.white.opacity(colorScheme == .dark ? 0.12 : 0.18)),
-                       lineWidth: 0.5)
+        return strips
     }
 
-    private static let placeholderColors: [[Color]] = [
-        [.indigo, .purple], [.pink, .orange], [.teal, .blue], [.green, .mint],
-        [.orange, .red], [.blue, .cyan], [.purple, .pink], [.brown, .orange],
+    private nonisolated static func renderRowStrip(
+        row: Int, covers: [SplashReadyCover], colorScheme: ColorScheme,
+        metrics m: Metrics, steps: (Int, Int), cycle: CGFloat) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = UIScreen.main.scale
+        format.opaque = true
+        return UIGraphicsImageRenderer(
+            size: CGSize(width: cycle, height: m.pitchY), format: format
+        ).image { renderer in
+            let context = renderer.cgContext
+            // 间隙背景与墙后纯色一致，贴图不透明，合成时
+            // 不走 alpha 混合。
+            context.setFillColor(colorScheme == .dark
+                ? UIColor.black.cgColor : UIColor.white.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: cycle, height: m.pitchY))
+            let radius = max(10, m.cardSize * 0.15)
+            for col in 0..<m.cardsPerRow {
+                // overscan 行的 row 可为负，序号取模归一到正数，
+                // 与旧版逐卡公式一致。
+                let rawIndex = col * steps.0 + row * steps.1
+                let index = covers.isEmpty ? 0
+                    : ((rawIndex % covers.count) + covers.count) % covers.count
+                let rect = CGRect(x: CGFloat(col) * m.pitchX, y: 0,
+                                  width: m.cardSize, height: m.cardSize)
+                if covers.isEmpty {
+                    // 一张就绪封面都没有（首次安装/缓存被清）：
+                    // 彩色渐变占位，第一帧就显示，绝不白屏。
+                    let colors = placeholderColors[
+                        index % placeholderColors.count]
+                    context.saveGState()
+                    UIBezierPath(roundedRect: rect, cornerRadius: radius).addClip()
+                    if let gradient = CGGradient(
+                        colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                        colors: colors.map(\.cgColor) as CFArray,
+                        locations: [0, 1]) {
+                        context.drawLinearGradient(
+                            gradient, start: rect.origin,
+                            end: CGPoint(x: rect.maxX, y: rect.maxY), options: [])
+                    }
+                    if let note = UIImage(
+                        systemName: "music.note",
+                        withConfiguration: UIImage.SymbolConfiguration(
+                            font: .systemFont(ofSize: 32, weight: .semibold)))?
+                        .withTintColor(.white.withAlphaComponent(0.85),
+                                       renderingMode: .alwaysOriginal) {
+                        let noteHeight = m.cardSize * 0.32
+                        note.draw(in: CGRect(
+                            x: rect.midX - noteHeight * 0.4,
+                            y: rect.midY - noteHeight / 2,
+                            width: noteHeight * 0.8, height: noteHeight))
+                    }
+                    context.restoreGState()
+                } else {
+                    // 种子时已裁成正方形圆角位图，整张贴进卡片
+                    // 矩形；漂移进屏幕的格子不会先白着再出图。
+                    covers[index].roundedImage.draw(in: rect)
+                }
+                // 描边与旧版 strokeBorder 一致（内侧 0.5pt）。
+                let strokePath = UIBezierPath(
+                    roundedRect: rect.insetBy(dx: 0.25, dy: 0.25),
+                    cornerRadius: radius)
+                UIColor.white.withAlphaComponent(
+                    colorScheme == .dark ? 0.12 : 0.18).setStroke()
+                strokePath.lineWidth = 0.5
+                strokePath.stroke()
+            }
+        }
+    }
+
+    private nonisolated static let placeholderColors: [[UIColor]] = [
+        [.systemIndigo, .systemPurple], [.systemPink, .systemOrange],
+        [.systemTeal, .systemBlue], [.systemGreen, .systemMint],
+        [.systemOrange, .systemRed], [.systemBlue, .systemCyan],
+        [.systemPurple, .systemPink], [.systemBrown, .systemOrange],
     ]
 }
 

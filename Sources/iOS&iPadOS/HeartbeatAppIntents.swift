@@ -1,17 +1,17 @@
-// HeartbeatAppIntents.swift — Siri App Shortcuts (App Intents).
+// HeartbeatAppIntents.swift — Shortcuts actions (App Intents).
 //
 // These types live in the app target on purpose: Xcode's build-time App
-// Intents metadata extraction scans the app binary, so an
-// AppShortcutsProvider inside CodaCore would never be found by Siri.
-// Playback itself is forwarded to SiriPlaybackBridge in CodaCore, the same
-// thin-bridge pattern CarPlaySceneDelegate uses. No Siri entitlement is
-// involved; App Shortcuts work with any signing certificate.
+// Intents metadata extraction scans the app binary, so intents inside
+// CodaCore would never be found by the Shortcuts app. Playback itself is
+// forwarded to SiriPlaybackBridge in CodaCore, the same thin-bridge
+// pattern CarPlaySceneDelegate uses. No Siri entitlement is involved.
 //
-// Phrase budget: keep the total at most 10 phrases. This file declares
-// 10 (8 shortcuts; resume and liked-in-order carry 2 phrasings each) — count again before
-// adding any. Phrases also need the zh-Hans AppShortcuts.strings in
-// ios/Heartbeat: the app's development region is en, so without a
-// zh-Hans localization Chinese Siri cannot match these phrases.
+// There is deliberately no AppShortcutsProvider: the Siri phrases were
+// removed (re-signing rewrites the bundle ID, orphaning the compiled
+// phrase data), so these intents are Shortcuts actions only — users
+// build their own shortcut around an action and invoke it by that name.
+// Intent titles are localized via the zh-Hans Localizable.strings in
+// ios/Heartbeat; the app's development region is en.
 
 import AppIntents
 import CodaCore
@@ -67,7 +67,7 @@ struct PlaylistEntityQuery: EntityStringQuery {
 
 struct ResumePlaybackIntent: AppIntent {
     static var title: LocalizedStringResource { "继续播放" }
-    // One of its phrases starts with 打开, so bring the app forward.
+    // Bring the app forward when run from a shortcut.
     static var openAppWhenRun: Bool { true }
 
     @MainActor
@@ -105,7 +105,7 @@ struct PreviousTrackIntent: AppIntent {
 
 struct PlayDailyRecommendationsIntent: AppIntent {
     static var title: LocalizedStringResource { "播放每日推荐" }
-    // Its phrase starts with 打开, so bring the app forward.
+    // Bring the app forward when run from a shortcut.
     static var openAppWhenRun: Bool { true }
 
     @MainActor
@@ -125,7 +125,7 @@ struct PlayLikedSongsShuffledIntent: AppIntent {
 
 struct PlayLikedSongsInOrderIntent: AppIntent {
     static var title: LocalizedStringResource { "顺序播放我喜欢的音乐" }
-    // One of its phrases starts with 打开, so bring the app forward.
+    // Bring the app forward when run from a shortcut.
     static var openAppWhenRun: Bool { true }
 
     @MainActor
@@ -136,7 +136,7 @@ struct PlayLikedSongsInOrderIntent: AppIntent {
 
 struct PlayPlaylistIntent: AppIntent {
     static var title: LocalizedStringResource { "播放歌单" }
-    // Its phrase starts with 打开, so bring the app forward.
+    // Bring the app forward when run from a shortcut.
     static var openAppWhenRun: Bool { true }
 
     @Parameter(title: "歌单")
@@ -149,58 +149,5 @@ struct PlayPlaylistIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         .result(dialog: "\(await SiriPlaybackBridge.shared.playPlaylist(id: playlist.id, name: playlist.name))")
-    }
-}
-
-// MARK: - Shortcuts
-
-struct HeartbeatShortcuts: AppShortcutsProvider {
-    static var appShortcuts: [AppShortcut] {
-        AppShortcut(
-            intent: ResumePlaybackIntent(),
-            phrases: [
-                "在 \(.applicationName) 里继续播放",
-                "打开 \(.applicationName) 播放音乐",
-            ],
-            shortTitle: "继续播放",
-            systemImageName: "play.fill")
-        AppShortcut(
-            intent: PausePlaybackIntent(),
-            phrases: ["暂停 \(.applicationName)"],
-            shortTitle: "暂停",
-            systemImageName: "pause.fill")
-        AppShortcut(
-            intent: NextTrackIntent(),
-            phrases: ["\(.applicationName) 下一首"],
-            shortTitle: "下一首",
-            systemImageName: "forward.fill")
-        AppShortcut(
-            intent: PreviousTrackIntent(),
-            phrases: ["\(.applicationName) 上一首"],
-            shortTitle: "上一首",
-            systemImageName: "backward.fill")
-        AppShortcut(
-            intent: PlayDailyRecommendationsIntent(),
-            phrases: ["打开 \(.applicationName) 播放每日推荐"],
-            shortTitle: "每日推荐",
-            systemImageName: "calendar")
-        AppShortcut(
-            intent: PlayLikedSongsShuffledIntent(),
-            phrases: ["在 \(.applicationName) 里随机播放我喜欢的音乐"],
-            shortTitle: "随机播放我喜欢的音乐",
-            systemImageName: "shuffle")
-        AppShortcut(
-            intent: PlayLikedSongsInOrderIntent(),
-            phrases: [
-                "在 \(.applicationName) 里顺序播放我喜欢的音乐",
-                "打开 \(.applicationName) 播放我喜欢的音乐",
-            ],
-            shortTitle: "顺序播放我喜欢的音乐",
-            systemImageName: "list.number")
-        AppShortcut(
-            intent: PlayPlaylistIntent(),
-            phrases: ["打开 \(.applicationName) 播放 \(\.$playlist) 歌单"],
-            shortTitle: "播放歌单",
-            systemImageName: "music.note.list")
     }
 }

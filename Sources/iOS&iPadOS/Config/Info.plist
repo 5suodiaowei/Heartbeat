@@ -51,6 +51,14 @@
     <!-- Custom keys cannot come from INFOPLIST_KEY_ build settings (Xcode only
          maps keys it knows), so they are declared here and expanded from
          Config/AppIdentity.xcconfig at build time. -->
+    <!-- Declare the shipped localizations explicitly (development region
+         is en) so the system picks the zh-Hans Localizable.strings for
+         the Shortcuts action titles. -->
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>zh-Hans</string>
+    </array>
     <key>CodaReleaseRepository</key>
     <string>$(CODA_REPOSITORY)</string>
     <key>CodaDeveloperName</key>

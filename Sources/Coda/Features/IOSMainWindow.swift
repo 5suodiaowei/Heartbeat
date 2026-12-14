@@ -789,10 +789,13 @@ public struct IOSMainWindow: View {
     /// 关着也看一次（见 SettingsManager.shouldShowSplashCoverWall）；
     /// 点「音乐」后淡出。@State 随进程存活，从后台切回不重播。
     @State private var splashDismissed: Bool
-    /// 主界面是否已挂载。开屏显示时先不挂：三 tab 的导航栈、
-    /// 主页数据加载和图片解码全在开屏底下同时跑，正是开屏
-    /// 头一秒卡/掉帧的来源。开屏停留满 2 秒或点「音乐」时
-    /// 再挂，挂载的卡顿落在动画已经跑顺之后/淡出之下。
+    /// 主界面是否已挂载。开屏显示期间不挂、后台活也不跑：
+    /// 以前停留满 2 秒就在开屏底下挂主界面、3.5 秒跑
+    /// bootstrap，主页构建/数据加载/货架预取的每一下都
+    /// 砸在漂移动画上，视频里 2.0 秒三连冻帧、之后偶发
+    /// 冻帧就是这么来的。现在点「音乐」退出开屏时才挂载
+    /// 并启动后台活，挂载落在 0.35 秒淡出之下；开屏停留
+    /// 期间只有封面墙漂移在跑。
     @State private var shellMounted: Bool
     @State private var backgroundWorkStarted = false
     /// 已访问过的 tab 才挂载：搜索/资料库冷启动就建好纯属
@@ -874,37 +877,28 @@ public struct IOSMainWindow: View {
             // chrome ownership on tab switches (opacity-only switch
             // fires no appear/layout there). See SelectedTabKey.
             .environment(\.selectedTab, selectedTab)
-            .modifier(PlaybackLifecycle())
-            .task(priority: .utility) {
-                // 开屏期间后台活错峰，不许挤在同一刻：2 秒只
-                // 挂载主界面（主页构建+数据加载），再隔 1.5 秒
-                // 才跑下载恢复/账号 bootstrap/更新检查。以前
-                // 挂载和 bootstrap 同一刻启动，bootstrap 的
-                // profile/资料库刷新又触发主页重排，视频里
-                // 开屏出现后约 2 秒、2.3 秒、2.8 秒各冻一帧，
-                // 就是这几路活叠在一起。提前点「音乐」的由
-                // 下面 splashDismissed 的 task 立即挂载并
-                // 启动，卡顿落在 0.35 秒淡出之下，不挪到
-                // 进入后的主页上。
-                if !shellMounted {
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
-                    shellMounted = true
-                    try? await Task.sleep(nanoseconds: 1_500_000_000)
-                }
-                await startBackgroundWork()
-            }
+            .modifier(PlaybackLifecycle(enabled: splashDismissed))
             .onReceive(NotificationCenter.default.publisher(for: .openMainInterface)) { _ in
                 if !splashDismissed {
                     withAnimation(.easeOut(duration: 0.35)) { splashDismissed = true }
                 }
             }
+            // 开屏退出（点「音乐」/快捷指令拉起）或本来就没
+            // 开屏时才挂载主界面并启动后台活；开屏停留期间
+            // 不挂载、不 bootstrap、不刷新封面缓存，漂移
+            // 独占主线程和 GPU。
             .task(id: splashDismissed) {
                 guard splashDismissed else { return }
                 shellMounted = true
+                SplashCoverWallView.scheduleCoverRefresh(
+                    loggedIn: account.hasAuthCookie
+                        || !MusicAccountManager.shared.accounts.isEmpty)
                 await startBackgroundWork()
             }
-            .task(id: needsSharedArtwork) {
-                artworkStore.setArtworkNeeded(needsSharedArtwork)
+            // 氛围背景封面加载也等进主页：开屏期间解码/取色
+            // 同样会砸在漂移帧上。
+            .task(id: splashDismissed && needsSharedArtwork) {
+                artworkStore.setArtworkNeeded(splashDismissed && needsSharedArtwork)
             }
             .sheet(isPresented: $updater.showSheet) {
                 IOSUpdaterSheet()
@@ -918,10 +912,13 @@ public struct IOSMainWindow: View {
             .modifier(FirstLaunchOnboarding(isEnabled: splashDismissed))
             .overlay {
                 if !splashDismissed {
-                    SplashCoverWallView {
+                    SplashCoverWallView(
+                        isLoggedIn: account.hasAuthCookie
+                            || !MusicAccountManager.shared.accounts.isEmpty
+                    ) {
                         withAnimation(.easeOut(duration: 0.35)) { splashDismissed = true }
                     }
-                    .environmentObject(account)
+                    .equatable()
                     // 开屏深浅跟设置里的主题模式走（默认深色），不看系统外观。
                     // overlay 挂在根视图 .preferredColorScheme 外面，不单独加
                     // 这一行，开屏读到的就是系统深浅。

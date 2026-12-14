@@ -128,14 +128,6 @@ struct SettingsView: View {
                     }
                     .onChange(of: settings.splashCoverWallEnabled) { _ in ButtonHaptics.tap() }
                     #endif
-                    Text("跟随系统会根据设备外观自动切换浅色和深色主题。")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                    #if os(iOS)
-                    Text("开屏封面墙打开后每次冷启动先显示封面墙；关闭时只有第一次安装会显示一次。")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                    #endif
                 } header: {
                     #if os(iOS)
                     Text("外观")

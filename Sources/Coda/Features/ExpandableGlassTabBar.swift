@@ -546,16 +546,9 @@ struct ExpandableBottomChrome: View {
                       minimize: minimize, centerY: centerY, lift: pillDragLift,
                       lens: nativeGlass ? pillLens : 0,
                       lensLayer: lensLayer,
-                      // The two glass faces must not crossfade through
-                      // each other: mid-fade both were visible (regular
-                      // pill below the labels, clear lens above) and
-                      // the selected icon/text read as a double image.
-                      // The resting pill is gone by lens 0.25, the lens
-                      // is fully in by 0.5, so only one face ever shows.
                       opacity: baseOpacity * (lensLayer
-                          ? min(max((pillLens - 0.1) / 0.4, 0), 1) * (1 - minimize)
-                          : 1 - (nativeGlass
-                                 ? min(max(pillLens / 0.25, 0), 1) : 0)))
+                          ? pillLens * (1 - minimize)
+                          : 1 - (nativeGlass ? pillLens : 0)))
     }
 
     /// Swells the travelling lens, then shrinks it away as the pill
@@ -1125,7 +1118,6 @@ private struct SelectionPill: View, Animatable {
     /// for the resting pill below it.
     var lensLayer: Bool
     var opacity: CGFloat
-    @Environment(\.colorScheme) private var colorScheme
 
     var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>,
                                        AnimatablePair<CGFloat, CGFloat>> {
@@ -1151,28 +1143,14 @@ private struct SelectionPill: View, Animatable {
         // and fades out as it settles (opacity is driven by the
         // same lens value), so nothing stays deformed at rest.
         let swell = lensLayer ? lens : 0
-        // Swell past the bar, but not so far that the lens becomes a
-        // huge dark oval covering the player bar: at 0.58 the lens
-        // was ~85pt tall over a 62pt bar and its clear-glass face
-        // read near-black in dark mode. 0.36 (~73pt) still stands
-        // proud of the bar and magnifies, with far less dark face.
-        // A whisper of white tint in dark mode lifts the clear face
-        // off black; light mode needs none.
-        // Scrubbing drives lift and lens together; take the larger
-        // swell, not the sum, or a scrub re-inflates the lens to
-        // the old oversized oval.
-        let restWidth = max(cellWidth * span - 8
-                            + max(10 * lift, 12 * swell), 0)
+        let restWidth = max(cellWidth * span - 8 + 10 * lift + 22 * swell, 0)
         let heightScale = min(max(CGFloat(pow(Double(1 / span), 0.35)), 0.86), 1.08)
         Color.clear
-            .compatGlass(interactive: true,
-                         tint: lensLayer && colorScheme == .dark
-                             ? Color.white.opacity(0.10) : nil,
-                         clear: lensLayer,
+            .compatGlass(interactive: true, clear: lensLayer,
                          in: Capsule(style: .continuous))
             .frame(width: lerp(restWidth, barHeight - 8, minimize),
                    height: lerp((barHeight - 8) * heightScale
-                                    * (1 + max(0.22 * lift, 0.36 * swell)),
+                                    * (1 + 0.22 * lift + 0.58 * swell),
                                 barHeight - 8, minimize))
             .position(x: lerp(restCenterX, horizontalInset + barHeight / 2, minimize),
                       y: centerY)
@@ -1233,15 +1211,12 @@ private struct TabLabel: View, Animatable {
                 .opacity((1 - minimize) * (1 - stripOut))
         }
         .foregroundStyle(tint)
-        // Magnification comes from the clear lens refracting the
-        // label, alone. The label used to also scale itself up
-        // (1.34x under the lens), so the glass magnified an
-        // already-magnified icon and the two copies read as a
-        // double image with stacked text. Only the pre-lens scrub
-        // swell remains, and it backs off while the lens is up
-        // (scrubbing drives both) so the icon is never enlarged
-        // twice; at rest the scale is exactly 1.
-        .scaleEffect(1 + 0.12 * lift * coverage * (1 - lens))
+        // Under the lifted scrubbing capsule the icon swells a touch,
+        // like the system tab bar. Under the travelling lens it
+        // magnifies properly — the clear glass above refracts it
+        // further — and returns to exact size as the lens settles,
+        // so the resting tab is never left deformed.
+        .scaleEffect(1 + 0.12 * lift * coverage + 0.34 * lens * coverage)
     }
 
     private var tint: Color {

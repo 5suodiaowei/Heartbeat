@@ -1,12 +1,12 @@
 // SiriPlaybackBridge.swift — public bridge for the app target's App Intents.
 //
-// App Shortcuts (AppShortcutsProvider) must live in the app target for
-// Xcode's build-time metadata extraction, but PlayerService/AccountStore are
+// The App Intents must live in the app target for Xcode's build-time
+// metadata extraction, but PlayerService/AccountStore are
 // internal to CodaCore. Like CarPlayConnector, this is the narrow public
 // surface the app target forwards to; all playback goes through the existing
 // PlayerService entry points, nothing here reimplements playback.
 //
-// Every method returns the sentence Siri should speak (success or the
+// Every method returns the sentence to speak/report (success or the
 // reason it could not play), so the intents stay one-liners.
 
 #if os(iOS)

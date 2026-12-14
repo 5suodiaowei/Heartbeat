@@ -14,12 +14,6 @@ struct HeartbeatApp: App {
 final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        // Keep Siri's playlist names current: whenever the account's
-        // playlist list changes (create / rename / delete / refresh),
-        // re-register the App Shortcut parameters.
-        SiriPlaybackBridge.shared.observePlaylistChanges {
-            HeartbeatShortcuts.updateAppShortcutParameters()
-        }
         return true
     }
 
