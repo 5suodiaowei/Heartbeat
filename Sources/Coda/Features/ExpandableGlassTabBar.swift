@@ -540,15 +540,23 @@ struct ExpandableBottomChrome: View {
     private func selectionPill(width: CGFloat, centerY: CGFloat,
                                lensLayer: Bool) -> some View {
         let baseOpacity = 1 - fade(expansion, 0, 0.35)
+        let lens = nativeGlass ? pillLens : 0
+        // The demo's morph, not a crossfade: the white resting pill
+        // gives way quickly as the lens opens, and the lens itself
+        // is at full opacity almost immediately — animating a glass
+        // view's opacity fades its refraction out with it, so the
+        // lens grows/shrinks by frame instead and only fades across
+        // the first sliver of opening/closing to avoid a pop.
         return SelectionPill(leading: pillLeading, trailing: pillTrailing,
                       cellWidth: tabCellWidth(width: width),
                       barHeight: barHeight, horizontalInset: horizontalInset,
                       minimize: minimize, centerY: centerY, lift: pillDragLift,
-                      lens: nativeGlass ? pillLens : 0,
+                      lens: lens,
                       lensLayer: lensLayer,
+                      isDark: colorScheme == .dark,
                       opacity: baseOpacity * (lensLayer
-                          ? pillLens * (1 - minimize)
-                          : 1 - (nativeGlass ? pillLens : 0)))
+                          ? fade(lens, 0, 0.18) * (1 - minimize)
+                          : 1 - fade(lens, 0, 0.35)))
     }
 
     /// Swells the travelling lens, then shrinks it away as the pill
@@ -561,9 +569,13 @@ struct ExpandableBottomChrome: View {
         withAnimation(.spring(response: 0.24, dampingFraction: 0.72)) {
             pillTravelLens = 1
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+        // Stay swollen for the whole travel (the pill's trailing
+        // edge spring is response 0.50) and only shrink back into
+        // the white pill as it arrives, like the demo's lens
+        // settling on release.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
             guard pillLensToken == token else { return }
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
+            withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) {
                 pillTravelLens = 0
                 // A tap's press gesture can be cancelled by the
                 // button without ever delivering onEnded, leaving
@@ -726,8 +738,7 @@ struct ExpandableBottomChrome: View {
             } label: {
                 TabLabel(icon: item.icon, title: item.title, index: index,
                          pillLeading: pillLeading, pillTrailing: pillTrailing,
-                         minimize: minimize, stripOut: stripOut, lift: pillDragLift,
-                         lens: nativeGlass ? pillLens : 0,
+                         minimize: minimize, stripOut: stripOut,
                          isDark: colorScheme == .dark)
                     .frame(width: tabCellWidth(width: width), height: barHeight)
                     .contentShape(Rectangle())
@@ -1025,10 +1036,11 @@ struct ExpandableBottomChrome: View {
     }
 
     private func selectAccount(_ item: MusicAccount) {
-        // Menu folds, the capsule stays split and follows the new account.
-        menuClosing = true
-        withAnimation(menuCloseSpring) { menuProgress = 0 }
-        showPlayer()
+        // Full collapse like every other menu row: folding only the
+        // menu left `isExpanded` set, so the full-screen tap catcher
+        // stayed over the page and ate scroll touches until the
+        // avatar was tapped again.
+        collapse()
         guard item.id != manager.currentID else { return }
         Task {
             do {
@@ -1117,6 +1129,7 @@ private struct SelectionPill: View, Animatable {
     /// True for the clear-glass lens copy above the content; false
     /// for the resting pill below it.
     var lensLayer: Bool
+    var isDark: Bool
     var opacity: CGFloat
 
     var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>,
@@ -1134,28 +1147,63 @@ private struct SelectionPill: View, Animatable {
     var body: some View {
         let span = max(trailing - leading, 0.2)
         let restCenterX = horizontalInset + cellWidth * (leading + trailing) / 2
-        // Scrubbing, the capsule swells past its cell like the system
-        // tab bar's drag: taller and a little wider, glass lifted.
-        // The lens layer swells far past the bar (taller than the
-        // 62pt bar, wider than its cell) — the demo's press/travel
-        // lens, deliberately oversized so the labels under it
-        // magnify and bend. It shrinks back to the resting capsule
-        // and fades out as it settles (opacity is driven by the
-        // same lens value), so nothing stays deformed at rest.
-        let swell = lensLayer ? lens : 0
-        let restWidth = max(cellWidth * span - 8 + 10 * lift + 22 * swell, 0)
-        let heightScale = min(max(CGFloat(pow(Double(1 / span), 0.35)), 0.86), 1.08)
-        Color.clear
-            .compatGlass(interactive: true, clear: lensLayer,
-                         in: Capsule(style: .continuous))
-            .frame(width: lerp(restWidth, barHeight - 8, minimize),
-                   height: lerp((barHeight - 8) * heightScale
-                                    * (1 + 0.22 * lift + 0.58 * swell),
-                                barHeight - 8, minimize))
-            .position(x: lerp(restCenterX, horizontalInset + barHeight / 2, minimize),
-                      y: centerY)
-            .opacity(opacity)
-            .allowsHitTesting(false)
+        let centerX = lerp(restCenterX, horizontalInset + barHeight / 2, minimize)
+        if lensLayer {
+            // The demo's lens (GlassTabs): a clear interactive glass
+            // capsule ABOVE the labels. The labels never scale —
+            // the bending/magnifying is the glass refracting the
+            // non-glass content behind it, strongest at the rim.
+            // Clear + interactive + no tint is the most refractive
+            // combination (regular frosts, tint colours the face);
+            // it sits outside the segments' GlassEffectContainer,
+            // since glass in a container merges with the track
+            // instead of refracting what's between them. Pressed /
+            // travelling / scrubbing it swells to ~1.5x the track
+            // height, poking out top and bottom; settling, it
+            // shrinks back to pill size and hands over to the white
+            // resting pill, so at rest nothing refracts the label.
+            let width = max(cellWidth * span - 8 + 28 * lens, 0)
+            let height = lerp(barHeight - 8, barHeight * 1.5, lens)
+            Color.clear
+                .compatGlass(interactive: true, clear: true,
+                             in: Capsule(style: .continuous))
+                .overlay {
+                    // Rim highlight: the bright top edge the demo's
+                    // lens reads by, over the glass's own specular.
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [.white.opacity(0.55 * lens),
+                                         .white.opacity(0.10 * lens)],
+                                startPoint: .top, endPoint: .bottom),
+                            lineWidth: 1)
+                }
+                .frame(width: width, height: height)
+                .shadow(color: .black.opacity(0.18 * lens),
+                        radius: 12 * lens, y: 6 * lens)
+                .position(x: centerX, y: centerY)
+                .opacity(opacity)
+                .allowsHitTesting(false)
+        } else {
+            // Resting selection: the demo's white pill under the
+            // label. Stretched wide mid-flight it squeezes a little
+            // flatter, and the settle overshoot makes it briefly
+            // taller — the liquid deform of the system tab bar.
+            // Scroll-shrunk, it folds into the round button.
+            let width = max(cellWidth * span - 8 + 10 * lift, 0)
+            let heightScale = min(max(CGFloat(pow(Double(1 / span), 0.35)), 0.86), 1.08)
+            Capsule(style: .continuous)
+                .fill(Color.white.opacity(isDark ? 0.95 : 1))
+                .frame(width: lerp(width, barHeight - 8, minimize),
+                       height: lerp((barHeight - 8) * heightScale
+                                        * (1 + 0.22 * lift),
+                                    barHeight - 8, minimize))
+                .shadow(color: .black.opacity(isDark ? 0.25 : 0.10),
+                        radius: 6, y: 2)
+                .position(x: centerX, y: centerY)
+                .opacity(opacity)
+                .allowsHitTesting(false)
+        }
     }
 
     private func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
@@ -1174,19 +1222,13 @@ private struct TabLabel: View, Animatable {
     var pillTrailing: CGFloat
     var minimize: CGFloat
     var stripOut: CGFloat
-    var lift: CGFloat
-    var lens: CGFloat
     var isDark: Bool
 
-    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>,
-                                       AnimatablePair<CGFloat, CGFloat>> {
-        get { AnimatablePair(AnimatablePair(pillLeading, pillTrailing),
-                             AnimatablePair(lift, lens)) }
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(pillLeading, pillTrailing) }
         set {
-            pillLeading = newValue.first.first
-            pillTrailing = newValue.first.second
-            lift = newValue.second.first
-            lens = newValue.second.second
+            pillLeading = newValue.first
+            pillTrailing = newValue.second
         }
     }
 
@@ -1211,12 +1253,10 @@ private struct TabLabel: View, Animatable {
                 .opacity((1 - minimize) * (1 - stripOut))
         }
         .foregroundStyle(tint)
-        // Under the lifted scrubbing capsule the icon swells a touch,
-        // like the system tab bar. Under the travelling lens it
-        // magnifies properly — the clear glass above refracts it
-        // further — and returns to exact size as the lens settles,
-        // so the resting tab is never left deformed.
-        .scaleEffect(1 + 0.12 * lift * coverage + 0.34 * lens * coverage)
+        // No self-scaling, ever: the demo's magnification is the
+        // clear lens above refracting this label, not the label
+        // growing. Scaling it as well read as a plain zoom and
+        // doubled against the refraction.
     }
 
     private var tint: Color {
