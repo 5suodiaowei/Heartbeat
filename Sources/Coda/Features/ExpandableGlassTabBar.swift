@@ -59,42 +59,21 @@ struct ExpandableBottomChrome: View {
     @State private var menuAccountIDs: [String] = []
     /// 1 = mini player visible, 0 = hidden while the menu is open.
     @State private var playerVisibility: CGFloat = 1
-    /// Selection pill edges in tab units (at rest the pill spans
-    /// [index, index + 1]). The two edges spring at different speeds, so
-    /// the pill stretches liquidly while travelling between tabs and
-    /// rebounds as it settles, like the iOS 26 system tab bar.
-    @State private var pillLeading: CGFloat
-    @State private var pillTrailing: CGFloat
-    /// Tab index the pill is currently travelling to (or resting on).
-    /// A tap starts the pill before the page switches, so the
-    /// selection change a tick later must not restart the springs.
-    @State private var pillTargetIndex: CGFloat
-    /// Pill centre in tab units while a drag is scrubbing the tab strip;
-    /// nil when no drag is active. The pill edges chase this centre with
-    /// asymmetric springs, so the capsule stretches liquidly behind the
-    /// finger exactly as it does on a tap-travel.
-    @State private var pillDragCenter: CGFloat?
-    /// 0 at rest, 1 while scrubbing: the pill lifts and swells under
-    /// the finger like the system tab bar's drag, then settles back.
-    @State private var pillDragLift: CGFloat = 0
-    /// 0 at rest, 1 while the selection travels as a clear glass
-    /// lens over the icons (tap-travel or press-and-hold): the lens
-    /// swells past the bar and magnifies/bends the labels under it,
-    /// then shrinks and fades as the pill settles so the resting
-    /// tab is crisp with no lensing tail. Drag-scrubbing drives the
-    /// same lens through `pillDragLift`.
-    @State private var pillTravelLens: CGFloat = 0
-    @State private var pillPressLens: CGFloat = 0
-    /// Invalidates a scheduled lens settle when a newer travel or
-    /// press supersedes it.
-    @State private var pillLensToken = 0
-
-    private var pillLens: CGFloat {
-        max(pillTravelLens, pillDragLift, pillPressLens)
-    }
-    /// A drag that started out vertical (scroll intent) never becomes a
-    /// pill scrub for the rest of that touch.
-    @State private var pillDragRejected = false
+    /// The selection lens, ported from bilalgursen/liquid-glass
+    /// GlassLens: ONE element that is the resting pill and the
+    /// travelling clear lens (its grey tint is the lens colour,
+    /// fading to clear as `press` opens), driven by the source's
+    /// analytic springs stepped per frame — no dual-layer
+    /// crossfade, no SwiftUI animation transactions.
+    @StateObject private var lensModel: GlassLensModel
+    /// Bar width from the last layout, for selection-change syncs
+    /// that happen outside the geometry reader.
+    @State private var barWidth: CGFloat = 0
+    /// One touch drives the lens press/drag at a time.
+    @State private var lensTouchActive = false
+    /// A touch that started out vertical (scroll intent) never
+    /// becomes a lens drag for the rest of that touch.
+    @State private var lensTouchRejected = false
     /// The tab button under the finger can still fire its tap action when
     /// a drag ends back inside it; taps landing before this instant are
     /// the tail of a drag, not a real tap, and are swallowed so the drag
@@ -137,24 +116,6 @@ struct ExpandableBottomChrome: View {
         reduceMotion ? .easeOut(duration: 0.12)
                      : .spring(response: 0.30, dampingFraction: 0.95)
     }
-    /// Lens springs from the GlassTabs source (engine SPRINGS):
-    /// slide omega 14 / zeta 0.75, press omega 16 / zeta 0.6,
-    /// drag omega 40 / zeta 0.999. SwiftUI response = 2pi / omega.
-    /// Centre and size share one spring in the source, so both pill
-    /// edges use the same slide spring (no liquid stretch).
-    private var pillSlideSpring: Animation {
-        reduceMotion ? .easeOut(duration: 0.15)
-                     : .spring(response: 0.449, dampingFraction: 0.75)
-    }
-    private var pillPressSpring: Animation {
-        reduceMotion ? .easeOut(duration: 0.15)
-                     : .spring(response: 0.393, dampingFraction: 0.6)
-    }
-    private var pillDragSpring: Animation {
-        reduceMotion ? .easeOut(duration: 0.15)
-                     : .spring(response: 0.157, dampingFraction: 0.999)
-    }
-
     init(selection: Binding<IOSTab>,
          onReselect: @escaping (IOSTab) -> Void = { _ in },
          isLandscape: Bool,
@@ -163,10 +124,8 @@ struct ExpandableBottomChrome: View {
         self.onReselect = onReselect
         self.isLandscape = isLandscape
         self.transitionNamespace = transitionNamespace
-        let index = CGFloat(IOSTab.barItems.firstIndex { $0.tab == selection.wrappedValue } ?? 0)
-        _pillLeading = State(initialValue: index)
-        _pillTrailing = State(initialValue: index + 1)
-        _pillTargetIndex = State(initialValue: index)
+        let index = IOSTab.barItems.firstIndex { $0.tab == selection.wrappedValue } ?? 0
+        _lensModel = StateObject(wrappedValue: GlassLensModel(selectedIndex: index))
     }
 
     var body: some View {
@@ -190,6 +149,11 @@ struct ExpandableBottomChrome: View {
                     .padding(.trailing, horizontalInset)
                     .padding(.bottom, bottomMargin + barHeight + chromeGap)
             }
+            .onAppear { barWidth = width }
+            .onChange(of: width) { newWidth in
+                barWidth = newWidth
+                lensModel.configure(cellWidth: tabCellWidth(width: newWidth))
+            }
         }
         .background {
             ScrollShrinkObserver(enabled: !isExpanded && !isLandscape && !player.showNowPlaying) { shrink in
@@ -198,21 +162,16 @@ struct ExpandableBottomChrome: View {
             .frame(width: 0, height: 0)
         }
         .onChange(of: selection) { tab in
-            // Mid-scrub the selection switches live under the finger
-            // and the pill is already following it; only tap-travel
-            // needs the pill sprung home here.
-            guard pillDragCenter == nil else { return }
             // A page switch lands on a fresh page top; a shrink
             // state earned scrolling the previous page must not
             // strand the bar folded there (pop-to-root and account
             // resets switch selection the same way).
             if minimize != 0 { setMinimized(false) }
-            // A tap already started the pill toward this tab before
-            // switching the page; restarting the springs here would
-            // kill its velocity mid-slide.
-            let index = CGFloat(IOSTab.barItems.firstIndex { $0.tab == tab } ?? 0)
-            guard index != pillTargetIndex else { return }
-            movePill(to: tab)
+            let index = IOSTab.barItems.firstIndex { $0.tab == tab } ?? 0
+            lensModel.syncSelection(index,
+                                    cellWidth: tabCellWidth(width: max(barWidth, 1)),
+                                    slide: expansion < 0.5 && minimize < 0.5
+                                        && !reduceMotion)
         }
         .onChange(of: isLandscape) { landscape in
             if landscape {
@@ -222,16 +181,12 @@ struct ExpandableBottomChrome: View {
                 menuProgress = 0
                 minimize = 0
                 playerVisibility = 1
-                // A press/scrub interrupted by rotation never gets
-                // its onEnded; clear the lens/drag state or the bar
-                // comes back to portrait swollen, with external tab
-                // switches no longer driving the pill.
-                pillLensToken += 1
-                pillTravelLens = 0
-                pillPressLens = 0
-                pillDragCenter = nil
-                pillDragLift = 0
-                pillDragRejected = false
+                // A press/drag interrupted by rotation never gets
+                // its onEnded; reset the lens or the bar comes
+                // back to portrait swollen.
+                lensTouchActive = false
+                lensTouchRejected = false
+                lensModel.reset(cellWidth: tabCellWidth(width: max(barWidth, 1)))
             }
         }
         .sheet(isPresented: $showSettings) {
@@ -424,27 +379,16 @@ struct ExpandableBottomChrome: View {
             .frame(width: size.width, height: size.height)
             .compatGlassContainer(spacing: 6)
 
-            // Resting selection pill above the segment glass but
-            // below the content, so at rest it never lenses the
-            // selected icon. It fades out as the travelling lens
-            // (above the content) takes over, and back in as the
-            // lens settles.
-            selectionPill(width: width, centerY: centerY, lensLayer: false)
-
             // Content layer: tabs, split circles and the account
             // button, at exactly their previous coordinates.
             barContent(width: width, profileX: profileX,
                        profileWidth: profileWidth, centerY: centerY)
 
-            // Travelling lens: a clear glass capsule over the icons.
-            // The magnification/bending of the labels under it is
-            // the requested effect; it only exists while travelling,
-            // pressed or scrubbing, and is gone once settled.
-            // Native glass only — the legacy path keeps the resting
-            // pill exactly as before.
-            if nativeGlass {
-                selectionPill(width: width, centerY: centerY, lensLayer: true)
-            }
+            // The one selection element, above the content: at
+            // rest the translucent grey glass pill, pressed /
+            // travelling / dragged the same element swollen into
+            // clear glass refracting the labels under it.
+            lensElement(width: width, centerY: centerY)
         }
         .coordinateSpace(name: Self.barCoordinateSpace)
     }
@@ -543,257 +487,167 @@ struct ExpandableBottomChrome: View {
             : rest
     }
 
-    private func selectionPill(width: CGFloat, centerY: CGFloat,
-                               lensLayer: Bool) -> some View {
-        let baseOpacity = 1 - fade(expansion, 0, 0.35)
-        let lens = nativeGlass ? pillLens : 0
-        // The demo's morph, not a crossfade: the resting pill
-        // gives way quickly as the lens opens, and the lens itself
-        // is at full opacity almost immediately — animating a glass
-        // view's opacity fades its refraction out with it, so the
-        // lens grows/shrinks by frame instead and only fades across
-        // the first sliver of opening/closing to avoid a pop.
-        return SelectionPill(leading: pillLeading, trailing: pillTrailing,
-                      cellWidth: tabCellWidth(width: width),
-                      barHeight: barHeight, horizontalInset: horizontalInset,
-                      minimize: minimize, centerY: centerY, lift: pillDragLift,
-                      lens: lens,
-                      lensLayer: lensLayer,
-                      isDark: colorScheme == .dark,
-                      opacity: baseOpacity * (lensLayer
-                          ? fade(lens, 0, 0.18) * (1 - minimize)
-                          : 1 - fade(lens, 0, 0.35)))
+    /// The lens element's frame in bar coordinates, from the
+    /// model's springs: centre/size swell by the source's
+    /// TRAVEL_W +12 % / TRAVEL_H +35 % scaled by `press`, and
+    /// the whole element scales by `bud` while glass that
+    /// appeared under a held press grows/shrinks. Scroll-shrunk
+    /// it folds into the round button.
+    private func lensGeometry(width: CGFloat)
+        -> (centerX: CGFloat, width: CGFloat, height: CGFloat,
+            press: CGFloat, bud: CGFloat) {
+        let cell = tabCellWidth(width: width)
+        let p = min(max(lensModel.pressValue, -0.12), 1.15)
+        let s = min(max(lensModel.budValue, 0), 1.15)
+        let w = lensModel.widthUnits * cell * (1 + 0.12 * p) * s
+        let h = lensModel.height * (1 + 0.35 * p) * s
+        let centerX = horizontalInset + lensModel.centerUnits * cell
+        return (lerp(centerX, horizontalInset + barHeight / 2, minimize),
+                lerp(w, barHeight - 8, minimize),
+                lerp(h, barHeight - 8, minimize),
+                min(max(lensModel.pressValue, 0), 1), s)
     }
 
-    /// Schedules the travelling lens shrinking back into the resting
-    /// pill once the slide has arrived. A newer travel bumps the
-    /// token so a stale settle cannot shrink the lens mid-flight.
-    /// The swell itself is NOT animated here: `SelectionPill`'s
-    /// edges and lens share one animatable vector, so a separate
-    /// lens-only transaction replaces the whole vector animation
-    /// and snaps the edges to their target — that was the tap
-    /// teleport (press-release shrinking the lens killed the
-    /// slide). Swell and slide therefore ride one transaction in
-    /// `movePill`, and this settle fires only after the slide
-    /// spring (response 0.449, zeta 0.75) has overshot and
-    /// essentially settled, so its lens-only transaction has no
-    /// travel left to snap.
-    private func scheduleLensSettle() {
-        guard nativeGlass, !reduceMotion else { return }
-        pillLensToken += 1
-        let token = pillLensToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) {
-            guard pillLensToken == token else { return }
-            withAnimation(pillPressSpring) {
-                pillTravelLens = 0
-                // A tap's press gesture can be cancelled by the
-                // button without ever delivering onEnded, leaving
-                // pillPressLens stuck at 1 — the lens then stayed
-                // swollen over the settled tab, deforming it. The
-                // travel settle owns the lens from here, so it
-                // releases the press state too.
-                pillPressLens = 0
+    /// The one selection element (source GlassLens): clear glass
+    /// whose tint is the resting colour — the source grey
+    /// neutral-700 #404040, translucent in BOTH light and dark
+    /// mode, no white block — at rest (`press` 0, frosted in the
+    /// source), fading to untinted clear glass as `press` opens
+    /// it while travelling/pressed/dragged, so the labels under
+    /// it bend and magnify. Shadow follows the source:
+    /// 0.12 * lerp(0.55, 1, press), softness 34 * OPTICS *
+    /// lerp(0.6, 1, press), offset 22 * OPTICS * lerp(0.5, 1,
+    /// press), OPTICS 0.9, scaled by unit = pillHeight / 80.
+    private func lensElement(width: CGFloat, centerY: CGFloat) -> some View {
+        let geo = lensGeometry(width: width)
+        let pc = geo.press
+        let unit = (barHeight - 8) / 80
+        return Color.clear
+            .compatGlass(interactive: true,
+                         tint: Color(red: 0.25, green: 0.25, blue: 0.25)
+                             .opacity(0.45 * (1 - pc)),
+                         clear: true,
+                         in: Capsule(style: .continuous))
+            .overlay {
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(lerp(colorScheme == .dark ? 0.35 : 0.6, 0.45, pc)),
+                                     .white.opacity(lerp(colorScheme == .dark ? 0.08 : 0.15, 0.08, pc))],
+                            startPoint: .top, endPoint: .bottom),
+                        lineWidth: 1)
             }
-        }
+            .shadow(color: .black.opacity(0.12 * lerp(0.55, 1, pc)),
+                    radius: 34 * 0.9 * lerp(0.6, 1, pc) * unit / 2,
+                    y: 22 * 0.9 * lerp(0.5, 1, pc) * unit)
+            .frame(width: max(geo.width, 0), height: max(geo.height, 0))
+            .position(x: geo.centerX, y: centerY)
+            .opacity((1 - fade(expansion, 0, 0.35)) * (geo.bud < 0.02 ? 0 : 1))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
-    /// Slides the pill to `tab`: the edge in the direction of travel
-    /// springs first, the other trails behind, stretching the capsule
-    /// until both edges settle (with a slight overshoot rebound).
-    private func movePill(to tab: IOSTab, lensTravel: Bool = true) {
-        let index = CGFloat(IOSTab.barItems.firstIndex { $0.tab == tab } ?? 0)
-        pillTargetIndex = index
-        // Split or scroll-shrunk, the pill is hidden or folded into the
-        // round button; snap it home so it is already in place when the
-        // full bar comes back.
-        guard expansion < 0.5, minimize < 0.5 else {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                pillLeading = index
-                pillTrailing = index + 1
-            }
-            return
-        }
-        // One transaction for swell + slide (see
-        // `scheduleLensSettle`): the lens opens as it travels,
-        // like the demo's press-then-slide, overshoots with the
-        // slide spring's bounce, then the scheduled settle
-        // shrinks it back into the resting pill.
-        if lensTravel { scheduleLensSettle() }
-        withAnimation(pillSlideSpring) {
-            if lensTravel, nativeGlass, !reduceMotion {
-                pillTravelLens = 1
-            }
-            pillLeading = index
-            pillTrailing = index + 1
-        }
-    }
-
-    /// Drag-scrubbing the tab strip: the pill centre follows the finger
-    /// (clamped to the first/last tab centres), its edges chasing with
-    /// the front edge on a quicker spring than the back edge, so the
-    /// capsule stretches liquidly while moving and relaxes when the
-    /// finger pauses. Tab tints already follow pill coverage, so icons
-    /// redden as the capsule passes over them. Release snaps to the
-    /// nearest tab with the usual travel springs and one haptic tick
-    /// when the tab actually changes; releasing back on the current tab
-    /// just springs the pill home (no reselect, no scroll-to-top).
-    /// Inert while split into the account capsule or scroll-shrunk.
-    private func pillDragGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 10,
+    /// Press / drag / release, the source's pointer handling:
+    /// press on the selected tab opens the lens in place at
+    /// once; press on another tab held 100 ms (or dragged past
+    /// 4pt) grows glass under the finger (`appear`), a quicker
+    /// tap travels on release via the button's selection
+    /// change; dragging follows the finger clamped to the
+    /// first/last tab centres; release selects the nearest tab
+    /// (selection changes only then, as in the source), or the
+    /// held glass shrinks away if nothing was chosen. No
+    /// haptics anywhere in the tab bar.
+    private func lensGesture(index: Int, width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0,
                     coordinateSpace: .named(Self.barCoordinateSpace))
             .onChanged { value in
                 guard expansion < 0.5, minimize < 0.5, !isExpanded,
-                      !pillDragRejected else { return }
-                if pillDragCenter == nil,
-                   abs(value.translation.width) < abs(value.translation.height) {
-                    // Vertical first: scroll intent, not a scrub.
-                    pillDragRejected = true
-                    return
-                }
+                      !reduceMotion else { return }
                 let cell = tabCellWidth(width: width)
-                let centre = min(max((value.location.x - horizontalInset) / cell,
-                                     0.5), 2.5)
-                if pillDragCenter == nil {
-                    withAnimation(pillPressSpring) {
-                        pillDragLift = 1
+                let xUnits = (value.location.x - horizontalInset) / cell
+                if !lensTouchActive {
+                    lensTouchActive = true
+                    lensTouchRejected = false
+                    let selected = IOSTab.barItems.firstIndex {
+                        $0.tab == selection
+                    } ?? 0
+                    lensModel.pressDown(index: index, xUnits: xUnits,
+                                        cellWidth: cell,
+                                        selectedIndex: selected)
+                } else if !lensTouchRejected {
+                    if !lensModel.moved,
+                       abs(value.translation.height) > 10,
+                       abs(value.translation.height)
+                           > abs(value.translation.width) {
+                        // Vertical first: scroll intent. The
+                        // source's pan-y cancels the pointer.
+                        lensTouchRejected = true
+                        _ = lensModel.pressUp(cancelled: true)
+                    } else {
+                        lensModel.pressMove(xUnits: xUnits, cellWidth: cell)
                     }
-                }
-                pillDragCenter = centre
-                // Live switch, like the system tab bar: the page under
-                // the finger changes as the capsule crosses into it,
-                // with a tick per tab, not only on release.
-                let index = min(max(Int((centre - 0.5).rounded()), 0),
-                                IOSTab.barItems.count - 1)
-                let tab = IOSTab.barItems[index].tab
-                if tab != selection {
-                    ButtonHaptics.tap()
-                    selection = tab
-                }
-                // The scrub owns the pill now: retarget so a tap's
-                // delayed page switch (next runloop) cannot override
-                // the tab under the finger.
-                pillTargetIndex = CGFloat(index)
-                guard !reduceMotion else {
-                    pillLeading = centre - 0.5
-                    pillTrailing = centre + 0.5
-                    return
-                }
-                // Source drag spring (omega 40, zeta 0.999) on the
-                // whole lens: centre follows the finger, size fixed.
-                withAnimation(pillDragSpring) {
-                    pillLeading = centre - 0.5
-                    pillTrailing = centre + 0.5
                 }
             }
             .onEnded { _ in
-                pillDragRejected = false
-                guard pillDragCenter != nil else { return }
-                pillDragCenter = nil
-                // Swallow the button tap this touch may still deliver.
-                suppressTapUntil = Date().addingTimeInterval(0.15)
-                withAnimation(pillPressSpring) {
-                    pillDragLift = 0
+                guard lensTouchActive else { return }
+                lensTouchActive = false
+                if lensTouchRejected {
+                    lensTouchRejected = false
+                    return
                 }
-                // Selection already switched live; just settle the
-                // pill home from wherever the finger left it. The
-                // lens is already up via pillDragLift and shrinks
-                // with it, so no fresh lens travel here.
-                movePill(to: selection, lensTravel: false)
+                if lensModel.moved {
+                    // Swallow the button tap this touch may
+                    // still deliver; the drag decides.
+                    suppressTapUntil = Date().addingTimeInterval(0.15)
+                }
+                if let index = lensModel.pressUp(cancelled: false) {
+                    let tab = IOSTab.barItems[index].tab
+                    if tab != selection { selection = tab }
+                }
             }
     }
 
     private func tabs(width: CGFloat, centerY: CGFloat) -> some View {
-        ForEach(Array(IOSTab.barItems.enumerated()), id: \.element.id) { index, item in
+        let geo = lensGeometry(width: width)
+        return ForEach(Array(IOSTab.barItems.enumerated()), id: \.element.id) { index, item in
             let isSelected = selection == item.tab
             let stripOut = fade(expansion, 0, 0.35)
             Button {
-                // Tail of a pill drag ending inside this button: the
-                // drag already decided the selection on release.
+                // Tail of a lens drag ending inside this button:
+                // the drag already decided the selection.
                 guard Date() >= suppressTapUntil else { return }
-                ButtonHaptics.tap()
                 if minimize > 0.5 {
-                    // Scroll-shrunk, the round button is the selected
-                    // tab: tapping it restores the bar and re-selects,
-                    // so one tap from the bottom of a page still goes
-                    // back to the top.
+                    // Scroll-shrunk, the round button is the
+                    // selected tab: tapping it restores the bar
+                    // and re-selects, so one tap from the bottom
+                    // of a page still goes back to the top.
                     setMinimized(false)
                     onReselect(item.tab)
                 } else if selection == item.tab {
                     onReselect(item.tab)
                 } else {
-                    // Start the pill travelling FIRST, in this tap's
-                    // own transaction, then switch the page on the
-                    // next runloop tick. Switching first (the old
-                    // way, pill sprung from onChange) let the page
-                    // swap — worst case a first-visit page mounting
-                    // synchronously — eat the pill's opening frames,
-                    // so the capsule appeared to jump instead of
-                    // sliding. One tick later is visually in sync
-                    // with the capsule, like the system tab bar.
-                    movePill(to: item.tab)
-                    let tab = item.tab
-                    DispatchQueue.main.async {
-                        // A faster second tap may have retargeted
-                        // the pill already; only the latest wins.
-                        let index = CGFloat(IOSTab.barItems.firstIndex { $0.tab == tab } ?? 0)
-                        if pillTargetIndex == index {
-                            selection = tab
-                        }
-                    }
+                    // The source's click: selection changes on
+                    // release and the lens slides from the old
+                    // tab (onChange syncs the model). Its springs
+                    // are stepped by display link with clamped
+                    // dt, so a page mounting cannot eat the
+                    // travel the way a SwiftUI transaction could.
+                    selection = item.tab
                 }
             } label: {
-                TabLabel(icon: item.icon, title: item.title, index: index,
-                         pillLeading: pillLeading, pillTrailing: pillTrailing,
+                TabLabel(icon: item.icon, title: item.title,
                          minimize: minimize, stripOut: stripOut,
-                         isDark: colorScheme == .dark)
+                         isDark: colorScheme == .dark,
+                         lensOffsetX: geo.centerX
+                             - tabCenterX(index: index, width: width),
+                         lensWidth: geo.width, lensHeight: geo.height,
+                         lensVisible: geo.bud >= 0.02,
+                         lensOpacity: 1 - fade(expansion, 0, 0.35))
                     .frame(width: tabCellWidth(width: width), height: barHeight)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            // Press-and-drag scrubbing, like the system tab bar: the
-            // pill follows the finger and release selects the tab it
-            // rests on. Simultaneous with the button so a plain tap
-            // (under the 10pt threshold) still taps and reselects.
-            .simultaneousGesture(pillDragGesture(width: width))
-            // Press-and-hold swells the lens in place (the demo's
-            // press-to-open glass); release shrinks it, and a tap's
-            // travel swell takes over from there. Simultaneous and
-            // zero-distance, so it never eats the tap or the scrub.
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0,
-                            coordinateSpace: .named(Self.barCoordinateSpace))
-                    .onChanged { _ in
-                        guard nativeGlass, !reduceMotion,
-                              expansion < 0.5, minimize < 0.5, !isExpanded,
-                              pillPressLens == 0,
-                              // Mid-travel the lens is already up;
-                              // a press transaction here would snap
-                              // the sliding edges to target (shared
-                              // animatable vector, see
-                              // `scheduleLensSettle`).
-                              pillTravelLens == 0 else { return }
-                        pillLensToken += 1
-                        withAnimation(pillPressSpring) {
-                            pillPressLens = 1
-                        }
-                    }
-                    .onEnded { _ in
-                        // A tap's release lands right after the
-                        // button started the travel: shrinking the
-                        // lens here snapped the pill straight to
-                        // the target tab with no slide at all.
-                        // The travel's scheduled settle owns the
-                        // lens (and clears the press state) once
-                        // the slide arrives.
-                        guard pillPressLens != 0,
-                              pillTravelLens == 0 else { return }
-                        withAnimation(pillPressSpring) {
-                            pillPressLens = 0
-                        }
-                    }
-            )
+            .simultaneousGesture(lensGesture(index: index, width: width))
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .scaleEffect(lerp(1, 0.55, stripOut))
             .opacity((1 - stripOut) * (isSelected ? 1 : 1 - minimize))
@@ -805,7 +659,6 @@ struct ExpandableBottomChrome: View {
     private func circleButton(icon: String, label: String, shown: CGFloat,
                               action: @escaping () -> Void) -> some View {
         Button {
-            ButtonHaptics.tap()
             action()
         } label: {
             Image(systemName: icon)
@@ -824,7 +677,6 @@ struct ExpandableBottomChrome: View {
     private func profileButton(width: CGFloat, textShown: CGFloat) -> some View {
         let p = expansion
         return Button {
-            ButtonHaptics.tap()
             if isExpanded { collapse() } else { expand() }
         } label: {
             ZStack(alignment: .leading) {
@@ -966,7 +818,6 @@ struct ExpandableBottomChrome: View {
     private func accountRow(_ item: MusicAccount) -> some View {
         let isCurrent = manager.currentID == item.id
         return Button {
-            ButtonHaptics.tap()
             selectAccount(item)
         } label: {
             HStack(spacing: 12) {
@@ -998,7 +849,6 @@ struct ExpandableBottomChrome: View {
 
     private func actionRow(title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button {
-            ButtonHaptics.tap()
             action()
         } label: {
             HStack(spacing: 12) {
@@ -1123,168 +973,400 @@ struct ExpandableBottomChrome: View {
     }
 }
 
-// MARK: - Liquid selection pill
+// MARK: - Glass lens model (bilalgursen/liquid-glass GlassLens port)
 
-/// The selected tab's glass capsule. `leading`/`trailing` are the pill's
-/// edges in tab units and are the animatable data, so the body re-runs
-/// every frame of the travel: stretched wide mid-flight the capsule also
-/// squeezes a little flatter, and the settle overshoot makes it briefly
-/// taller — the liquid deform of the system tab bar. Scroll-shrunk, it
-/// folds into the round button exactly as before.
-private struct SelectionPill: View, Animatable {
-    var leading: CGFloat
-    var trailing: CGFloat
-    var cellWidth: CGFloat
-    var barHeight: CGFloat
-    var horizontalInset: CGFloat
-    var minimize: CGFloat
-    var centerY: CGFloat
-    var lift: CGFloat
-    /// 0 = resting pill, 1 = fully swollen travelling lens.
-    var lens: CGFloat
-    /// True for the clear-glass lens copy above the content; false
-    /// for the resting pill below it.
-    var lensLayer: Bool
-    var isDark: Bool
-    var opacity: CGFloat
+/// Direct port of the demo source's lens state machine
+/// (glass-lens.tsx + engine.ts SPRINGS/stepSpring, MIT): one
+/// element whose centre/size (`mx`/`mw`/`mh`), openness
+/// (`press`) and appear-scale (`bud`) are analytic damped
+/// springs stepped per display frame with dt clamped to 1/30,
+/// exactly as the engine steps them. Coordinates are tab units
+/// horizontally (option centres at index + 0.5, option width
+/// one unit minus the 8pt pill inset) and points vertically.
+/// Springs: slide omega 14 / zeta 0.75, press omega 16 /
+/// zeta 0.6, drag omega 40 / zeta 0.999. `open` is
+/// pressed || traveling || apart, traveling ends within 6 %
+/// of the target width, and the element settles back into the
+/// resting pill only when every spring has settled — the
+/// source's `stop()`. The WebGL optics (frost/refraction/
+/// magnification by `press`) are the native clear glass's;
+/// everything structural is the source's.
+private final class GlassLensModel: NSObject, ObservableObject {
+    private struct Spring {
+        var x: Double
+        var v: Double = 0
+    }
+    private struct Params {
+        var omega: Double
+        var zeta: Double
+    }
+    private static let slide = Params(omega: 14, zeta: 0.75)
+    private static let pressSpring = Params(omega: 16, zeta: 0.6)
+    private static let drag = Params(omega: 40, zeta: 0.999)
+    /// Source HOLD / GRACE (ms): a press on another tab held
+    /// this long grows glass under it; after release, a click
+    /// choosing it must land within the grace or it shrinks.
+    private static let holdSeconds = 0.1
+    private static let graceSeconds = 0.08
+    private static let pillHeight: Double = 54
 
-    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>,
-                                       AnimatablePair<CGFloat, CGFloat>> {
-        get { AnimatablePair(AnimatablePair(leading, trailing),
-                             AnimatablePair(lift, lens)) }
-        set {
-            leading = newValue.first.first
-            trailing = newValue.first.second
-            lift = newValue.second.first
-            lens = newValue.second.second
-        }
+    private var mx: Spring
+    private var mw: Spring
+    private var mh = Spring(x: GlassLensModel.pillHeight)
+    private var press = Spring(x: 0)
+    private var bud = Spring(x: 1)
+    private var selectedIndex: Int
+    private var targetIndex: Int
+    private var targetWidth: Double = 1
+    private var active = false
+    private var pressed = false
+    private var apart = false
+    private var leaving = false
+    private var dragX: Double?
+    private var downX: Double = 0
+    private(set) var moved = false
+    private var holdWork: DispatchWorkItem?
+    private var graceWork: DispatchWorkItem?
+    private var link: CADisplayLink?
+    private var lastTime: CFTimeInterval = 0
+
+    var centerUnits: CGFloat { CGFloat(mx.x) }
+    var widthUnits: CGFloat { CGFloat(mw.x) }
+    var height: CGFloat { CGFloat(mh.x) }
+    var pressValue: CGFloat { CGFloat(press.x) }
+    var budValue: CGFloat { CGFloat(bud.x) }
+
+    init(selectedIndex: Int) {
+        self.selectedIndex = selectedIndex
+        targetIndex = selectedIndex
+        mx = Spring(x: Double(selectedIndex) + 0.5)
+        mw = Spring(x: 1)
+        super.init()
     }
 
-    var body: some View {
-        let span = max(trailing - leading, 0.2)
-        let restCenterX = horizontalInset + cellWidth * (leading + trailing) / 2
-        let centerX = lerp(restCenterX, horizontalInset + barHeight / 2, minimize)
-        if lensLayer {
-            // The demo's lens (GlassTabs): a clear interactive glass
-            // capsule ABOVE the labels. The labels never scale —
-            // the bending/magnifying is the glass refracting the
-            // non-glass content behind it, strongest at the rim.
-            // Clear + interactive + no tint is the most refractive
-            // combination (regular frosts, tint colours the face);
-            // it sits outside the segments' GlassEffectContainer,
-            // since glass in a container merges with the track
-            // instead of refracting what's between them. Pressed /
-            // Source swell (glass-lens TRAVEL_W / TRAVEL_H): width
-            // +12 %, height +35 % of the resting pill — the lens
-            // pokes only slightly past the track (54pt pill in a
-            // 62pt bar opens to ~73pt), never the old 1.5x bar.
-            // Settling, it shrinks back to pill size and hands over
-            // to the resting pill, so at rest nothing refracts.
-            let width = max((cellWidth * span - 8) * (1 + 0.12 * lens), 0)
-            let height = (barHeight - 8) * (1 + 0.35 * lens)
-            Color.clear
-                .compatGlass(interactive: true,
-                             tint: Color.white.opacity(0.06), clear: true,
-                             in: Capsule(style: .continuous))
-                .overlay {
-                    // Rim highlight so the travelling lens reads
-                    // as glass over the dark track even where its
-                    // refraction is subtle: bright top edge fading
-                    // to a faint bottom edge, gone at rest.
-                    Capsule(style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [.white.opacity(0.45 * lens),
-                                         .white.opacity(0.08 * lens)],
-                                startPoint: .top, endPoint: .bottom),
-                            lineWidth: 1)
-                }
-                .frame(width: width, height: height)
-                // Source shadow 0.12, softness/offset scaled from
-                // its 80-unit option to this 54pt pill.
-                .shadow(color: .black.opacity(0.12 * lens),
-                        radius: 21 * lens, y: 13 * lens)
-                .position(x: centerX, y: centerY)
-                .opacity(opacity)
-                .allowsHitTesting(false)
+    deinit {
+        link?.invalidate()
+        holdWork?.cancel()
+        graceWork?.cancel()
+    }
+
+    private func optionWidth(cellWidth: CGFloat) -> Double {
+        max(Double(cellWidth) - 8, 1) / max(Double(cellWidth), 1)
+    }
+
+    private func place(index: Int, cellWidth: CGFloat) {
+        mx = Spring(x: Double(index) + 0.5)
+        mw = Spring(x: optionWidth(cellWidth: cellWidth))
+        mh = Spring(x: Self.pillHeight)
+        targetIndex = index
+        targetWidth = mw.x
+    }
+
+    /// Layout arrived/changed: at rest the element sits exactly
+    /// on the selected option.
+    func configure(cellWidth: CGFloat) {
+        guard !active else { return }
+        place(index: selectedIndex, cellWidth: cellWidth)
+        objectWillChange.send()
+    }
+
+    func reset(cellWidth: CGFloat) {
+        holdWork?.cancel()
+        graceWork?.cancel()
+        pressed = false
+        dragX = nil
+        stop(cellWidth: cellWidth)
+    }
+
+    /// Source `stop()`: back to the flat resting pill.
+    private func stop(cellWidth: CGFloat? = nil) {
+        active = false
+        press = Spring(x: 0)
+        bud = Spring(x: 1)
+        apart = false
+        leaving = false
+        if let cellWidth {
+            place(index: selectedIndex, cellWidth: cellWidth)
         } else {
-            // Resting selection under the label: clear glass
-            // with the demo source's grey (neutral-700
-            // #404040) as a translucent tint in BOTH light
-            // and dark mode — transparent at rest too, no
-            // white block, no solid face. Content behind
-            // shows through; the selection reads by the
-            // grey glass and the red label.
-            // Scroll-shrunk, it folds into the round button.
-            let width = max(cellWidth * span - 8 + 10 * lift, 0)
-            let heightScale = min(max(CGFloat(pow(Double(1 / span), 0.35)), 0.86), 1.08)
-            let pillWidth = lerp(width, barHeight - 8, minimize)
-            let pillHeight = lerp((barHeight - 8) * heightScale
-                                      * (1 + 0.22 * lift),
-                                  barHeight - 8, minimize)
-            Color.clear
-                .compatGlass(tint: Color(red: 0.25, green: 0.25, blue: 0.25)
-                                 .opacity(0.45),
-                             clear: true,
-                             in: Capsule(style: .continuous))
-                .overlay {
-                    // Rim highlight, same language as the
-                    // travelling lens but quieter at rest:
-                    // bright top edge fading down, so the pill
-                    // reads as a glass rim over the track.
-                    Capsule(style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [.white.opacity(isDark ? 0.35 : 0.6),
-                                         .white.opacity(isDark ? 0.08 : 0.15)],
-                                startPoint: .top, endPoint: .bottom),
-                            lineWidth: 1)
-                }
-                .shadow(color: .black.opacity(isDark ? 0.18 : 0.08),
-                        radius: 6, y: 2)
-            .frame(width: pillWidth, height: pillHeight)
-            .position(x: centerX, y: centerY)
-            .opacity(opacity)
-            .allowsHitTesting(false)
+            mx = Spring(x: Double(targetIndex) + 0.5)
+            mw = Spring(x: targetWidth)
+            mh = Spring(x: Self.pillHeight)
         }
+        link?.invalidate()
+        link = nil
+        objectWillChange.send()
     }
 
-    private func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
-        a + (b - a) * t
+    private func start(cellWidth: CGFloat) {
+        guard !active else { return }
+        place(index: selectedIndex, cellWidth: cellWidth)
+        active = true
+    }
+
+    /// Selection changed (tap click, drag release, external):
+    /// source `sync(true)` — slide from wherever the element
+    /// is; glass apart from the selection becomes its lens and
+    /// settles on the new tab.
+    func syncSelection(_ index: Int, cellWidth: CGFloat, slide: Bool) {
+        let old = selectedIndex
+        selectedIndex = index
+        if apart || leaving {
+            apart = false
+            leaving = false
+            graceWork?.cancel()
+            graceWork = nil
+        }
+        guard slide else {
+            targetIndex = index
+            stop(cellWidth: cellWidth)
+            return
+        }
+        if !active {
+            place(index: old, cellWidth: cellWidth)
+            active = true
+        }
+        targetIndex = index
+        targetWidth = optionWidth(cellWidth: cellWidth)
+        wake()
+    }
+
+    func pressDown(index: Int, xUnits: CGFloat, cellWidth: CGFloat,
+                   selectedIndex: Int) {
+        if leaving { stop(cellWidth: cellWidth) }
+        graceWork?.cancel()
+        graceWork = nil
+        self.selectedIndex = selectedIndex
+        pressed = true
+        moved = false
+        downX = Double(xUnits)
+        // On another tab, a quick click travels on release;
+        // held or dragged, glass appears under the press. On
+        // the selected tab the lens opens in place at once.
+        if index != selectedIndex && !active {
+            let work = DispatchWorkItem { [weak self] in
+                self?.appear(cellWidth: cellWidth)
+            }
+            holdWork = work
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + Self.holdSeconds, execute: work)
+        } else {
+            start(cellWidth: cellWidth)
+        }
+        wake()
+    }
+
+    /// Glass grows out of the press, whole and already clear:
+    /// bud 0 -> 1, press pinned open, apart from the selection.
+    private func appear(cellWidth: CGFloat) {
+        holdWork = nil
+        guard pressed, !active else { return }
+        let x = dragX ?? downX
+        let near = nearestIndex(x)
+        mx = Spring(x: min(max(x, 0.5), 2.5))
+        mw = Spring(x: optionWidth(cellWidth: cellWidth))
+        mh = Spring(x: Self.pillHeight)
+        targetIndex = near
+        targetWidth = mw.x
+        bud = Spring(x: 0)
+        press = Spring(x: 1)
+        apart = true
+        active = true
+        dragX = x
+        wake()
+    }
+
+    func pressMove(xUnits: CGFloat, cellWidth: CGFloat) {
+        guard pressed else { return }
+        let x = Double(xUnits)
+        if !moved && abs(x - downX) * Double(cellWidth) < 4 { return }
+        moved = true
+        dragX = x
+        if holdWork != nil {
+            holdWork?.cancel()
+            holdWork = nil
+            appear(cellWidth: cellWidth)
+        }
+        wake()
+    }
+
+    /// Release. Returns the tab index to select when a drag
+    /// ends over another tab (the source clicks it then);
+    /// held glass that chose nothing shrinks after the grace.
+    func pressUp(cancelled: Bool) -> Int? {
+        holdWork?.cancel()
+        holdWork = nil
+        pressed = false
+        var select: Int?
+        if moved, let dragX, !cancelled {
+            let near = nearestIndex(dragX)
+            if near != selectedIndex {
+                select = near
+            } else {
+                apart = false
+            }
+        }
+        if apart {
+            if cancelled {
+                leave()
+            } else {
+                let work = DispatchWorkItem { [weak self] in
+                    self?.leave()
+                }
+                graceWork = work
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + Self.graceSeconds, execute: work)
+            }
+        }
+        dragX = nil
+        wake()
+        return select
+    }
+
+    private func leave() {
+        graceWork = nil
+        guard apart, !pressed else { return }
+        leaving = true
+        wake()
+    }
+
+    private func nearestIndex(_ x: Double) -> Int {
+        min(max(Int((x - 0.5).rounded()), 0), 2)
+    }
+
+    // MARK: Spring stepping (engine stepSpring, verbatim maths)
+
+    private func stepSpring(_ s: inout Spring, target: Double,
+                            _ p: Params, dt: Double) -> Bool {
+        let d = s.x - target
+        if p.zeta > 0.9995 {
+            let b = s.v + p.omega * d
+            let e = exp(-p.omega * dt)
+            s.x = target + (d + b * dt) * e
+            s.v = (s.v - p.omega * b * dt) * e
+        } else {
+            let wd = p.omega * sqrt(1 - p.zeta * p.zeta)
+            let b = (s.v + p.zeta * p.omega * d) / wd
+            let e = exp(-p.zeta * p.omega * dt)
+            let cos = cos(wd * dt)
+            let sin = sin(wd * dt)
+            let x = (d * cos + b * sin) * e
+            s.x = target + x
+            s.v = e * wd * (b * cos - d * sin) - p.zeta * p.omega * x
+        }
+        let scale = max(1, abs(target))
+        let settled = abs(s.x - target) < 5e-4 * scale
+            && abs(s.v) < 0.005 * scale
+        if settled {
+            s.x = target
+            s.v = 0
+        }
+        return !settled
+    }
+
+    private func wake() {
+        guard active, link == nil else {
+            if active { objectWillChange.send() }
+            return
+        }
+        lastTime = 0
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+        objectWillChange.send()
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let dt = lastTime == 0 ? 1.0 / 60
+            : min(link.timestamp - lastTime, 1.0 / 30)
+        lastTime = link.timestamp
+        guard active else {
+            link.invalidate()
+            self.link = nil
+            return
+        }
+        let dragging = dragX != nil
+        let goalX: Double
+        if dragging {
+            goalX = min(max(dragX ?? mx.x, 0.5), 2.5)
+        } else if apart {
+            goalX = mx.x
+        } else {
+            goalX = Double(targetIndex) + 0.5
+        }
+        let spring = dragging ? Self.drag : Self.slide
+        let a = stepSpring(&mx, target: goalX, spring, dt: dt)
+        let c = stepSpring(&mw, target: targetWidth, spring, dt: dt)
+        let d = stepSpring(&mh, target: Self.pillHeight, spring, dt: dt)
+        let traveling = !dragging
+            && abs(mx.x - goalX) > targetWidth * 0.06
+        let open = pressed || traveling || apart
+        let e = stepSpring(&press, target: open ? 1 : 0,
+                           Self.pressSpring, dt: dt)
+        let g = stepSpring(&bud, target: leaving ? 0 : 1,
+                           Self.pressSpring, dt: dt)
+        if leaving && bud.x < 0.02 {
+            stop()
+            return
+        }
+        let moving = a || c || d || e || g
+        if !moving && !apart {
+            if pressed {
+                // Held open and settled: pause the link until
+                // the release/move wakes it again.
+                link.invalidate()
+                self.link = nil
+                objectWillChange.send()
+            } else {
+                stop()
+            }
+            return
+        }
+        objectWillChange.send()
     }
 }
 
-/// One tab's icon + title. Tint follows how much of this tab's cell the
-/// travelling pill currently covers, so icons redden as the capsule
-/// passes over them instead of switching the instant a tab is tapped.
-private struct TabLabel: View, Animatable {
+/// One tab's icon + title. The source cuts the selected
+/// colour to the lens's shape — it does not fade: the base
+/// label is always the unselected colour (pure black on
+/// light, pure white on dark) and a red copy is masked by
+/// the lens element's exact capsule, so the red edge travels
+/// with the glass. No self-scaling: magnification is the
+/// clear glass above refracting this label.
+private struct TabLabel: View {
     var icon: String
     var title: LocalizedStringKey
-    var index: Int
-    var pillLeading: CGFloat
-    var pillTrailing: CGFloat
     var minimize: CGFloat
     var stripOut: CGFloat
     var isDark: Bool
+    /// Lens capsule centre relative to this tab's centre, and
+    /// its size, in bar points.
+    var lensOffsetX: CGFloat
+    var lensWidth: CGFloat
+    var lensHeight: CGFloat
+    var lensVisible: Bool
+    var lensOpacity: CGFloat
 
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(pillLeading, pillTrailing) }
-        set {
-            pillLeading = newValue.first
-            pillTrailing = newValue.second
+    var body: some View {
+        ZStack {
+            label(color: isDark ? .white : .black)
+            if lensVisible {
+                label(color: .red)
+                    .mask {
+                        Capsule(style: .continuous)
+                            .frame(width: max(lensWidth, 0),
+                                   height: max(lensHeight, 0))
+                            .offset(x: lensOffsetX)
+                    }
+                    .opacity(lensOpacity)
+                    .accessibilityHidden(true)
+            }
         }
     }
 
-    private var coverage: CGFloat {
-        let cellStart = CGFloat(index)
-        return min(max(min(pillTrailing, cellStart + 1)
-                       - max(pillLeading, cellStart), 0), 1)
-    }
-
-    var body: some View {
-        // The label's layout height collapses with `minimize`, not just
-        // its opacity — otherwise the invisible label keeps pushing the
-        // icon above the shrunk circle's centre.
+    private func label(color: Color) -> some View {
+        // The layout height collapses with `minimize`, not just
+        // opacity — otherwise the invisible label keeps pushing
+        // the icon above the shrunk circle's centre.
         VStack(spacing: 3 * (1 - minimize)) {
             Image(systemName: icon)
                 .font(.system(size: 20, weight: .semibold))
@@ -1295,23 +1377,7 @@ private struct TabLabel: View, Animatable {
                 .clipped()
                 .opacity((1 - minimize) * (1 - stripOut))
         }
-        .foregroundStyle(tint)
-        // No self-scaling, ever: the demo's magnification is the
-        // clear lens above refracting this label, not the label
-        // growing. Scaling it as well read as a plain zoom and
-        // doubled against the refraction.
-    }
-
-    private var tint: Color {
-        let overlap = coverage
-        let t = overlap * overlap * (3 - 2 * overlap)
-        // Unselected is pure white on dark (pure black on light) at
-        // full opacity — the old 0.8 alpha read grey on the glass.
-        // Selected is pure red; Theme.accent (#EC4949) read dark
-        // against the pill.
-        let base: CGFloat = isDark ? 1 : 0
-        func mix(_ accent: CGFloat) -> CGFloat { base + (accent - base) * t }
-        return Color(red: mix(1), green: mix(0), blue: mix(0))
+        .foregroundStyle(color)
     }
 }
 
