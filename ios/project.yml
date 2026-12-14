@@ -17,6 +17,7 @@ targets:
     platform: iOS
     sources:
       - path: "../Sources/iOS&iPadOS/HeartbeatApp.swift"
+      - path: "../Sources/iOS&iPadOS/HeartbeatAppIntents.swift"
       - path: Heartbeat/Assets.xcassets
         buildPhase: resources
       - path: ../ThirdPartyNotices

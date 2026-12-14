@@ -729,9 +729,12 @@ private struct SplashNeonButton: View {
                         ZStack {
                             // Outer glow only: blurred rim sits behind the
                             // solid fill, so it can only show outside.
+                            // blur 半径固定、只呼吸透明度：半径每帧
+                            // 变会让离屏模糊每帧重算，和封面墙抢
+                            // GPU；固定半径系统可缓存模糊结果。
                             Capsule()
                                 .stroke(glow.opacity(0.35 + 0.35 * breathe), lineWidth: 2)
-                                .blur(radius: CGFloat(6 + 5 * breathe))
+                                .blur(radius: 8)
                             // Solid fill matching the background (demo:
                             // clean interior, colour only around the edge).
                             Capsule().fill(colorScheme == .dark ? Color.black : Color.white)
@@ -741,9 +744,9 @@ private struct SplashNeonButton: View {
                         Capsule().strokeBorder(glow.opacity(0.65 + 0.35 * breathe), lineWidth: 1.4)
                     )
                     .shadow(color: glow.opacity(0.45 + 0.35 * breathe),
-                            radius: CGFloat(10 + 10 * breathe), y: 0)
+                            radius: 15, y: 0)
                     .shadow(color: glow.opacity(0.35 + 0.30 * breathe),
-                            radius: CGFloat(4 + 6 * breathe), y: 0)
+                            radius: 7, y: 0)
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)

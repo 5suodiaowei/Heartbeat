@@ -205,6 +205,13 @@ final class SettingsManager: ObservableObject {
         static let shrinksPausedArtwork = "settings.shrinksPausedArtwork"
         /// Whether song changes ripple the cover (off = plain crossfade).
         static let rippleCoverTransition = "settings.rippleCoverTransition"
+        /// Whether cold launches show the splash cover wall. Off by
+        /// default; a first-ever install still sees it once (see
+        /// `splashShownOnce`).
+        static let splashCoverWall = "settings.splashCoverWall"
+        /// Set after the splash cover wall has been shown once, so the
+        /// first-install showing does not repeat.
+        static let splashShownOnce = "settings.splashShownOnce"
         /// Haptic feedback strength (off / light / medium / heavy).
         static let hapticStrength = HapticStrength.defaultsKey
         /// When the player page keeps the screen awake.
@@ -294,6 +301,26 @@ final class SettingsManager: ObservableObject {
     /// is unaffected either way).
     @Published var rippleCoverTransitionEnabled: Bool {
         didSet { UserDefaults.standard.set(rippleCoverTransitionEnabled, forKey: Keys.rippleCoverTransition) }
+    }
+
+    /// Whether cold launches show the splash cover wall. Off by default.
+    @Published var splashCoverWallEnabled: Bool {
+        didSet { UserDefaults.standard.set(splashCoverWallEnabled, forKey: Keys.splashCoverWall) }
+    }
+
+    /// The splash shows on a cold launch when the toggle is on, or once
+    /// on a first-ever install (no splash shown yet and onboarding never
+    /// completed — an upgrading user has onboarding completed, so they
+    /// are not forced through it again). Marks the one-time showing as
+    /// spent; call once per cold launch.
+    func shouldShowSplashCoverWall() -> Bool {
+        let defaults = UserDefaults.standard
+        let firstInstall = !defaults.bool(forKey: Keys.splashShownOnce)
+            && !defaults.bool(forKey: "onboarding.completed")
+        if firstInstall {
+            defaults.set(true, forKey: Keys.splashShownOnce)
+        }
+        return splashCoverWallEnabled || firstInstall
     }
 
     /// Strength of button / cover-flow haptics. Defaults to `.light`,
@@ -585,6 +612,7 @@ final class SettingsManager: ObservableObject {
         flowingLightSaturation = min(max(storedFlowingLightSaturation, 0), 2.0)
         shrinksPausedArtwork = defaults.object(forKey: Keys.shrinksPausedArtwork) as? Bool ?? true
         rippleCoverTransitionEnabled = defaults.object(forKey: Keys.rippleCoverTransition) as? Bool ?? false
+        splashCoverWallEnabled = defaults.object(forKey: Keys.splashCoverWall) as? Bool ?? false
         hapticStrength = defaults.string(forKey: Keys.hapticStrength).flatMap(HapticStrength.init(rawValue:)) ?? .light
         playerScreenAwakeMode = defaults.string(forKey: Keys.playerScreenAwakeMode).flatMap(PlayerScreenAwakeMode.init(rawValue:)) ?? .lyrics
         volumeControlMode = defaults.string(forKey: Keys.volumeControlMode).flatMap(PlaybackVolumeControlMode.init(rawValue:)) ?? .system

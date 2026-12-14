@@ -34,7 +34,6 @@ struct LibraryView: View {
     @State private var isUploadingAvatar = false
     @State private var avatarLoadTask: Task<Void, Never>?
     #endif
-    @State private var followListKind: ProfileFollowListView.Kind?
     /// Follow/fan counts for the own profile on QQ / Qishui (from each
     /// platform's own profile API). NetEase reads them from `profileDetail`
     /// instead; Kugou / Bodian have no verified follow/fan API, so this
@@ -136,20 +135,6 @@ struct LibraryView: View {
             }
             if isPhone {
                 await account.refreshSublists(force: force)
-            }
-        }
-        .sheet(item: $followListKind) { kind in
-            switch account.provider {
-            case .netease:
-                if let uid = account.authenticatedAccountID {
-                    ProfileFollowListView(kind: kind, source: .netease(uid: uid))
-                }
-            case .qq:
-                // QQ follow/fan list, keyed by the account id the QQ API
-                // calls use (QQ uin, or wxuin for a WeChat login).
-                ProfileFollowListView(kind: kind, source: .qq(uin: QQMusicAuth.shared.playlistUin))
-            default:
-                EmptyView()
             }
         }
         // The 一起听 / 听歌识曲 / 设置 toolbar pill belongs to the
@@ -521,6 +506,24 @@ struct LibraryView: View {
         return String(localized: "\(account.userPlaylists.count) 个歌单")
     }
 
+    /// 关注 / 粉丝 lists push onto the tab stack like every other
+    /// page, so the bottom chrome (tab bar + mini player) stays on
+    /// screen; as a sheet they covered it.
+    private func openFollowList(_ kind: ProfileFollowListView.Kind) {
+        switch account.provider {
+        case .netease:
+            if let uid = account.authenticatedAccountID {
+                openDestination(.followList(kind, .netease(uid: uid)))
+            }
+        case .qq:
+            // QQ follow/fan list, keyed by the account id the QQ API
+            // calls use (QQ uin, or wxuin for a WeChat login).
+            openDestination(.followList(kind, .qq(uin: QQMusicAuth.shared.playlistUin)))
+        default:
+            break
+        }
+    }
+
     /// Tappable 关注 / 粉丝 segments; 歌单 stays plain text.
     /// NetEase: from the user detail. QQ: from the profile homepage, and
     /// the counts open the QQ follow/fan list. Qishui: counts only (no
@@ -532,10 +535,10 @@ struct LibraryView: View {
            let detail = profileDetail.value?.profile {
             return [
                 HeroMetadataSegment(text: "\(detail.follows?.formatted() ?? "—") 关注",
-                                    action: { followListKind = .follows },
+                                    action: { openFollowList(.follows) },
                                     accessibilityLabel: "查看关注列表"),
                 HeroMetadataSegment(text: "\(detail.followeds?.formatted() ?? "—") 粉丝",
-                                    action: { followListKind = .followeds },
+                                    action: { openFollowList(.followeds) },
                                     accessibilityLabel: "查看粉丝列表"),
                 HeroMetadataSegment(text: "\(detail.playlistCount?.formatted() ?? "—") 歌单"),
             ]
@@ -544,12 +547,12 @@ struct LibraryView: View {
         var segments: [HeroMetadataSegment] = []
         if let follows = stats.follows {
             segments.append(HeroMetadataSegment(text: "\(follows.formatted()) 关注",
-                                                action: account.provider == .qq ? { followListKind = .follows } : nil,
+                                                action: account.provider == .qq ? { openFollowList(.follows) } : nil,
                                                 accessibilityLabel: "查看关注列表"))
         }
         if let followeds = stats.followeds {
             segments.append(HeroMetadataSegment(text: "\(followeds.formatted()) 粉丝",
-                                                action: account.provider == .qq ? { followListKind = .followeds } : nil,
+                                                action: account.provider == .qq ? { openFollowList(.followeds) } : nil,
                                                 accessibilityLabel: "查看粉丝列表"))
         }
         segments.append(HeroMetadataSegment(text: "\(account.userPlaylists.count) 个歌单"))

@@ -77,6 +77,21 @@ struct ExpandableBottomChrome: View {
     /// 0 at rest, 1 while scrubbing: the pill lifts and swells under
     /// the finger like the system tab bar's drag, then settles back.
     @State private var pillDragLift: CGFloat = 0
+    /// 0 at rest, 1 while the selection travels as a clear glass
+    /// lens over the icons (tap-travel or press-and-hold): the lens
+    /// swells past the bar and magnifies/bends the labels under it,
+    /// then shrinks and fades as the pill settles so the resting
+    /// tab is crisp with no lensing tail. Drag-scrubbing drives the
+    /// same lens through `pillDragLift`.
+    @State private var pillTravelLens: CGFloat = 0
+    @State private var pillPressLens: CGFloat = 0
+    /// Invalidates a scheduled lens settle when a newer travel or
+    /// press supersedes it.
+    @State private var pillLensToken = 0
+
+    private var pillLens: CGFloat {
+        max(pillTravelLens, pillDragLift, pillPressLens)
+    }
     /// A drag that started out vertical (scroll intent) never becomes a
     /// pill scrub for the rest of that touch.
     @State private var pillDragRejected = false
@@ -388,14 +403,27 @@ struct ExpandableBottomChrome: View {
             .frame(width: size.width, height: size.height)
             .compatGlassContainer(spacing: 6)
 
-            // Selection pill above the segment glass but below the
-            // content, so it can never lens the selected icon.
-            selectionPill(width: width, centerY: centerY)
+            // Resting selection pill above the segment glass but
+            // below the content, so at rest it never lenses the
+            // selected icon. It fades out as the travelling lens
+            // (above the content) takes over, and back in as the
+            // lens settles.
+            selectionPill(width: width, centerY: centerY, lensLayer: false)
 
             // Content layer: tabs, split circles and the account
             // button, at exactly their previous coordinates.
             barContent(width: width, profileX: profileX,
                        profileWidth: profileWidth, centerY: centerY)
+
+            // Travelling lens: a clear glass capsule over the icons.
+            // The magnification/bending of the labels under it is
+            // the requested effect; it only exists while travelling,
+            // pressed or scrubbing, and is gone once settled.
+            // Native glass only — the legacy path keeps the resting
+            // pill exactly as before.
+            if nativeGlass {
+                selectionPill(width: width, centerY: centerY, lensLayer: true)
+            }
         }
         .coordinateSpace(name: Self.barCoordinateSpace)
     }
@@ -494,18 +522,42 @@ struct ExpandableBottomChrome: View {
             : rest
     }
 
-    private func selectionPill(width: CGFloat, centerY: CGFloat) -> some View {
-        SelectionPill(leading: pillLeading, trailing: pillTrailing,
+    private func selectionPill(width: CGFloat, centerY: CGFloat,
+                               lensLayer: Bool) -> some View {
+        let baseOpacity = 1 - fade(expansion, 0, 0.35)
+        return SelectionPill(leading: pillLeading, trailing: pillTrailing,
                       cellWidth: tabCellWidth(width: width),
                       barHeight: barHeight, horizontalInset: horizontalInset,
                       minimize: minimize, centerY: centerY, lift: pillDragLift,
-                      opacity: 1 - fade(expansion, 0, 0.35))
+                      lens: nativeGlass ? pillLens : 0,
+                      lensLayer: lensLayer,
+                      opacity: baseOpacity * (lensLayer
+                          ? pillLens * (1 - minimize)
+                          : 1 - (nativeGlass ? pillLens : 0)))
+    }
+
+    /// Swells the travelling lens, then shrinks it away as the pill
+    /// settles. A newer travel/press bumps the token so a stale
+    /// settle cannot shrink the lens mid-flight.
+    private func swellLens() {
+        guard nativeGlass, !reduceMotion else { return }
+        pillLensToken += 1
+        let token = pillLensToken
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.72)) {
+            pillTravelLens = 1
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            guard pillLensToken == token else { return }
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
+                pillTravelLens = 0
+            }
+        }
     }
 
     /// Slides the pill to `tab`: the edge in the direction of travel
     /// springs first, the other trails behind, stretching the capsule
     /// until both edges settle (with a slight overshoot rebound).
-    private func movePill(to tab: IOSTab) {
+    private func movePill(to tab: IOSTab, lensTravel: Bool = true) {
         let index = CGFloat(IOSTab.barItems.firstIndex { $0.tab == tab } ?? 0)
         pillTargetIndex = index
         // Split or scroll-shrunk, the pill is hidden or folded into the
@@ -520,6 +572,7 @@ struct ExpandableBottomChrome: View {
             }
             return
         }
+        if lensTravel { swellLens() }
         let movingRight = index + 0.5 >= (pillLeading + pillTrailing) / 2
         withAnimation(movingRight ? pillTrailSpring : pillLeadSpring) {
             pillLeading = index
@@ -598,8 +651,10 @@ struct ExpandableBottomChrome: View {
                     pillDragLift = 0
                 }
                 // Selection already switched live; just settle the
-                // pill home from wherever the finger left it.
-                movePill(to: selection)
+                // pill home from wherever the finger left it. The
+                // lens is already up via pillDragLift and shrinks
+                // with it, so no fresh lens travel here.
+                movePill(to: selection, lensTravel: false)
             }
     }
 
@@ -646,6 +701,7 @@ struct ExpandableBottomChrome: View {
                 TabLabel(icon: item.icon, title: item.title, index: index,
                          pillLeading: pillLeading, pillTrailing: pillTrailing,
                          minimize: minimize, stripOut: stripOut, lift: pillDragLift,
+                         lens: nativeGlass ? pillLens : 0,
                          isDark: colorScheme == .dark)
                     .frame(width: tabCellWidth(width: width), height: barHeight)
                     .contentShape(Rectangle())
@@ -656,6 +712,29 @@ struct ExpandableBottomChrome: View {
             // rests on. Simultaneous with the button so a plain tap
             // (under the 10pt threshold) still taps and reselects.
             .simultaneousGesture(pillDragGesture(width: width))
+            // Press-and-hold swells the lens in place (the demo's
+            // press-to-open glass); release shrinks it, and a tap's
+            // travel swell takes over from there. Simultaneous and
+            // zero-distance, so it never eats the tap or the scrub.
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0,
+                            coordinateSpace: .named(Self.barCoordinateSpace))
+                    .onChanged { _ in
+                        guard nativeGlass, !reduceMotion,
+                              expansion < 0.5, minimize < 0.5, !isExpanded,
+                              pillPressLens == 0 else { return }
+                        pillLensToken += 1
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.7)) {
+                            pillPressLens = 1
+                        }
+                    }
+                    .onEnded { _ in
+                        guard pillPressLens != 0 else { return }
+                        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+                            pillPressLens = 0
+                        }
+                    }
+            )
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .scaleEffect(lerp(1, 0.55, stripOut))
             .opacity((1 - stripOut) * (isSelected ? 1 : 1 - minimize))
@@ -1001,14 +1080,22 @@ private struct SelectionPill: View, Animatable {
     var minimize: CGFloat
     var centerY: CGFloat
     var lift: CGFloat
+    /// 0 = resting pill, 1 = fully swollen travelling lens.
+    var lens: CGFloat
+    /// True for the clear-glass lens copy above the content; false
+    /// for the resting pill below it.
+    var lensLayer: Bool
     var opacity: CGFloat
 
-    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
-        get { AnimatablePair(AnimatablePair(leading, trailing), lift) }
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>,
+                                       AnimatablePair<CGFloat, CGFloat>> {
+        get { AnimatablePair(AnimatablePair(leading, trailing),
+                             AnimatablePair(lift, lens)) }
         set {
             leading = newValue.first.first
             trailing = newValue.first.second
-            lift = newValue.second
+            lift = newValue.second.first
+            lens = newValue.second.second
         }
     }
 
@@ -1017,17 +1104,21 @@ private struct SelectionPill: View, Animatable {
         let restCenterX = horizontalInset + cellWidth * (leading + trailing) / 2
         // Scrubbing, the capsule swells past its cell like the system
         // tab bar's drag: taller and a little wider, glass lifted.
-        let restWidth = max(cellWidth * span - 8 + 10 * lift, 0)
+        // The lens layer swells far past the bar (taller than the
+        // 62pt bar, wider than its cell) — the demo's press/travel
+        // lens, deliberately oversized so the labels under it
+        // magnify and bend. It shrinks back to the resting capsule
+        // and fades out as it settles (opacity is driven by the
+        // same lens value), so nothing stays deformed at rest.
+        let swell = lensLayer ? lens : 0
+        let restWidth = max(cellWidth * span - 8 + 10 * lift + 22 * swell, 0)
         let heightScale = min(max(CGFloat(pow(Double(1 / span), 0.35)), 0.86), 1.08)
-        // Regular interactive glass, no tint and not the clear
-        // variant: clear glass over the selected icon acted as a
-        // lens and stretched it vertically on device. The pill
-        // also renders below the content layer now.
         Color.clear
-            .compatGlass(interactive: true,
+            .compatGlass(interactive: true, clear: lensLayer,
                          in: Capsule(style: .continuous))
             .frame(width: lerp(restWidth, barHeight - 8, minimize),
-                   height: lerp((barHeight - 8) * heightScale * (1 + 0.22 * lift),
+                   height: lerp((barHeight - 8) * heightScale
+                                    * (1 + 0.22 * lift + 0.58 * swell),
                                 barHeight - 8, minimize))
             .position(x: lerp(restCenterX, horizontalInset + barHeight / 2, minimize),
                       y: centerY)
@@ -1052,14 +1143,18 @@ private struct TabLabel: View, Animatable {
     var minimize: CGFloat
     var stripOut: CGFloat
     var lift: CGFloat
+    var lens: CGFloat
     var isDark: Bool
 
-    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
-        get { AnimatablePair(AnimatablePair(pillLeading, pillTrailing), lift) }
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>,
+                                       AnimatablePair<CGFloat, CGFloat>> {
+        get { AnimatablePair(AnimatablePair(pillLeading, pillTrailing),
+                             AnimatablePair(lift, lens)) }
         set {
             pillLeading = newValue.first.first
             pillTrailing = newValue.first.second
-            lift = newValue.second
+            lift = newValue.second.first
+            lens = newValue.second.second
         }
     }
 
@@ -1085,8 +1180,11 @@ private struct TabLabel: View, Animatable {
         }
         .foregroundStyle(tint)
         // Under the lifted scrubbing capsule the icon swells a touch,
-        // like the system tab bar.
-        .scaleEffect(1 + 0.12 * lift * coverage)
+        // like the system tab bar. Under the travelling lens it
+        // magnifies properly — the clear glass above refracts it
+        // further — and returns to exact size as the lens settles,
+        // so the resting tab is never left deformed.
+        .scaleEffect(1 + 0.12 * lift * coverage + 0.34 * lens * coverage)
     }
 
     private var tint: Color {
@@ -1099,6 +1197,52 @@ private struct TabLabel: View, Animatable {
         let base: CGFloat = isDark ? 1 : 0
         func mix(_ accent: CGFloat) -> CGFloat { base + (accent - base) * t }
         return Color(red: mix(1), green: mix(0), blue: mix(0))
+    }
+}
+
+extension UIView {
+    /// Whether this view is on the page the user is actually looking
+    /// at: in a window, no hidden/transparent ancestor (the shell
+    /// keeps unselected tabs mounted at opacity 0), not covered by a
+    /// pushed page (the stack root stays mounted under the push), and
+    /// not inside a presented sheet/cover. Scroll-shrink observation
+    /// and the landscape chrome owner both key off this — without it,
+    /// retained off-screen pages fire offset changes that cancel the
+    /// visible page's scroll deltas (shrink "sometimes" never
+    /// triggers, e.g. on the artist page or after rotating back to
+    /// portrait) and claim chrome they are not showing.
+    var isOnScreenForChrome: Bool {
+        guard window != nil else { return false }
+        var ancestor: UIView? = self
+        while let view = ancestor {
+            if view.isHidden || view.alpha < 0.01 { return false }
+            ancestor = view.superview
+        }
+        var controller: UIViewController?
+        var responder: UIResponder? = self
+        while let current = responder {
+            if let viewController = current as? UIViewController {
+                controller = viewController
+                break
+            }
+            responder = current.next
+        }
+        guard var page = controller else { return true }
+        // Walk to the controller the navigation stack directly owns;
+        // only the stack's top page is on screen.
+        while let parent = page.parent {
+            if let navigation = parent as? UINavigationController {
+                guard navigation.topViewController === page else { return false }
+                page = navigation
+                break
+            }
+            page = parent
+        }
+        // Sheets and covers sit over the chrome; their scrolling must
+        // not drive (or claim) it.
+        var topmost = page
+        while let parent = topmost.parent { topmost = parent }
+        return topmost.presentingViewController == nil
     }
 }
 
@@ -1133,11 +1277,28 @@ private struct ScrollShrinkObserver: UIViewRepresentable {
     }
 
     final class Coordinator {
-        var enabled = true
+        var enabled = true {
+            didSet {
+                // Rotation / menu / player transitions flip this; a
+                // half-accumulated delta from before the flip must not
+                // cancel the first scroll after it.
+                if enabled != oldValue { accumulated = 0 }
+            }
+        }
         var onMinimize: (Bool) -> Void = { _ in }
         private weak var host: UIView?
         private var timer: Timer?
-        private var observations: [ObjectIdentifier: NSKeyValueObservation] = [:]
+        /// Weak scroll-view reference per entry: a deallocated page's
+        /// scroll view must leave the table, or a NEW scroll view
+        /// allocated at the same address reuses its ObjectIdentifier,
+        /// matches the stale entry, and is never observed — the
+        /// shrink then silently never triggers on that page.
+        private final class Entry {
+            weak var scrollView: UIScrollView?
+            var observation: NSKeyValueObservation?
+            init(scrollView: UIScrollView) { self.scrollView = scrollView }
+        }
+        private var observations: [ObjectIdentifier: Entry] = [:]
         private var lastOffset: [ObjectIdentifier: CGFloat] = [:]
         private var accumulated: CGFloat = 0
 
@@ -1151,21 +1312,37 @@ private struct ScrollShrinkObserver: UIViewRepresentable {
         func stop() {
             timer?.invalidate()
             timer = nil
+            for entry in observations.values { entry.observation?.invalidate() }
             observations.removeAll()
+            lastOffset.removeAll()
         }
 
         private func scan() {
             guard let window = host?.window else { return }
+            // Prune entries whose scroll view is gone (popped page,
+            // rotation branch swap) so a reused ObjectIdentifier
+            // cannot block observing the new scroll view.
+            for (id, entry) in observations where entry.scrollView == nil {
+                entry.observation?.invalidate()
+                observations[id] = nil
+                lastOffset[id] = nil
+            }
             var found: [UIScrollView] = []
             collect(in: window, into: &found)
             for scrollView in found {
                 let id = ObjectIdentifier(scrollView)
-                guard observations[id] == nil else { continue }
+                if let entry = observations[id] {
+                    guard entry.scrollView !== scrollView else { continue }
+                    entry.observation?.invalidate()
+                    observations[id] = nil
+                }
                 lastOffset[id] = offset(of: scrollView)
-                observations[id] = scrollView.observe(\.contentOffset, options: [.new]) { [weak self, weak scrollView] _, _ in
+                let entry = Entry(scrollView: scrollView)
+                entry.observation = scrollView.observe(\.contentOffset, options: [.new]) { [weak self, weak scrollView] _, _ in
                     guard let self, let scrollView else { return }
                     self.handle(scrollView)
                 }
+                observations[id] = entry
             }
         }
 
@@ -1191,7 +1368,12 @@ private struct ScrollShrinkObserver: UIViewRepresentable {
             let current = offset(of: scrollView)
             let delta = current - (lastOffset[id] ?? current)
             lastOffset[id] = current
-            guard enabled, scrollView.window != nil else { return }
+            // Only the visible page drives the shrink. Retained
+            // off-screen tabs, pages covered by a push, and sheets
+            // still fire offset changes (layout, rotation, data
+            // loads); counting them cancels the visible page's
+            // deltas in the shared accumulator.
+            guard enabled, scrollView.isOnScreenForChrome else { return }
             if current < 10 {
                 accumulated = 0
                 onMinimize(false)

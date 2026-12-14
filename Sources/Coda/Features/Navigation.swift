@@ -156,6 +156,7 @@ enum Destination: Hashable {
     case artist(Int, String?)
     case user(Int)
     case artistSection(Int, ArtistSection)
+    case followList(ProfileFollowListView.Kind, ProfileFollowListView.Source)
     case daily
     case toplists
     case newAlbums
@@ -275,6 +276,8 @@ struct DestinationsModifier: ViewModifier {
             ArtistDetailView(artistID: id, seedName: seedName)
         case .user(let id):
             UserProfilePageView(userID: id)
+        case .followList(let kind, let source):
+            ProfileFollowListView(kind: kind, source: source)
         case .artistSection(let id, let section):
             ArtistSectionView(artistID: id, section: section)
         case .daily:

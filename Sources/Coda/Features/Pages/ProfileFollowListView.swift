@@ -29,21 +29,15 @@ struct ProfileFollowListView: View {
 
     let kind: Kind
     let source: Source
-    @Environment(\.dismiss) private var dismiss
 
     @State private var users: [FollowListUser] = []
     @State private var hasMore = false
     @State private var isLoading = false
     @State private var isLoadingMore = false
     @State private var errorMessage: String?
-    /// This sheet owns its own NavigationStack, so it needs its own path:
-    /// the main window's openDestination appends to the selected tab's
-    /// stack, hidden behind this sheet.
-    @State private var path: [Destination] = []
-    @State private var pathDepth = 0
-
+    /// Pushed on the tab stack (not a sheet), so the bottom chrome
+    /// stays visible and rows push user pages onto the same stack.
     var body: some View {
-        NavigationStack(path: $path) {
             Group {
                 if isLoading, users.isEmpty {
                     VStack(spacing: 12) {
@@ -104,42 +98,15 @@ struct ProfileFollowListView: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { ButtonHaptics.tap(); dismiss() }
-                }
-            }
             .overlay(alignment: .bottom) {
                 if isLoadingMore { ProgressView().padding(.bottom, 12) }
             }
-            // navigationDestination must be registered on a view INSIDE the
-            // NavigationStack, not on the stack itself: attached to the stack,
-            // pushes silently do nothing (the follows/followers rows tapped
-            // with no effect in beta.4). Same placement as the main window
-            // stacks (IOSMainWindow.tabStack, MainWindow detailStack).
-            .appDestinations()
-        }
-        // Sheet-local openDestination, on the NavigationStack itself (not
-        // on the content inside it): pushed destinations are children of
-        // the stack, not descendants of the content, so an environment
-        // value set on the content never reaches them — the singer
-        // profile's section chevrons kept the global destination and
-        // pushed onto the tab stack behind this sheet (tap did nothing
-        // until the sheet was dismissed, then the page appeared behind
-        // it). Same placement as the Settings sheet (LibraryView).
-        .environment(\.openDestination, openDestination)
-        // Same tap-into-detail / back-button buzz as the main window's stacks.
-        .onChange(of: path) { newPath in
-            #if os(iOS)
-            if newPath.count != pathDepth { IMusicHaptics.lightImpact() }
-            #endif
-            pathDepth = newPath.count
-        }
-        .task { await load(reset: true) }
-    }
-
-    private func openDestination(_ destination: Destination) {
-        path.appendIfNotCurrent(destination)
+            // Bottom chrome overlays the page; keep the last rows
+            // clear of it.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                PlayerClearanceSpacer()
+            }
+            .task { await load(reset: true) }
     }
 
     private func followRow(_ user: FollowListUser) -> some View {

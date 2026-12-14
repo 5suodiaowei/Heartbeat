@@ -89,27 +89,6 @@ struct SettingsView: View {
                 }
                 #endif
 
-                Section("主题模式") {
-                    Picker(selection: $settings.appearance) {
-                        ForEach(AppAppearance.allCases) { mode in
-                            // Text only: a Label option would also show its
-                            // icon next to the selected value on the right.
-                            Text(mode.title)
-                                .tag(mode)
-                        }
-                    } label: {
-                        Label("主题模式", systemImage: "circle.lefthalf.filled")
-                    }
-                    // Open tick: simultaneous, so the tap still reaches the
-                    // picker and its menu opens; selection ticks via onChange
-                    // (re-picking the current mode only ticks on open).
-                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
-                    .onChange(of: settings.appearance) { _ in ButtonHaptics.tap() }
-                    Text("跟随系统会根据设备外观自动切换浅色和深色主题。")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                }
-
                 #if os(iOS)
                 Section("播放") {
                     NavigationLink(value: SettingsPage.playbackAudio) {
@@ -126,6 +105,44 @@ struct SettingsView: View {
                     .pageFormNavigationRow()
                 }
                 #endif
+
+                Section {
+                    Picker(selection: $settings.appearance) {
+                        ForEach(AppAppearance.allCases) { mode in
+                            // Text only: a Label option would also show its
+                            // icon next to the selected value on the right.
+                            Text(mode.title)
+                                .tag(mode)
+                        }
+                    } label: {
+                        Label("主题", systemImage: "circle.lefthalf.filled")
+                    }
+                    // Open tick: simultaneous, so the tap still reaches the
+                    // picker and its menu opens; selection ticks via onChange
+                    // (re-picking the current mode only ticks on open).
+                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
+                    .onChange(of: settings.appearance) { _ in ButtonHaptics.tap() }
+                    #if os(iOS)
+                    Toggle(isOn: $settings.splashCoverWallEnabled) {
+                        Label("开屏封面墙", systemImage: "photo.on.rectangle.angled")
+                    }
+                    .onChange(of: settings.splashCoverWallEnabled) { _ in ButtonHaptics.tap() }
+                    #endif
+                    Text("跟随系统会根据设备外观自动切换浅色和深色主题。")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                    #if os(iOS)
+                    Text("开屏封面墙打开后每次冷启动先显示封面墙；关闭时只有第一次安装会显示一次。")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                    #endif
+                } header: {
+                    #if os(iOS)
+                    Text("外观")
+                    #else
+                    Text("主题模式")
+                    #endif
+                }
 
                 Section("存储空间") {
                     SongCacheControls(automaticLimitMB: automaticCacheLimitMB)

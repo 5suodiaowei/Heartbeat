@@ -1363,13 +1363,89 @@ private struct LandscapeCoverFlowPageChrome: ViewModifier {
                          chromeOwner.owner == nil || chromeOwner.owner == pageID)
             .preference(key: LandscapeCoverFlowActiveKey.self, value: true)
             .background(LandscapeNavigationBarHider())
+            // Claim the chrome only while this page is actually on
+            // screen. Plain `onAppear` also fires for pages the user
+            // cannot see — rotating to landscape swaps every retained
+            // tab root (and the root covered by this push) into its
+            // landscape branch, and whichever of those claimed last
+            // hid THIS page's bottom row (the title/back button read
+            // the environment from outside the modifier, so they
+            // stayed visible and only the row vanished).
+            .background(LandscapeChromeVisibilityProbe { visible in
+                if visible {
+                    if chromeOwner.owner != pageID { chromeOwner.owner = pageID }
+                } else if chromeOwner.owner == pageID {
+                    chromeOwner.owner = nil
+                }
+            })
             .navigationBarBackButtonHidden(true)
             .toolbar(.hidden, for: .navigationBar)
             .toolbar(.hidden, for: .tabBar)
-            .onAppear { chromeOwner.owner = pageID }
             .onDisappear {
                 if chromeOwner.owner == pageID { chromeOwner.owner = nil }
             }
+    }
+}
+
+/// Reports whether its page is the one on screen (see
+/// `UIView.isOnScreenForChrome`), re-checked on appear, layout and
+/// window changes — rotation and push/pop all pass through those.
+private struct LandscapeChromeVisibilityProbe: UIViewControllerRepresentable {
+    var onVisibility: (Bool) -> Void
+
+    func makeUIViewController(context: Context) -> Controller {
+        let controller = Controller()
+        controller.onVisibility = onVisibility
+        return controller
+    }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.onVisibility = onVisibility
+        controller.report()
+    }
+
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
+        controller.onVisibility = nil
+    }
+
+    final class Controller: UIViewController {
+        var onVisibility: ((Bool) -> Void)?
+        private var lastReported: Bool?
+
+        override func loadView() {
+            view = UIView()
+            view.backgroundColor = .clear
+            view.isUserInteractionEnabled = false
+            view.isAccessibilityElement = false
+            view.accessibilityElementsHidden = true
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            report()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            report()
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            report()
+        }
+
+        func report() {
+            let visible = view.isOnScreenForChrome
+            guard visible != lastReported else { return }
+            lastReported = visible
+            // Never mutate the shared owner mid-layout; the claim
+            // lands next runloop, before the next frame draws.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.lastReported == visible else { return }
+                self.onVisibility?(visible)
+            }
+        }
     }
 }
 

@@ -785,9 +785,19 @@ public struct IOSMainWindow: View {
     /// `LandscapeCoverFlowHost.swift`).
 
     @State private var showLogin = false
-    /// 冷启动开屏封面墙：每次冷启动显示，点「音乐」后淡出；
-    /// @State 随进程存活，从后台切回不重播。
-    @State private var splashDismissed = false
+    /// 冷启动开屏封面墙：开关开着时每次冷启动显示，第一次装的用户
+    /// 关着也看一次（见 SettingsManager.shouldShowSplashCoverWall）；
+    /// 点「音乐」后淡出。@State 随进程存活，从后台切回不重播。
+    @State private var splashDismissed: Bool
+    /// 主界面是否已挂载。开屏显示时先不挂：三 tab 的导航栈、
+    /// 主页数据加载和图片解码全在开屏底下同时跑，正是开屏
+    /// 头一秒卡/掉帧的来源。开屏停留满 2 秒或点「音乐」时
+    /// 再挂，挂载的卡顿落在动画已经跑顺之后/淡出之下。
+    @State private var shellMounted: Bool
+    @State private var backgroundWorkStarted = false
+    /// 已访问过的 tab 才挂载：搜索/资料库冷启动就建好纯属
+    /// 白花主线程，第一次点过去时再建，之后常驻不销毁。
+    @State private var visitedTabs: Set<IOSTab> = [.home]
     @State private var homePath: [Destination] = []
     @State private var searchPath: [Destination] = []
     @State private var libraryPath: [Destination] = []
@@ -800,10 +810,23 @@ public struct IOSMainWindow: View {
     /// into a detail page) from a pop or a reset.
     @State private var pathDepths = [0, 0, 0, 0]
 
-    public init() {}
+    public init() {
+        let dismissed = !SettingsManager.shared.shouldShowSplashCoverWall()
+        _splashDismissed = State(initialValue: dismissed)
+        _shellMounted = State(initialValue: dismissed)
+    }
 
     public var body: some View {
-        presentationRoot
+        Group {
+            if shellMounted {
+                presentationRoot
+            } else {
+                // 开屏底下只垫纯色背景（与开屏同色），主界面
+                // 延迟挂载，见 shellMounted。
+                (settings.appearance.preferredColorScheme == .light ? Color.white : Color.black)
+                    .ignoresSafeArea()
+            }
+        }
             .environment(\.nowPlayingTransitionNamespace, nowPlayingTransition)
             .modifier(OfflinePlaybackAlert(player: player, onDownloads: { openDestination(.downloaded) }, enabled: !player.showNowPlaying))
             .modifier(MeteredDownloadAlert(enabled: !player.showNowPlaying))
@@ -831,7 +854,10 @@ public struct IOSMainWindow: View {
         // Tab switches tick here too, covering the iOS 26 system TabView
         // whose items are not Buttons (the GlassTabBar buttons tick
         // themselves and coalesce with this).
-        .onChange(of: selectedTab) { _ in IMusicHaptics.lightImpact() }
+        .onChange(of: selectedTab) { _ in
+            visitedTabs.insert(selectedTab)
+            IMusicHaptics.lightImpact()
+        }
         .onChange(of: homePath) { notePathDepth($0, slot: 0) }
         .onChange(of: searchPath) { notePathDepth($0, slot: 1) }
         .onChange(of: libraryPath) { notePathDepth($0, slot: 2) }
@@ -846,15 +872,23 @@ public struct IOSMainWindow: View {
             .environment(\.switchTab, switchTab)
             .modifier(PlaybackLifecycle())
             .task(priority: .utility) {
-                // 开屏头一秒不抢主线程：下载恢复/账号 bootstrap
-                // 都是后台活，晚 0.9 秒不影响进主页（主页数据
-                // 本来就异步加载，登录态判断走同步 cookie）。
-                try? await Task.sleep(nanoseconds: 900_000_000)
-                await DownloadManager.shared.start()
-                await account.bootstrap()
-                if settings.autoCheckUpdates {
-                    IOSUpdater.shared.check(interactive: false)
+                // 开屏头两秒什么都不抢：主界面延迟挂载、下载
+                // 恢复/账号 bootstrap 全部推迟。以前只晚 0.9 秒，
+                // bootstrap 正好落在开屏头一秒里，主页构建又
+                // 在开屏底下同时跑，就是那一下卡。用户在开屏
+                // 停留超过 2 秒的，这时挂载+后台活一起补上；
+                // 提前点「音乐」的由下面 splashDismissed 的
+                // task 立即挂载并启动。
+                if !shellMounted {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    shellMounted = true
                 }
+                await startBackgroundWork()
+            }
+            .task(id: splashDismissed) {
+                guard splashDismissed else { return }
+                shellMounted = true
+                await startBackgroundWork()
             }
             .task(id: needsSharedArtwork) {
                 artworkStore.setArtworkNeeded(needsSharedArtwork)
@@ -895,6 +929,19 @@ public struct IOSMainWindow: View {
             }
             .animation(.spring(duration: 0.3), value: toasts.current)
             .animation(.spring(duration: 0.35), value: player.hasCurrentTrack)
+    }
+
+    /// 下载恢复/账号 bootstrap/更新检查，只跑一次；时机由
+    /// 上面两个 task 控制（开屏停留满 2 秒或点「音乐」进主页）。
+    @MainActor
+    private func startBackgroundWork() async {
+        guard !backgroundWorkStarted else { return }
+        backgroundWorkStarted = true
+        await DownloadManager.shared.start()
+        await account.bootstrap()
+        if settings.autoCheckUpdates {
+            IOSUpdater.shared.check(interactive: false)
+        }
     }
 
     /// The player loads its own artwork; the shared copy serves the ambient background.
@@ -1177,10 +1224,14 @@ public struct IOSMainWindow: View {
         _ tab: IOSTab,
         @ViewBuilder _ content: () -> Content
     ) -> some View {
-        content()
-            .opacity(selectedTab == tab ? 1 : 0)
-            .allowsHitTesting(selectedTab == tab)
-            .zIndex(selectedTab == tab ? 1 : 0)
+        // 没访问过的 tab 不挂载（冷启动少建两个导航栈和页面）；
+        // 第一次选中时 visitedTabs 插入，之后常驻，状态不丢。
+        if visitedTabs.contains(tab) {
+            content()
+                .opacity(selectedTab == tab ? 1 : 0)
+                .allowsHitTesting(selectedTab == tab)
+                .zIndex(selectedTab == tab ? 1 : 0)
+        }
     }
 
     private func binding(for tab: IOSTab) -> Binding<[Destination]> {
