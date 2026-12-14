@@ -1328,7 +1328,7 @@ private struct LandscapeNavigationBarHider: UIViewControllerRepresentable {
             // runs and again as it completes; re-hide at the end too,
             // so the bar cannot be left showing over the page that
             // was popped back to.
-            navigation?.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] _ in
+            navigation.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] _ in
                 self?.reassertHidden()
             }
         }
