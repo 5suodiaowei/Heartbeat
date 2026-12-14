@@ -41,6 +41,11 @@ public final class SiriPlaybackBridge {
     /// refresh the App Shortcut parameters Siri matches against.
     /// Debounced: a library refresh assigns the list in bursts.
     public func observePlaylistChanges(_ onChange: @escaping @MainActor () -> Void) {
+        // Register once at launch as well: if the system-side
+        // parameter cache was cleared (upgrade/reinstall) and the
+        // refreshed list equals the snapshot, no change ever fires
+        // and "播放歌单《歌单名》" stays unmatchable.
+        onChange()
         playlistObserver = AccountStore.shared.$userPlaylists
             .dropFirst()
             .map { $0.map { SiriPlaylistRef(id: $0.id, name: $0.name) } }
@@ -64,9 +69,16 @@ public final class SiriPlaybackBridge {
 
     // MARK: - Transport
 
-    public func resume() -> String {
+    public func resume() async -> String {
+        // openAppWhenRun brings the app forward for this intent;
+        // make sure it lands past the splash cover wall.
+        NotificationCenter.default.post(name: .openMainInterface, object: nil)
         let player = PlayerService.shared
-        guard let track = player.currentTrack else { return "还没有在播放的歌曲" }
+        // 「打开 Heartbeat 播放音乐」 with nothing queued yet should
+        // still play something: fall back to daily recommendations.
+        guard let track = player.currentTrack else {
+            return await playDailyRecommendations()
+        }
         if player.isPlaying { return "已经在播放《\(track.name)》" }
         player.togglePlayPause()
         return "继续播放《\(track.name)》"
@@ -133,7 +145,13 @@ public final class SiriPlaybackBridge {
     /// Siri can cold-launch the app in the background with no scene, so the
     /// library bootstrap the main window normally runs may not have happened.
     private func ensureReady() async {
-        guard !AccountStore.shared.isBootstrapped else { return }
+        // Retry when a previous bootstrap failed or was superseded
+        // mid-flight: cookie present but no profile means the
+        // library is not actually ready, whatever the latch says.
+        let account = AccountStore.shared
+        let needsRetry = account.provider == .netease
+            && account.hasAuthCookie && !account.isLoggedIn
+        guard !account.isBootstrapped || needsRetry else { return }
         if bootstrapTask == nil {
             bootstrapTask = Task { @MainActor in
                 await AccountStore.shared.bootstrap()

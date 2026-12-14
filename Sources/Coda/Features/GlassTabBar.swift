@@ -37,6 +37,25 @@ struct PhonePageLayout: DynamicProperty {
     }
 }
 
+#if os(macOS)
+/// macOS has no landscape bottom row (the row and its chrome live in
+/// the iOS-only `LandscapeCoverFlowHost.swift`); pages apply
+/// `landscapeBottomRowChrome` unconditionally and it is a no-op here.
+enum LandscapeBottomRowSelection {
+    case home, search, account, cloud, recents, downloaded, collections
+}
+
+extension View {
+    func landscapeBottomRowChrome(selected: LandscapeBottomRowSelection?,
+                                  isActive: Bool,
+                                  safeAreaInsets: EdgeInsets) -> some View {
+        self
+    }
+}
+#else
+typealias LandscapeBottomRowSelection = LandscapeCoverFlowBottomRow.Item
+#endif
+
 enum WindowLayout {
     static let compactWidth: CGFloat = 760
     #if os(macOS)

@@ -4,6 +4,10 @@ import SwiftUI
 extension Notification.Name {
     static let showDownloadedMusic = Notification.Name("Coda.showDownloadedMusic")
     static let showSettings = Notification.Name("Coda.showSettings")
+    /// Siri's "打开 Heartbeat 播放音乐" brings the app forward;
+    /// the main window listens and dismisses the splash cover wall
+    /// so the user lands on the home page, not the wall.
+    static let openMainInterface = Notification.Name("Coda.openMainInterface")
 }
 
 private struct OpenLoginKey: EnvironmentKey {
@@ -34,6 +38,19 @@ private struct SwitchTabKey: EnvironmentKey {
 /// the bottom row's icon for the tab it was opened from. Nil outside a
 /// tab window.
 private struct CurrentTabKey: EnvironmentKey {
+    static let defaultValue: IOSTab? = nil
+}
+
+/// The tab currently selected in the shell, published so retained
+/// pages in the other stacks re-evaluate when selection changes.
+/// The shell switches tabs by opacity alone (no appear/disappear,
+/// no layout), so without a changing environment value a hidden
+/// page never learns it was covered — the landscape chrome owner
+/// stayed claimed by a page in a hidden stack and the library
+/// root's bottom row never drew. Reading this in a modifier makes
+/// SwiftUI update that subtree on every tab switch. Nil outside a
+/// tab window.
+private struct SelectedTabKey: EnvironmentKey {
     static let defaultValue: IOSTab? = nil
 }
 
@@ -70,6 +87,11 @@ extension EnvironmentValues {
     var currentTab: IOSTab? {
         get { self[CurrentTabKey.self] }
         set { self[CurrentTabKey.self] = newValue }
+    }
+
+    var selectedTab: IOSTab? {
+        get { self[SelectedTabKey.self] }
+        set { self[SelectedTabKey.self] = newValue }
     }
 
     var tabReselectCount: Int {

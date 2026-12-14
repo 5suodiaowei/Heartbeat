@@ -9,6 +9,7 @@ import UIKit
 struct LibraryView: View {
     @Binding var showLogin: Bool
     @Environment(\.openDestination) private var openDestination
+    @Environment(\.switchTab) private var switchTab
     @Environment(\.colorScheme) private var colorScheme
     #if os(iOS)
     /// False while a pushed 3D page owns the chrome positions: this
@@ -459,6 +460,26 @@ struct LibraryView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .opacity(landscapeChromeVisible ? 1 : 0)
             .allowsHitTesting(landscapeChromeVisible)
+            // Back button, same circle/position as the song-flow
+            // pages: this root has no navigation back, so it returns
+            // to the home tab (the bottom row's house icon does the
+            // same, but the top-left affordance is what users reach
+            // for, and it stays reachable even if the row is ever
+            // hidden again).
+            .overlay(alignment: .topLeading) {
+                Button { ButtonHaptics.tap(); switchTab(.home) } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(pageForeground)
+                        .frame(width: 46, height: 46)
+                        .modifier(FloatingGlassSurface(shape: Circle()))
+                        .contentShape(Circle())
+                }
+                .padding(.leading, 41)
+                .padding(.top, 23)
+                .opacity(landscapeChromeVisible ? 1 : 0)
+                .allowsHitTesting(landscapeChromeVisible)
+            }
             // Caption: the browsed playlist, just below the centre cover.
             VStack(spacing: 4) {
                 Text(browsed?.name ?? "")

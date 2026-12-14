@@ -145,6 +145,9 @@ struct OnboardingView: View {
 /// Presents the first-launch guide: the disclaimer until its current version is
 /// accepted (every user), and the sign-in step only for users without any account.
 struct FirstLaunchOnboarding: ViewModifier {
+    /// iOS 开屏封面墙显示期间先不弹引导：点「音乐」进主页后再弹，
+    /// 不压在开屏上面打架。无开屏时传 true，行为不变。
+    var isEnabled: Bool = true
     // Shared instance: on iOS this modifier sits outside the window's environmentObject injection.
     @ObservedObject private var account = AccountStore.shared
     @AppStorage("onboarding.completed") private var completed = false
@@ -154,8 +157,8 @@ struct FirstLaunchOnboarding: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .task {
-                guard !CodaPaths.isOfflineUITest else { return }
+            .task(id: isEnabled) {
+                guard isEnabled, !CodaPaths.isOfflineUITest else { return }
                 // Existing users (saved accounts or an active session) skip the sign-in step.
                 if !completed, account.hasAuthCookie || !MusicAccountManager.shared.accounts.isEmpty {
                     completed = true

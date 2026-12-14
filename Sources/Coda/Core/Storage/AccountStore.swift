@@ -118,8 +118,12 @@ final class AccountStore: ObservableObject {
         if provider != .netease { await bootstrapPlatform(); return }
         bootstrapGeneration += 1
         let generation = bootstrapGeneration
-        defer { if generation == bootstrapGeneration { isBootstrapped = true } }
-        guard hasAuthCookie else { applyProfile(nil, binding: nil); return }
+        // Only latch on success (or no cookie): a network failure
+        // used to set isBootstrapped anyway, and Siri then refused
+        // to ever retry this process ("请先登录" until app kill).
+        var succeeded = false
+        defer { if succeeded, generation == bootstrapGeneration { isBootstrapped = true } }
+        guard hasAuthCookie else { applyProfile(nil, binding: nil); succeeded = true; return }
         if profileBinding != NeteaseClient.shared.authenticationFingerprint { applyProfile(nil, binding: nil) }
         await refreshCookieIfNeeded()
         guard generation == bootstrapGeneration, let binding = NeteaseClient.shared.authenticationFingerprint else { return }
@@ -132,6 +136,7 @@ final class AccountStore: ObservableObject {
         } catch {
             return
         }
+        succeeded = true
         try? MusicAccountManager.shared.rememberCurrent()
         await refreshLibrary()
     }

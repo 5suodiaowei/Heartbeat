@@ -20,6 +20,14 @@ targets:
       - path: "../Sources/iOS&iPadOS/HeartbeatAppIntents.swift"
       - path: Heartbeat/Assets.xcassets
         buildPhase: resources
+      - path: Heartbeat/en.lproj/AppShortcuts.strings
+        buildPhase: resources
+      - path: Heartbeat/zh-Hans.lproj/AppShortcuts.strings
+        buildPhase: resources
+      - path: Heartbeat/en.lproj/Localizable.strings
+        buildPhase: resources
+      - path: Heartbeat/zh-Hans.lproj/Localizable.strings
+        buildPhase: resources
       - path: ../ThirdPartyNotices
         type: folder
         buildPhase: resources

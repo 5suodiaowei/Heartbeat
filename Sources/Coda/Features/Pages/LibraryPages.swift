@@ -40,6 +40,11 @@ struct RecentsView: View {
                 )
             } else {
                 portraitBody
+                    .landscapeBottomRowChrome(
+                        selected: .recents,
+                        isActive: phoneLayout.isEnabled && geometry.size.width >= 600
+                            && geometry.size.height <= geometry.size.width,
+                        safeAreaInsets: geometry.safeAreaInsets)
             }
             #else
             portraitBody
@@ -195,6 +200,11 @@ struct CloudView: View {
                 )
             } else {
                 portraitBody(displayed: displayed)
+                    .landscapeBottomRowChrome(
+                        selected: .cloud,
+                        isActive: phoneLayout.isEnabled && geometry.size.width >= 600
+                            && geometry.size.height <= geometry.size.width,
+                        safeAreaInsets: geometry.safeAreaInsets)
             }
             #else
             portraitBody(displayed: displayed)

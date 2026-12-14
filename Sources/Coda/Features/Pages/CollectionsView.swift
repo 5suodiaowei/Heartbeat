@@ -14,8 +14,25 @@ struct CollectionsView: View {
     @State private var isLoading = true
 
     @EnvironmentObject private var account: AccountStore
+    private var phoneLayout = PhonePageLayout()
 
     var body: some View {
+        GeometryReader { geometry in
+            content
+                // Phone landscape: the shell hides its chrome, so
+                // this page owes the shared bottom row like the
+                // cloud/recents/downloads pages do — it was the
+                // only section page without one, leaving no tab
+                // bar or mini-player in landscape.
+                .landscapeBottomRowChrome(
+                    selected: .collections,
+                    isActive: phoneLayout.isEnabled && geometry.size.width >= 600
+                        && geometry.size.height <= geometry.size.width,
+                    safeAreaInsets: geometry.safeAreaInsets)
+        }
+    }
+
+    private var content: some View {
         ScenePreservingScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.section) {
                 if isLoading && account.likedAlbums.isEmpty && account.likedArtists.isEmpty {

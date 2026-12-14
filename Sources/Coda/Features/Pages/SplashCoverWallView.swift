@@ -22,7 +22,9 @@ import SwiftUI
 
 /// 冷启动开屏页。每次冷启动显示（由 IOSMainWindow 的 @State 控制，
 /// 从后台切回不重播）；不自动跳转、不任意点跳转，只有按钮能走：
-/// 未登录「登陆」进账号登录页，已登录「音乐」进主页。
+/// 登录与否界面一样，按钮都是「音乐」，点一下进主页（未登录
+/// 不用先登录，登录入口在主页里）。封面仍分登录态：已登录
+/// 最近播放，未登录热门封面。
 @MainActor
 struct SplashCoverWallView: View {
     @EnvironmentObject private var account: AccountStore
@@ -35,8 +37,6 @@ struct SplashCoverWallView: View {
     /// 墙上只放图片已经就绪的封面（URL + 已解码图片成对保存）。
     /// 没加载完的封面绝不上墙，漂移进屏幕的格子不会先白着再出图。
     @State private var readyCovers: [SplashReadyCover]
-    @State private var showLoginList = false
-    @State private var loginProvider: MusicProvider?
 
     init(onEnter: @escaping () -> Void) {
         self.onEnter = onEnter
@@ -46,8 +46,10 @@ struct SplashCoverWallView: View {
         _readyCovers = State(initialValue: SplashCoverCache.seed)
     }
 
-    /// 冷启动第一帧 profile 还没加载（bootstrap 异步），isLoggedIn 会误判；
-    /// 用同步可读的 cookie / 已保存账号判断，和 FirstLaunchOnboarding 一致。
+    /// 只决定封面数据源（已登录最近播放 / 未登录热门），界面和
+    /// 按钮不分登录态。冷启动第一帧 profile 还没加载（bootstrap
+    /// 异步），isLoggedIn 会误判；用同步可读的 cookie / 已保存
+    /// 账号判断，和 FirstLaunchOnboarding 一致。
     private var isLoggedIn: Bool {
         account.hasAuthCookie || !manager.accounts.isEmpty
     }
@@ -75,8 +77,8 @@ struct SplashCoverWallView: View {
                         .font(.system(size: 42, weight: .bold))
                         .foregroundStyle(foreground)
                         .shadow(color: background.opacity(0.55), radius: 12)
-                    SplashNeonButton(title: isLoggedIn ? "音乐" : "登陆", colorScheme: colorScheme) {
-                        if isLoggedIn { onEnter() } else { showLoginList = true }
+                    SplashNeonButton(title: "音乐", colorScheme: colorScheme) {
+                        onEnter()
                     }
                     .padding(.top, 20)
                 }
@@ -91,67 +93,25 @@ struct SplashCoverWallView: View {
             }
         }
         .task(id: isLoggedIn) { scheduleCoverRefresh() }
-        .sheet(isPresented: $showLoginList) {
-            loginList
-        }
-        .sheet(item: $loginProvider) { provider in
-            LoginSheet(addingProvider: provider)
-                .environmentObject(account)
-        }
-    }
-
-    /// 现有账号登录入口：选平台后进该平台的 LoginSheet（与首次引导一致）。
-    private var loginList: some View {
-        NavigationStack {
-            List(MusicProvider.allCases) { provider in
-                Button {
-                    ButtonHaptics.tap()
-                    showLoginList = false
-                    // 等列表 sheet 关完再开登录 sheet，避免两个 sheet 打架。
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        loginProvider = provider
-                    }
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "person.crop.circle.badge.plus")
-                            .font(.system(size: 20))
-                            .foregroundStyle(Theme.accent)
-                        Text("登录\(provider.name)")
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(manager.isSwitching)
-            }
-            .navigationTitle("账号登录")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { ButtonHaptics.tap(); showLoginList = false }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
     }
 
     // MARK: - 封面数据
 
-    /// 刷新只跑一次、且故意晚 1.5 秒再开始：它纯粹是给下次
-    /// 冷启动备缓存，赶在开屏动画头一秒里拉网络+预热解码，
-    /// 只会和动画抢 CPU 把首帧拖卡。脱离视图生命周期跑，
-    /// 用户提前点「音乐」进主页也不会把这次刷新取消掉。
+    /// 刷新只跑一次、且故意晚 6 秒再开始：它纯粹是给下次
+    /// 冷启动备缓存。以前晚 1.5 秒，正好和 2 秒主界面挂载、
+    /// bootstrap 挤在同一段，拉网络+预热 44 张封面解码和
+    /// 漂移动画抢 CPU，视频里漂移头几秒周期性冻一帧就是
+    /// 这几路后台活叠在一起。6 秒后开屏动画早跑顺、主界面
+    /// 也加载完了；用户已进主页的，这路 utility 活在后台
+    /// 慢慢跑不碍事。脱离视图生命周期跑，用户提前点
+    /// 「音乐」进主页也不会把这次刷新取消掉。
     private static var coverRefreshScheduled = false
     private func scheduleCoverRefresh() {
         guard !Self.coverRefreshScheduled else { return }
         Self.coverRefreshScheduled = true
         let loggedIn = isLoggedIn
         Task.detached(priority: .utility) {
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
             await Self.loadCovers(loggedIn: loggedIn)
         }
     }
@@ -221,23 +181,41 @@ struct SplashCoverWallView: View {
 private struct SplashReadyCover {
     let url: URL
     let image: PlatformImage
-    /// 预先建好的 SwiftUI Image：Canvas 每帧每格新建
-    /// Image(platformImage:) 是白花的分配，种子时建一次。
+    /// 预先裁成正方形+圆角的 SwiftUI Image：种子时在并行
+    /// 解码里一次渲染好，Canvas 每帧每格只是把现成位图贴
+    /// 进卡片矩形。以前每帧每格都要建圆角路径、clip 再画
+    /// scaledToFill，一屏四十几格 60fps 全屏重绘，GPU 余量
+    /// 被吃光，后台稍有动静就冻一帧。样子不变：正方居中
+    /// 裁剪等价 scaledToFill，圆角半径同为边长 15%。
     let swiftUIImage: Image
-    /// scaledToFill 绘制尺寸与卡片边长的比例，种子时算一次，
-    /// 每帧只乘 cardSize，不再读图片尺寸做除法。
-    let fillWidthFactor: CGFloat
-    let fillHeightFactor: CGFloat
 
     init(url: URL, image: PlatformImage) {
         self.url = url
         self.image = image
-        self.swiftUIImage = Image(platformImage: image)
-        let w = max(image.size.width, 1)
-        let h = max(image.size.height, 1)
-        let fill = max(1 / w, 1 / h)
-        self.fillWidthFactor = w * fill
-        self.fillHeightFactor = h * fill
+        self.swiftUIImage = Self.roundedCardImage(image)
+    }
+
+    private static func roundedCardImage(_ image: PlatformImage) -> Image {
+        guard let cg = image.cgImage else { return Image(platformImage: image) }
+        let side = min(cg.width, cg.height)
+        let crop = CGRect(x: (cg.width - side) / 2, y: (cg.height - side) / 2,
+                          width: side, height: side)
+        guard let cropped = cg.cropping(to: crop) else {
+            return Image(platformImage: image)
+        }
+        let target = min(side, 400)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let rendered = UIGraphicsImageRenderer(
+            size: CGSize(width: target, height: target), format: format
+        ).image { _ in
+            let rect = CGRect(x: 0, y: 0, width: target, height: target)
+            UIBezierPath(roundedRect: rect,
+                         cornerRadius: CGFloat(target) * 0.14).addClip()
+            UIImage(cgImage: cropped).draw(in: rect)
+        }
+        return Image(platformImage: rendered)
     }
 }
 
@@ -434,6 +412,13 @@ private struct SplashCoverWall: View {
 
     var body: some View {
         GeometryReader { geo in
+            // metrics/排列步长只跟尺寸和封面数有关，在
+            // TimelineView 外算一次；以前每帧重算 metrics、
+            // 拼步长缓存的字符串键查字典，纯属白花。
+            let m = metrics(for: geo.size)
+            let steps = Self.arrangementSteps(count: covers.count,
+                                              cardsPerRow: m.cardsPerRow,
+                                              rowCount: m.rowCount)
             // 漂移只有 27pt/s，60fps 足够顺；
             // 不限帧时 ProMotion 按 120Hz 每帧重建整墙视图，
             // 冷启动头几帧还要叠加纹理上传，就是那一下掉帧。
@@ -444,7 +429,7 @@ private struct SplashCoverWall: View {
             TimelineView(.animation(minimumInterval: 1.0 / 60.0,
                                     paused: isDragging)) { timeline in
                 wall(size: geo.size, drift: driftDistance(now: timeline.date),
-                     now: timeline.date)
+                     now: timeline.date, metrics: m, steps: steps)
             }
         }
         .contentShape(Rectangle())
@@ -503,14 +488,12 @@ private struct SplashCoverWall: View {
     // 每帧只是把已解码封面按原坐标画一遍。布局数学与旧版
     // 完全一致：metrics/cardX/排列步长/剔除条件/倾斜/缩放
     // 都没动，封面大小、间隙、排版、标题按钮位置不变。
-    private func wall(size: CGSize, drift: CGFloat, now: Date) -> some View {
-        let m = metrics(for: size)
+    private func wall(size: CGSize, drift: CGFloat, now: Date,
+                      metrics m: Metrics, steps: (Int, Int)) -> some View {
         // 漂移距离由 driftDistance 给出（拖动时冻结），
         // 连续累计后按行周期取模，无缝循环。
         let drag = dragOffset(now: now)
         let cycle = m.pitchX * CGFloat(m.cardsPerRow)
-        let steps = Self.arrangementSteps(count: covers.count, cardsPerRow: m.cardsPerRow,
-                                          rowCount: m.rowCount)
         let innerWidth = cycle * 2 + CGFloat(m.overscanCols * 2) * m.pitchX
         let innerHeight = m.pitchY * CGFloat(m.rowCount + m.overscanRows * 2)
         return Canvas(opaque: true) { context, canvasSize in
@@ -652,9 +635,9 @@ private struct SplashCoverWall: View {
                           width: size, height: size)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let path = shape.path(in: rect)
-        var clipped = context
-        clipped.clip(to: path)
         if covers.isEmpty {
+            var clipped = context
+            clipped.clip(to: path)
             // 渐变不透明全盖卡片，不白格。真封面同样不垫底——
             // 图片不透明、scaledToFill 全盖，垫底每帧每格白填一遍。
             // 一张就绪封面都没有（首次安装/缓存被清）：彩色渐变
@@ -672,15 +655,9 @@ private struct SplashCoverWall: View {
             }
         } else {
             // 图片已就绪直接画，不逐格异步加载，漂移进屏幕的
-            // 格子不会先白着再出图。scaledToFill 等价裁剪，
-            // Image 与比例种子时预存，每帧只乘边长。
-            let cover = covers[index]
-            let drawSize = CGSize(width: size * cover.fillWidthFactor,
-                                  height: size * cover.fillHeightFactor)
-            clipped.draw(cover.swiftUIImage, in: CGRect(
-                x: center.x - drawSize.width / 2,
-                y: center.y - drawSize.height / 2,
-                width: drawSize.width, height: drawSize.height))
+            // 格子不会先白着再出图。种子时已裁成正方形圆角
+            // 位图，这里整张贴进卡片矩形，不 clip 不缩放计算。
+            context.draw(covers[index].swiftUIImage, in: rect)
         }
         // 描边与旧版 strokeBorder 一致（内侧 0.5pt）。
         context.stroke(shape.path(in: rect.insetBy(dx: 0.25, dy: 0.25)),
@@ -704,17 +681,17 @@ private struct SplashNeonButton: View {
     var action: () -> Void
 
     @State private var pressed = false
+    @State private var breathe = false
 
     private var glow: Color { colorScheme == .dark ? .white : .black }
     private var foreground: Color { colorScheme == .dark ? .white : Color(red: 0.08, green: 0.09, blue: 0.10) }
 
     var body: some View {
-        // 呼吸周期 2.6s，30fps 足够；每帧都有 blur+双 shadow
-        // 离屏渲染，不限帧就是白白和封面墙抢 GPU。
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-            let phase = timeline.date.timeIntervalSinceReferenceDate / 2.6 * 2 * .pi
-            let breathe = 0.5 + 0.5 * cos(phase) // 0...1
-            Button {
+        // 呼吸交给系统动画插值（周期 2.6s 往返）：以前
+        // TimelineView 30fps 每帧重建整个按钮，blur+双
+        // shadow 跟着每帧重算，和封面墙抢 GPU。动画只动
+        // 透明度，系统合成即可，主线程零参与。
+        Button {
                 // 触感走播放与音频里的档位设置（关=不震，大小按档位）。
                 IMusicHaptics.lightImpact()
                 action()
@@ -733,7 +710,7 @@ private struct SplashNeonButton: View {
                             // 变会让离屏模糊每帧重算，和封面墙抢
                             // GPU；固定半径系统可缓存模糊结果。
                             Capsule()
-                                .stroke(glow.opacity(0.35 + 0.35 * breathe), lineWidth: 2)
+                                .stroke(glow.opacity(breathe ? 0.70 : 0.35), lineWidth: 2)
                                 .blur(radius: 8)
                             // Solid fill matching the background (demo:
                             // clean interior, colour only around the edge).
@@ -741,11 +718,11 @@ private struct SplashNeonButton: View {
                         }
                     )
                     .overlay(
-                        Capsule().strokeBorder(glow.opacity(0.65 + 0.35 * breathe), lineWidth: 1.4)
+                        Capsule().strokeBorder(glow.opacity(breathe ? 1.0 : 0.65), lineWidth: 1.4)
                     )
-                    .shadow(color: glow.opacity(0.45 + 0.35 * breathe),
+                    .shadow(color: glow.opacity(breathe ? 0.80 : 0.45),
                             radius: 15, y: 0)
-                    .shadow(color: glow.opacity(0.35 + 0.30 * breathe),
+                    .shadow(color: glow.opacity(breathe ? 0.65 : 0.35),
                             radius: 7, y: 0)
                     .contentShape(Capsule())
             }
@@ -762,7 +739,9 @@ private struct SplashNeonButton: View {
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.45)) { pressed = false }
                     }
             )
-        }
+            .animation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true),
+                       value: breathe)
+            .onAppear { breathe = true }
     }
 }
 #endif

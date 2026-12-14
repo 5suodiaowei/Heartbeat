@@ -140,12 +140,39 @@ actor ImageCache {
     /// loading are skipped, and each load goes through the same disk/network
     /// path as an on-screen load, so a prefetched cover lands in both caches
     /// before its card appears.
+    /// 预取限流：同时最多 4 张在解。以前整批 URL 一次全
+    /// 甩出去（开屏备缓存 44 张、主页货架 1024px 封面
+    /// 上百张），几十路网络+解码一起抢 CPU，冷启动开屏
+    /// 漂移时就冻帧。排队慢慢预热，效果一样，不抢前台。
+    /// 屏幕上真正要显示的图走 image(for:) 不受此限。
+    private var prefetchQueue: [URL] = []
+    private var activePrefetches = 0
+
     func prefetch(urls: [URL]) {
         for url in urls {
             if cachedImage(for: url) != nil { continue }
             if inflight[url.absoluteString] != nil { continue }
-            Task.detached(priority: .utility) { _ = await self.image(for: url) }
+            if prefetchQueue.contains(url) { continue }
+            prefetchQueue.append(url)
         }
+        pumpPrefetchQueue()
+    }
+
+    private func pumpPrefetchQueue() {
+        while activePrefetches < 4, !prefetchQueue.isEmpty {
+            let url = prefetchQueue.removeFirst()
+            if cachedImage(for: url) != nil { continue }
+            activePrefetches += 1
+            Task.detached(priority: .utility) {
+                _ = await self.image(for: url)
+                await self.prefetchFinished()
+            }
+        }
+    }
+
+    private func prefetchFinished() {
+        activePrefetches = max(0, activePrefetches - 1)
+        pumpPrefetchQueue()
     }
 
     /// Record a smaller decoded variant while the requested load is still in
@@ -323,6 +350,9 @@ actor ImageCache {
     /// before the clear cannot refill either disk or memory caches afterwards.
     func clear() throws {
         generation += 1
+        // Queued prefetches would refill the cache right after a
+        // clear; drop them (in-flight ones are generation-guarded).
+        prefetchQueue.removeAll()
         diskBytes = 0
         memory.removeAllObjects()
         if FileManager.default.fileExists(atPath: directory.path) {

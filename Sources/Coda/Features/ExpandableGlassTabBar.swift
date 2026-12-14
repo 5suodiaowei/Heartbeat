@@ -196,6 +196,11 @@ struct ExpandableBottomChrome: View {
             // and the pill is already following it; only tap-travel
             // needs the pill sprung home here.
             guard pillDragCenter == nil else { return }
+            // A page switch lands on a fresh page top; a shrink
+            // state earned scrolling the previous page must not
+            // strand the bar folded there (pop-to-root and account
+            // resets switch selection the same way).
+            if minimize != 0 { setMinimized(false) }
             // A tap already started the pill toward this tab before
             // switching the page; restarting the springs here would
             // kill its velocity mid-slide.
@@ -211,6 +216,16 @@ struct ExpandableBottomChrome: View {
                 menuProgress = 0
                 minimize = 0
                 playerVisibility = 1
+                // A press/scrub interrupted by rotation never gets
+                // its onEnded; clear the lens/drag state or the bar
+                // comes back to portrait swollen, with external tab
+                // switches no longer driving the pill.
+                pillLensToken += 1
+                pillTravelLens = 0
+                pillPressLens = 0
+                pillDragCenter = nil
+                pillDragLift = 0
+                pillDragRejected = false
             }
         }
         .sheet(isPresented: $showSettings) {
@@ -531,9 +546,16 @@ struct ExpandableBottomChrome: View {
                       minimize: minimize, centerY: centerY, lift: pillDragLift,
                       lens: nativeGlass ? pillLens : 0,
                       lensLayer: lensLayer,
+                      // The two glass faces must not crossfade through
+                      // each other: mid-fade both were visible (regular
+                      // pill below the labels, clear lens above) and
+                      // the selected icon/text read as a double image.
+                      // The resting pill is gone by lens 0.25, the lens
+                      // is fully in by 0.5, so only one face ever shows.
                       opacity: baseOpacity * (lensLayer
-                          ? pillLens * (1 - minimize)
-                          : 1 - (nativeGlass ? pillLens : 0)))
+                          ? min(max((pillLens - 0.1) / 0.4, 0), 1) * (1 - minimize)
+                          : 1 - (nativeGlass
+                                 ? min(max(pillLens / 0.25, 0), 1) : 0)))
     }
 
     /// Swells the travelling lens, then shrinks it away as the pill
@@ -550,6 +572,13 @@ struct ExpandableBottomChrome: View {
             guard pillLensToken == token else { return }
             withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
                 pillTravelLens = 0
+                // A tap's press gesture can be cancelled by the
+                // button without ever delivering onEnded, leaving
+                // pillPressLens stuck at 1 — the lens then stayed
+                // swollen over the settled tab, deforming it. The
+                // travel settle owns the lens from here, so it
+                // releases the press state too.
+                pillPressLens = 0
             }
         }
     }
@@ -624,6 +653,10 @@ struct ExpandableBottomChrome: View {
                     ButtonHaptics.tap()
                     selection = tab
                 }
+                // The scrub owns the pill now: retarget so a tap's
+                // delayed page switch (next runloop) cannot override
+                // the tab under the finger.
+                pillTargetIndex = CGFloat(index)
                 guard !reduceMotion else {
                     pillLeading = centre - 0.5
                     pillTrailing = centre + 0.5
@@ -732,6 +765,12 @@ struct ExpandableBottomChrome: View {
                         guard pillPressLens != 0 else { return }
                         withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
                             pillPressLens = 0
+                            // Pressing mid-travel bumped the token
+                            // and cancelled the travel settle; the
+                            // release owns shrinking that lens too,
+                            // or it stays swollen over the settled
+                            // tab with the resting pill invisible.
+                            pillTravelLens = 0
                         }
                     }
             )
@@ -1086,6 +1125,7 @@ private struct SelectionPill: View, Animatable {
     /// for the resting pill below it.
     var lensLayer: Bool
     var opacity: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
 
     var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>,
                                        AnimatablePair<CGFloat, CGFloat>> {
@@ -1111,14 +1151,28 @@ private struct SelectionPill: View, Animatable {
         // and fades out as it settles (opacity is driven by the
         // same lens value), so nothing stays deformed at rest.
         let swell = lensLayer ? lens : 0
-        let restWidth = max(cellWidth * span - 8 + 10 * lift + 22 * swell, 0)
+        // Swell past the bar, but not so far that the lens becomes a
+        // huge dark oval covering the player bar: at 0.58 the lens
+        // was ~85pt tall over a 62pt bar and its clear-glass face
+        // read near-black in dark mode. 0.36 (~73pt) still stands
+        // proud of the bar and magnifies, with far less dark face.
+        // A whisper of white tint in dark mode lifts the clear face
+        // off black; light mode needs none.
+        // Scrubbing drives lift and lens together; take the larger
+        // swell, not the sum, or a scrub re-inflates the lens to
+        // the old oversized oval.
+        let restWidth = max(cellWidth * span - 8
+                            + max(10 * lift, 12 * swell), 0)
         let heightScale = min(max(CGFloat(pow(Double(1 / span), 0.35)), 0.86), 1.08)
         Color.clear
-            .compatGlass(interactive: true, clear: lensLayer,
+            .compatGlass(interactive: true,
+                         tint: lensLayer && colorScheme == .dark
+                             ? Color.white.opacity(0.10) : nil,
+                         clear: lensLayer,
                          in: Capsule(style: .continuous))
             .frame(width: lerp(restWidth, barHeight - 8, minimize),
                    height: lerp((barHeight - 8) * heightScale
-                                    * (1 + 0.22 * lift + 0.58 * swell),
+                                    * (1 + max(0.22 * lift, 0.36 * swell)),
                                 barHeight - 8, minimize))
             .position(x: lerp(restCenterX, horizontalInset + barHeight / 2, minimize),
                       y: centerY)
@@ -1179,12 +1233,15 @@ private struct TabLabel: View, Animatable {
                 .opacity((1 - minimize) * (1 - stripOut))
         }
         .foregroundStyle(tint)
-        // Under the lifted scrubbing capsule the icon swells a touch,
-        // like the system tab bar. Under the travelling lens it
-        // magnifies properly — the clear glass above refracts it
-        // further — and returns to exact size as the lens settles,
-        // so the resting tab is never left deformed.
-        .scaleEffect(1 + 0.12 * lift * coverage + 0.34 * lens * coverage)
+        // Magnification comes from the clear lens refracting the
+        // label, alone. The label used to also scale itself up
+        // (1.34x under the lens), so the glass magnified an
+        // already-magnified icon and the two copies read as a
+        // double image with stacked text. Only the pre-lens scrub
+        // swell remains, and it backs off while the lens is up
+        // (scrubbing drives both) so the icon is never enlarged
+        // twice; at rest the scale is exactly 1.
+        .scaleEffect(1 + 0.12 * lift * coverage * (1 - lens))
     }
 
     private var tint: Color {

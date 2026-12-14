@@ -1236,7 +1236,13 @@ private struct LandscapeNavigationBarHider: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> Controller { Controller() }
 
     func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.retainHidden()
+        controller.syncHidden()
+        // Tab switches flip opacity in the same transaction that
+        // updates representables; re-check after it commits, like
+        // the chrome probe below.
+        DispatchQueue.main.async { [weak controller] in
+            controller?.syncHidden()
+        }
     }
 
     static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
@@ -1244,11 +1250,19 @@ private struct LandscapeNavigationBarHider: UIViewControllerRepresentable {
     }
 
     final class Controller: UIViewController {
-        /// Pages currently holding the bar hidden. Static: the count is
-        /// shared by every mounted 3D page in the window.
-        private static var activePages = 0
+        /// Pages currently holding each stack's bar hidden, counted
+        /// per navigation controller: the three tab stacks each own
+        /// a bar, and a single global count let a retained page in a
+        /// hidden stack keep another stack's bar from ever being
+        /// restored when its own 3D page popped.
+        private static var activePagesByStack: [ObjectIdentifier: Int] = [:]
         private var hasRetained = false
         private weak var navigation: UINavigationController?
+
+        private var stackCount: Int {
+            guard let navigation else { return 0 }
+            return Self.activePagesByStack[ObjectIdentifier(navigation)] ?? 0
+        }
         /// Watches the bar while this page holds it hidden. SwiftUI
         /// re-applies its own toolbar visibility (`.visible`, forced
         /// from outside the page) during a push/pop transition, after
@@ -1269,12 +1283,31 @@ private struct LandscapeNavigationBarHider: UIViewControllerRepresentable {
 
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
-            retainHidden()
+            syncHidden()
         }
 
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
-            retainHidden()
+            syncHidden()
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            syncHidden()
+        }
+
+        /// Hold the bar hidden only while this page is the one on
+        /// screen. A covered or hidden-tab 3D page used to retain
+        /// unconditionally — rotating to landscape mounts the
+        /// library flow under whatever page is pushed over it, and
+        /// its hider (plus the KVO re-hide) stripped the navigation
+        /// bar, back button included, off the visible page.
+        fileprivate func syncHidden() {
+            if view.isOnScreenForChrome {
+                retainHidden()
+            } else {
+                releaseHidden()
+            }
         }
 
         /// Hold one count and hide the bar. Safe to call repeatedly and
@@ -1284,9 +1317,10 @@ private struct LandscapeNavigationBarHider: UIViewControllerRepresentable {
         /// the controller has been detached.
         fileprivate func retainHidden() {
             if let navigationController { navigation = navigationController }
+            guard let navigation else { return }
             if !hasRetained {
                 hasRetained = true
-                Self.activePages += 1
+                Self.activePagesByStack[ObjectIdentifier(navigation), default: 0] += 1
             }
             reassertHidden()
             observeBar()
@@ -1300,14 +1334,14 @@ private struct LandscapeNavigationBarHider: UIViewControllerRepresentable {
         }
 
         private func reassertHidden() {
-            guard hasRetained, Self.activePages > 0 else { return }
+            guard hasRetained, stackCount > 0 else { return }
             navigation?.setNavigationBarHidden(true, animated: false)
         }
 
         private func observeBar() {
             guard barObservation == nil, let bar = navigation?.navigationBar else { return }
             barObservation = bar.observe(\.isHidden, options: [.new]) { [weak self] bar, _ in
-                guard let self, self.hasRetained, Self.activePages > 0, !bar.isHidden else { return }
+                guard let self, self.hasRetained, self.stackCount > 0, !bar.isHidden else { return }
                 self.navigation?.setNavigationBarHidden(true, animated: false)
             }
         }
@@ -1319,8 +1353,11 @@ private struct LandscapeNavigationBarHider: UIViewControllerRepresentable {
             hasRetained = false
             barObservation?.invalidate()
             barObservation = nil
-            Self.activePages = max(0, Self.activePages - 1)
-            if Self.activePages == 0 {
+            if let navigation {
+                let key = ObjectIdentifier(navigation)
+                Self.activePagesByStack[key] = max(0, (Self.activePagesByStack[key] ?? 0) - 1)
+            }
+            if stackCount == 0 {
                 navigation?.setNavigationBarHidden(false, animated: false)
             }
         }
@@ -1356,6 +1393,14 @@ private final class LandscapeCoverFlowChromeOwner: ObservableObject {
 private struct LandscapeCoverFlowPageChrome: ViewModifier {
     @State private var pageID = UUID()
     @ObservedObject private var chromeOwner = LandscapeCoverFlowChromeOwner.shared
+    /// Read only to subscribe: the shell switches tabs by opacity
+    /// alone, which fires no appear/layout in the covered stack, so
+    /// a page that claimed the chrome kept owning it while hidden
+    /// and the newly selected tab's 3D root (the library flow) drew
+    /// no bottom row. The changing environment value makes SwiftUI
+    /// update this modifier — and re-ask the probe — on every
+    /// switch, in both the covered and the revealed stack.
+    @Environment(\.selectedTab) private var selectedTab
 
     func body(content: Content) -> some View {
         content
@@ -1371,7 +1416,7 @@ private struct LandscapeCoverFlowPageChrome: ViewModifier {
             // hid THIS page's bottom row (the title/back button read
             // the environment from outside the modifier, so they
             // stayed visible and only the row vanished).
-            .background(LandscapeChromeVisibilityProbe { visible in
+            .background(LandscapeChromeVisibilityProbe(selectedTab: selectedTab) { visible in
                 if visible {
                     if chromeOwner.owner != pageID { chromeOwner.owner = pageID }
                 } else if chromeOwner.owner == pageID {
@@ -1391,6 +1436,15 @@ private struct LandscapeCoverFlowPageChrome: ViewModifier {
 /// `UIView.isOnScreenForChrome`), re-checked on appear, layout and
 /// window changes — rotation and push/pop all pass through those.
 private struct LandscapeChromeVisibilityProbe: UIViewControllerRepresentable {
+    /// Carried only so a tab switch changes this view's inputs and
+    /// SwiftUI calls `updateUIViewController` in every retained
+    /// stack, covered or revealed (see the modifier above).
+    var selectedTab: IOSTab?
+    /// False while the owning page is not in its landscape branch:
+    /// flipping it must re-report even if visibility itself did not
+    /// change, or a page that was already on screen in portrait
+    /// would never claim the chrome on rotating to landscape.
+    var isActive: Bool = true
     var onVisibility: (Bool) -> Void
 
     func makeUIViewController(context: Context) -> Controller {
@@ -1401,7 +1455,18 @@ private struct LandscapeChromeVisibilityProbe: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: Controller, context: Context) {
         controller.onVisibility = onVisibility
+        if controller.isActive != isActive {
+            controller.isActive = isActive
+            controller.resetReport()
+        }
         controller.report()
+        // The opacity flip that reveals/covers this stack lands in
+        // the same transaction but may not be on the UIView yet
+        // while SwiftUI is still updating representables; re-check
+        // once the transaction has committed.
+        DispatchQueue.main.async { [weak controller] in
+            controller?.report()
+        }
     }
 
     static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
@@ -1410,7 +1475,10 @@ private struct LandscapeChromeVisibilityProbe: UIViewControllerRepresentable {
 
     final class Controller: UIViewController {
         var onVisibility: ((Bool) -> Void)?
+        var isActive = true
         private var lastReported: Bool?
+
+        func resetReport() { lastReported = nil }
 
         override func loadView() {
             view = UIView()
@@ -1449,6 +1517,60 @@ private struct LandscapeChromeVisibilityProbe: UIViewControllerRepresentable {
     }
 }
 
+
+/// Bottom row for a page that stays in its portrait layout in phone
+/// landscape because its data is empty or still loading (playlist /
+/// album / recents / cloud / downloads before their songs arrive,
+/// the Qishui home, collections): the shell hides its chrome in
+/// landscape, and the 3D branch that normally draws the row needs
+/// songs, so without this the page had no tab bar or mini-player
+/// until data landed. Unlike `LandscapeCoverFlowPageChrome` this
+/// does NOT hide the navigation bar — the portrait layout keeps its
+/// system back button and title. It claims the shared chrome the
+/// same way, though: a covered 3D page (the library flow this page
+/// was pushed from) still owns it, and a row that never claims
+/// reads `landscapeCoverFlowChromeVisible == false` and stays
+/// invisible. Only claims while `isActive` (phone landscape);
+/// rotating back to portrait releases it.
+private struct LandscapeBottomRowChrome: ViewModifier {
+    let selected: LandscapeCoverFlowBottomRow.Item?
+    let isActive: Bool
+    let safeAreaInsets: EdgeInsets
+
+    @State private var pageID = UUID()
+    @ObservedObject private var chromeOwner = LandscapeCoverFlowChromeOwner.shared
+    @Environment(\.selectedTab) private var selectedTab
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.landscapeCoverFlowChromeVisible,
+                         !isActive || chromeOwner.owner == nil || chromeOwner.owner == pageID)
+            .preference(key: LandscapeCoverFlowActiveKey.self, value: isActive)
+            .safeAreaInset(edge: .bottom) {
+                if isActive {
+                    LandscapeCoverFlowBottomRow(
+                        selected: selected,
+                        container: .safeArea(leading: safeAreaInsets.leading,
+                                              bottom: safeAreaInsets.bottom)
+                    )
+                }
+            }
+            .background(LandscapeChromeVisibilityProbe(selectedTab: selectedTab, isActive: isActive) { visible in
+                if visible && isActive {
+                    if chromeOwner.owner != pageID { chromeOwner.owner = pageID }
+                } else if chromeOwner.owner == pageID {
+                    chromeOwner.owner = nil
+                }
+            })
+            .onChange(of: isActive) { active in
+                if !active && chromeOwner.owner == pageID { chromeOwner.owner = nil }
+            }
+            .onDisappear {
+                if chromeOwner.owner == pageID { chromeOwner.owner = nil }
+            }
+    }
+}
+
 extension View {
     /// Chrome every landscape 3D page root applies: hide the navigation
     /// bar for real (see `LandscapeNavigationBarHider`), hide the tab
@@ -1461,6 +1583,16 @@ extension View {
     /// below stays, for MainWindow on iPad / Mac.
     func landscapeCoverFlowPageChrome() -> some View {
         modifier(LandscapeCoverFlowPageChrome())
+    }
+
+    /// Shared landscape bottom row for the portrait-layout branch
+    /// (empty / loading data); see `LandscapeBottomRowChrome`.
+    func landscapeBottomRowChrome(selected: LandscapeCoverFlowBottomRow.Item?,
+                                  isActive: Bool,
+                                  safeAreaInsets: EdgeInsets) -> some View {
+        modifier(LandscapeBottomRowChrome(selected: selected,
+                                          isActive: isActive,
+                                          safeAreaInsets: safeAreaInsets))
     }
 }
 

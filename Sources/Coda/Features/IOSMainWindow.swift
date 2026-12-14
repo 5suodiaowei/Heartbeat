@@ -870,20 +870,33 @@ public struct IOSMainWindow: View {
             .environment(\.openLogin, { showLogin = true })
             .environment(\.openDestination, openDestination)
             .environment(\.switchTab, switchTab)
+            // Published so retained pages in hidden stacks re-check
+            // chrome ownership on tab switches (opacity-only switch
+            // fires no appear/layout there). See SelectedTabKey.
+            .environment(\.selectedTab, selectedTab)
             .modifier(PlaybackLifecycle())
             .task(priority: .utility) {
-                // 开屏头两秒什么都不抢：主界面延迟挂载、下载
-                // 恢复/账号 bootstrap 全部推迟。以前只晚 0.9 秒，
-                // bootstrap 正好落在开屏头一秒里，主页构建又
-                // 在开屏底下同时跑，就是那一下卡。用户在开屏
-                // 停留超过 2 秒的，这时挂载+后台活一起补上；
-                // 提前点「音乐」的由下面 splashDismissed 的
-                // task 立即挂载并启动。
+                // 开屏期间后台活错峰，不许挤在同一刻：2 秒只
+                // 挂载主界面（主页构建+数据加载），再隔 1.5 秒
+                // 才跑下载恢复/账号 bootstrap/更新检查。以前
+                // 挂载和 bootstrap 同一刻启动，bootstrap 的
+                // profile/资料库刷新又触发主页重排，视频里
+                // 开屏出现后约 2 秒、2.3 秒、2.8 秒各冻一帧，
+                // 就是这几路活叠在一起。提前点「音乐」的由
+                // 下面 splashDismissed 的 task 立即挂载并
+                // 启动，卡顿落在 0.35 秒淡出之下，不挪到
+                // 进入后的主页上。
                 if !shellMounted {
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
                     shellMounted = true
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
                 }
                 await startBackgroundWork()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .openMainInterface)) { _ in
+                if !splashDismissed {
+                    withAnimation(.easeOut(duration: 0.35)) { splashDismissed = true }
+                }
             }
             .task(id: splashDismissed) {
                 guard splashDismissed else { return }
@@ -901,7 +914,8 @@ public struct IOSMainWindow: View {
                     .environmentObject(account)
                     .environmentObject(toasts)
             }
-            .modifier(FirstLaunchOnboarding())
+            // 首装引导等开屏点「音乐」进主页后再弹，不压开屏。
+            .modifier(FirstLaunchOnboarding(isEnabled: splashDismissed))
             .overlay {
                 if !splashDismissed {
                     SplashCoverWallView {

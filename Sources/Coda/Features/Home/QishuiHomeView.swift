@@ -16,6 +16,21 @@ struct QishuiHomeView: View {
     private let layout = PhonePageLayout()
 
     var body: some View {
+        GeometryReader { geometry in
+            content
+                // Phone landscape: the shell hides its chrome and
+                // this home (unlike StandardHomeView) never drew
+                // the shared bottom row, leaving no tab bar or
+                // mini-player in landscape.
+                .landscapeBottomRowChrome(
+                    selected: .home,
+                    isActive: layout.isEnabled && geometry.size.width >= 600
+                        && geometry.size.height <= geometry.size.width,
+                    safeAreaInsets: geometry.safeAreaInsets)
+        }
+    }
+
+    private var content: some View {
         ScenePreservingScrollView(scrollsToTopOnTabReselect: true) {
             LazyVStack(alignment: .leading, spacing: HomeLayout.sectionSpacing) {
                 listeningModes

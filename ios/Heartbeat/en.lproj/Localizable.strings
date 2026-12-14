@@ -1,0 +1,12 @@
+/* Intent titles / parameter names (en, development region), identity
+   mapping from the source strings in HeartbeatAppIntents.swift. */
+"继续播放" = "继续播放";
+"暂停播放" = "暂停播放";
+"下一首" = "下一首";
+"上一首" = "上一首";
+"播放每日推荐" = "播放每日推荐";
+"随机播放我喜欢的音乐" = "随机播放我喜欢的音乐";
+"顺序播放我喜欢的音乐" = "顺序播放我喜欢的音乐";
+"播放歌单" = "播放歌单";
+"歌单" = "歌单";
+"播放歌单 %@" = "播放歌单 %@";

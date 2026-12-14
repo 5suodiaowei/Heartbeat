@@ -48,6 +48,11 @@ struct DownloadedMusicView: View {
                 )
             } else {
                 portraitBody(displayed: displayed)
+                    .landscapeBottomRowChrome(
+                        selected: .downloaded,
+                        isActive: phoneLayout.isEnabled && geometry.size.width >= 600
+                            && geometry.size.height <= geometry.size.width,
+                        safeAreaInsets: geometry.safeAreaInsets)
             }
             #else
             portraitBody(displayed: displayed)

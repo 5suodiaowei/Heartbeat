@@ -147,7 +147,7 @@ struct PlaylistDetailView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            playlistBody(size: geometry.size)
+            playlistBody(geometry: geometry)
         }
         .confirmationDialog("删除歌单？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("删除歌单", role: .destructive) { ButtonHaptics.tap(); deletePlaylist() }
@@ -222,12 +222,20 @@ struct PlaylistDetailView: View {
     }
 
     @ViewBuilder
-    private func playlistBody(size: CGSize) -> some View {
+    private func playlistBody(geometry: GeometryProxy) -> some View {
         #if os(iOS)
-        if isLandscapeCoverFlow(size: size) {
-            landscapeCoverFlowPage(size: size)
+        if isLandscapeCoverFlow(size: geometry.size) {
+            landscapeCoverFlowPage(size: geometry.size)
         } else {
+            // Empty / loading / error in landscape: the 3D branch
+            // needs songs, so the portrait layout owes the shared
+            // bottom row itself (the shell chrome is hidden).
             portraitBody
+                .landscapeBottomRowChrome(
+                    selected: nil,
+                    isActive: phoneLayout.isEnabled && geometry.size.width >= 600
+                        && geometry.size.height <= geometry.size.width,
+                    safeAreaInsets: geometry.safeAreaInsets)
         }
         #else
         portraitBody

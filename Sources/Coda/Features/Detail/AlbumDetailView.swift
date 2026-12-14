@@ -56,7 +56,16 @@ struct AlbumDetailView: View {
                     // cover tap plays the album from that song (source
                     // .album, context .album — the portrait play-all's call).
                     landscapeFlow
-                } else { onlineContent }
+                } else {
+                    // Empty / loading / error in landscape: same
+                    // bottom-row debt as the playlist page.
+                    onlineContent
+                        .landscapeBottomRowChrome(
+                            selected: nil,
+                            isActive: phoneLayout.isEnabled && geometry.size.width >= 600
+                                && geometry.size.height <= geometry.size.width,
+                            safeAreaInsets: geometry.safeAreaInsets)
+                }
             }
         }
         .panelRefresh(key: "album:\(albumID):\(account.libraryRevision):\(MusicProviderContext.shared.authenticationKey ?? "guest")") { force in
