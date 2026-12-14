@@ -137,16 +137,22 @@ struct ExpandableBottomChrome: View {
         reduceMotion ? .easeOut(duration: 0.12)
                      : .spring(response: 0.30, dampingFraction: 0.95)
     }
-    /// Pill travel: the edge facing the direction of travel leads with a
-    /// quicker, bouncier spring; the trailing edge follows slower, which
-    /// is what stretches the capsule mid-flight.
-    private var pillLeadSpring: Animation {
+    /// Lens springs from the GlassTabs source (engine SPRINGS):
+    /// slide omega 14 / zeta 0.75, press omega 16 / zeta 0.6,
+    /// drag omega 40 / zeta 0.999. SwiftUI response = 2pi / omega.
+    /// Centre and size share one spring in the source, so both pill
+    /// edges use the same slide spring (no liquid stretch).
+    private var pillSlideSpring: Animation {
         reduceMotion ? .easeOut(duration: 0.15)
-                     : .spring(response: 0.32, dampingFraction: 0.74)
+                     : .spring(response: 0.449, dampingFraction: 0.75)
     }
-    private var pillTrailSpring: Animation {
+    private var pillPressSpring: Animation {
         reduceMotion ? .easeOut(duration: 0.15)
-                     : .spring(response: 0.50, dampingFraction: 0.82)
+                     : .spring(response: 0.393, dampingFraction: 0.6)
+    }
+    private var pillDragSpring: Animation {
+        reduceMotion ? .easeOut(duration: 0.15)
+                     : .spring(response: 0.157, dampingFraction: 0.999)
     }
 
     init(selection: Binding<IOSTab>,
@@ -541,7 +547,7 @@ struct ExpandableBottomChrome: View {
                                lensLayer: Bool) -> some View {
         let baseOpacity = 1 - fade(expansion, 0, 0.35)
         let lens = nativeGlass ? pillLens : 0
-        // The demo's morph, not a crossfade: the white resting pill
+        // The demo's morph, not a crossfade: the resting pill
         // gives way quickly as the lens opens, and the lens itself
         // is at full opacity almost immediately — animating a glass
         // view's opacity fades its refraction out with it, so the
@@ -566,16 +572,16 @@ struct ExpandableBottomChrome: View {
         guard nativeGlass, !reduceMotion else { return }
         pillLensToken += 1
         let token = pillLensToken
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.72)) {
+        withAnimation(pillPressSpring) {
             pillTravelLens = 1
         }
-        // Stay swollen for the whole travel (the pill's trailing
-        // edge spring is response 0.50) and only shrink back into
-        // the white pill as it arrives, like the demo's lens
+        // Stay swollen for the whole travel (the slide spring is
+        // response 0.449) and only shrink back into
+        // the resting pill as it arrives, like the demo's lens
         // settling on release.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
             guard pillLensToken == token else { return }
-            withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) {
+            withAnimation(pillPressSpring) {
                 pillTravelLens = 0
                 // A tap's press gesture can be cancelled by the
                 // button without ever delivering onEnded, leaving
@@ -607,11 +613,8 @@ struct ExpandableBottomChrome: View {
             return
         }
         if lensTravel { swellLens() }
-        let movingRight = index + 0.5 >= (pillLeading + pillTrailing) / 2
-        withAnimation(movingRight ? pillTrailSpring : pillLeadSpring) {
+        withAnimation(pillSlideSpring) {
             pillLeading = index
-        }
-        withAnimation(movingRight ? pillLeadSpring : pillTrailSpring) {
             pillTrailing = index + 1
         }
     }
@@ -641,9 +644,8 @@ struct ExpandableBottomChrome: View {
                 let cell = tabCellWidth(width: width)
                 let centre = min(max((value.location.x - horizontalInset) / cell,
                                      0.5), 2.5)
-                let movingRight = centre >= (pillDragCenter ?? centre)
                 if pillDragCenter == nil {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
+                    withAnimation(pillPressSpring) {
                         pillDragLift = 1
                     }
                 }
@@ -667,15 +669,10 @@ struct ExpandableBottomChrome: View {
                     pillTrailing = centre + 0.5
                     return
                 }
-                // Front edge quick, back edge trailing hard: the span
-                // stretches liquidly with finger speed and relaxes
-                // back to one cell when the finger pauses.
-                let lead = Animation.spring(response: 0.16, dampingFraction: 0.82)
-                let trail = Animation.spring(response: 0.46, dampingFraction: 0.74)
-                withAnimation(movingRight ? trail : lead) {
+                // Source drag spring (omega 40, zeta 0.999) on the
+                // whole lens: centre follows the finger, size fixed.
+                withAnimation(pillDragSpring) {
                     pillLeading = centre - 0.5
-                }
-                withAnimation(movingRight ? lead : trail) {
                     pillTrailing = centre + 0.5
                 }
             }
@@ -685,7 +682,7 @@ struct ExpandableBottomChrome: View {
                 pillDragCenter = nil
                 // Swallow the button tap this touch may still deliver.
                 suppressTapUntil = Date().addingTimeInterval(0.15)
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+                withAnimation(pillPressSpring) {
                     pillDragLift = 0
                 }
                 // Selection already switched live; just settle the
@@ -761,13 +758,13 @@ struct ExpandableBottomChrome: View {
                               expansion < 0.5, minimize < 0.5, !isExpanded,
                               pillPressLens == 0 else { return }
                         pillLensToken += 1
-                        withAnimation(.spring(response: 0.26, dampingFraction: 0.7)) {
+                        withAnimation(pillPressSpring) {
                             pillPressLens = 1
                         }
                     }
                     .onEnded { _ in
                         guard pillPressLens != 0 else { return }
-                        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+                        withAnimation(pillPressSpring) {
                             pillPressLens = 0
                             // Pressing mid-travel bumped the token
                             // and cancelled the travel settle; the
@@ -1158,51 +1155,43 @@ private struct SelectionPill: View, Animatable {
             // it sits outside the segments' GlassEffectContainer,
             // since glass in a container merges with the track
             // instead of refracting what's between them. Pressed /
-            // travelling / scrubbing it swells to ~1.5x the track
-            // height, poking out top and bottom; settling, it
-            // shrinks back to pill size and hands over to the white
-            // resting pill, so at rest nothing refracts the label.
-            let width = max(cellWidth * span - 8 + 28 * lens, 0)
-            let height = lerp(barHeight - 8, barHeight * 1.5, lens)
+            // Source swell (glass-lens TRAVEL_W / TRAVEL_H): width
+            // +12 %, height +35 % of the resting pill — the lens
+            // pokes only slightly past the track (54pt pill in a
+            // 62pt bar opens to ~73pt), never the old 1.5x bar.
+            // Settling, it shrinks back to pill size and hands over
+            // to the resting pill, so at rest nothing refracts.
+            let width = max((cellWidth * span - 8) * (1 + 0.12 * lens), 0)
+            let height = (barHeight - 8) * (1 + 0.35 * lens)
             Color.clear
                 .compatGlass(interactive: true, clear: true,
                              in: Capsule(style: .continuous))
-                .overlay {
-                    // Rim highlight: the bright top edge the demo's
-                    // lens reads by, over the glass's own specular.
-                    Capsule(style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [.white.opacity(0.55 * lens),
-                                         .white.opacity(0.10 * lens)],
-                                startPoint: .top, endPoint: .bottom),
-                            lineWidth: 1)
-                }
                 .frame(width: width, height: height)
-                .shadow(color: .black.opacity(0.18 * lens),
-                        radius: 12 * lens, y: 6 * lens)
+                // Source shadow 0.12, softness/offset scaled from
+                // its 80-unit option to this 54pt pill.
+                .shadow(color: .black.opacity(0.12 * lens),
+                        radius: 21 * lens, y: 13 * lens)
                 .position(x: centerX, y: centerY)
                 .opacity(opacity)
                 .allowsHitTesting(false)
         } else {
-            // Resting selection: the demo's white pill under the
-            // label. Stretched wide mid-flight it squeezes a little
-            // flatter, and the settle overshoot makes it briefly
-            // taller — the liquid deform of the system tab bar.
+            // Resting selection under the label: black in dark
+            // mode, grey in light mode (user's pick, not the
+            // source's bg-white / dark:bg-neutral-700); the
+            // selected label stays red on top of it.
             // Scroll-shrunk, it folds into the round button.
             let width = max(cellWidth * span - 8 + 10 * lift, 0)
             let heightScale = min(max(CGFloat(pow(Double(1 / span), 0.35)), 0.86), 1.08)
+            let pillWidth = lerp(width, barHeight - 8, minimize)
+            let pillHeight = lerp((barHeight - 8) * heightScale
+                                      * (1 + 0.22 * lift),
+                                  barHeight - 8, minimize)
             Capsule(style: .continuous)
-                .fill(Color.white.opacity(isDark ? 0.95 : 1))
-                .frame(width: lerp(width, barHeight - 8, minimize),
-                       height: lerp((barHeight - 8) * heightScale
-                                        * (1 + 0.22 * lift),
-                                    barHeight - 8, minimize))
-                .shadow(color: .black.opacity(isDark ? 0.25 : 0.10),
-                        radius: 6, y: 2)
-                .position(x: centerX, y: centerY)
-                .opacity(opacity)
-                .allowsHitTesting(false)
+                .fill(isDark ? Color.black : Color(white: 0.85))
+            .frame(width: pillWidth, height: pillHeight)
+            .position(x: centerX, y: centerY)
+            .opacity(opacity)
+            .allowsHitTesting(false)
         }
     }
 
