@@ -565,21 +565,24 @@ struct ExpandableBottomChrome: View {
                           : 1 - fade(lens, 0, 0.35)))
     }
 
-    /// Swells the travelling lens, then shrinks it away as the pill
-    /// settles. A newer travel/press bumps the token so a stale
-    /// settle cannot shrink the lens mid-flight.
-    private func swellLens() {
+    /// Schedules the travelling lens shrinking back into the resting
+    /// pill once the slide has arrived. A newer travel bumps the
+    /// token so a stale settle cannot shrink the lens mid-flight.
+    /// The swell itself is NOT animated here: `SelectionPill`'s
+    /// edges and lens share one animatable vector, so a separate
+    /// lens-only transaction replaces the whole vector animation
+    /// and snaps the edges to their target — that was the tap
+    /// teleport (press-release shrinking the lens killed the
+    /// slide). Swell and slide therefore ride one transaction in
+    /// `movePill`, and this settle fires only after the slide
+    /// spring (response 0.449, zeta 0.75) has overshot and
+    /// essentially settled, so its lens-only transaction has no
+    /// travel left to snap.
+    private func scheduleLensSettle() {
         guard nativeGlass, !reduceMotion else { return }
         pillLensToken += 1
         let token = pillLensToken
-        withAnimation(pillPressSpring) {
-            pillTravelLens = 1
-        }
-        // Stay swollen for the whole travel (the slide spring is
-        // response 0.449) and only shrink back into
-        // the resting pill as it arrives, like the demo's lens
-        // settling on release.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) {
             guard pillLensToken == token else { return }
             withAnimation(pillPressSpring) {
                 pillTravelLens = 0
@@ -612,8 +615,16 @@ struct ExpandableBottomChrome: View {
             }
             return
         }
-        if lensTravel { swellLens() }
+        // One transaction for swell + slide (see
+        // `scheduleLensSettle`): the lens opens as it travels,
+        // like the demo's press-then-slide, overshoots with the
+        // slide spring's bounce, then the scheduled settle
+        // shrinks it back into the resting pill.
+        if lensTravel { scheduleLensSettle() }
         withAnimation(pillSlideSpring) {
+            if lensTravel, nativeGlass, !reduceMotion {
+                pillTravelLens = 1
+            }
             pillLeading = index
             pillTrailing = index + 1
         }
@@ -756,22 +767,30 @@ struct ExpandableBottomChrome: View {
                     .onChanged { _ in
                         guard nativeGlass, !reduceMotion,
                               expansion < 0.5, minimize < 0.5, !isExpanded,
-                              pillPressLens == 0 else { return }
+                              pillPressLens == 0,
+                              // Mid-travel the lens is already up;
+                              // a press transaction here would snap
+                              // the sliding edges to target (shared
+                              // animatable vector, see
+                              // `scheduleLensSettle`).
+                              pillTravelLens == 0 else { return }
                         pillLensToken += 1
                         withAnimation(pillPressSpring) {
                             pillPressLens = 1
                         }
                     }
                     .onEnded { _ in
-                        guard pillPressLens != 0 else { return }
+                        // A tap's release lands right after the
+                        // button started the travel: shrinking the
+                        // lens here snapped the pill straight to
+                        // the target tab with no slide at all.
+                        // The travel's scheduled settle owns the
+                        // lens (and clears the press state) once
+                        // the slide arrives.
+                        guard pillPressLens != 0,
+                              pillTravelLens == 0 else { return }
                         withAnimation(pillPressSpring) {
                             pillPressLens = 0
-                            // Pressing mid-travel bumped the token
-                            // and cancelled the travel settle; the
-                            // release owns shrinking that lens too,
-                            // or it stays swollen over the settled
-                            // tab with the resting pill invisible.
-                            pillTravelLens = 0
                         }
                     }
             )
@@ -1164,8 +1183,22 @@ private struct SelectionPill: View, Animatable {
             let width = max((cellWidth * span - 8) * (1 + 0.12 * lens), 0)
             let height = (barHeight - 8) * (1 + 0.35 * lens)
             Color.clear
-                .compatGlass(interactive: true, clear: true,
+                .compatGlass(interactive: true,
+                             tint: Color.white.opacity(0.06), clear: true,
                              in: Capsule(style: .continuous))
+                .overlay {
+                    // Rim highlight so the travelling lens reads
+                    // as glass over the dark track even where its
+                    // refraction is subtle: bright top edge fading
+                    // to a faint bottom edge, gone at rest.
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [.white.opacity(0.45 * lens),
+                                         .white.opacity(0.08 * lens)],
+                                startPoint: .top, endPoint: .bottom),
+                            lineWidth: 1)
+                }
                 .frame(width: width, height: height)
                 // Source shadow 0.12, softness/offset scaled from
                 // its 80-unit option to this 54pt pill.
@@ -1175,19 +1208,42 @@ private struct SelectionPill: View, Animatable {
                 .opacity(opacity)
                 .allowsHitTesting(false)
         } else {
-            // Resting selection under the label, source colours:
-            // bg-white in light mode, dark:bg-neutral-700
-            // (#404040) in dark mode; the selected label stays
-            // red on top of it.
-            // Scroll-shrunk, it folds into the round button.
+            // Resting selection under the label: glass, not a
+            // solid block — regular glass (frosted, content
+            // behind still shows through, native edge highlight)
+            // with a grey tint to mark the selection: the
+            // source's neutral-700 direction in dark mode, light
+            // grey in light mode, both translucent so it never
+            // reads as a flat white/black slab. The selected
+            // label stays red on top of it. Scroll-shrunk, it
+            // folds into the round button.
             let width = max(cellWidth * span - 8 + 10 * lift, 0)
             let heightScale = min(max(CGFloat(pow(Double(1 / span), 0.35)), 0.86), 1.08)
             let pillWidth = lerp(width, barHeight - 8, minimize)
             let pillHeight = lerp((barHeight - 8) * heightScale
                                       * (1 + 0.22 * lift),
                                   barHeight - 8, minimize)
-            Capsule(style: .continuous)
-                .fill(isDark ? Color(red: 0x40 / 255, green: 0x40 / 255, blue: 0x40 / 255) : Color.white)
+            Color.clear
+                .compatGlass(tint: isDark
+                                 ? Color(red: 0x40 / 255, green: 0x40 / 255,
+                                         blue: 0x40 / 255).opacity(0.55)
+                                 : Color(white: 0.85).opacity(0.45),
+                             in: Capsule(style: .continuous))
+                .overlay {
+                    // Rim highlight, same language as the
+                    // travelling lens but quieter at rest:
+                    // bright top edge fading down, so the pill
+                    // reads as a glass rim over the track.
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [.white.opacity(isDark ? 0.35 : 0.6),
+                                         .white.opacity(isDark ? 0.08 : 0.15)],
+                                startPoint: .top, endPoint: .bottom),
+                            lineWidth: 1)
+                }
+                .shadow(color: .black.opacity(isDark ? 0.18 : 0.08),
+                        radius: 6, y: 2)
             .frame(width: pillWidth, height: pillHeight)
             .position(x: centerX, y: centerY)
             .opacity(opacity)
