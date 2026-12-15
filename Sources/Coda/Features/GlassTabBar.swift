@@ -187,7 +187,7 @@ struct LegacyTabSurface: ViewModifier {
 }
 
 /// Renders mini-player content inside either a system-owned tab accessory or
-/// the material-backed compatibility overlay used before iOS 26.
+/// the clear-glass compatibility overlay used before iOS 26.
 ///
 /// Do not add a background for `bottomAccessory` or `inlineAccessory`: the
 /// tab view owns their Liquid Glass surface and adding another material creates
@@ -204,6 +204,7 @@ struct IOSMiniPlayerBar: View {
     }
 
     @EnvironmentObject private var player: PlayerService
+    @Environment(\.colorScheme) private var colorScheme
     #if os(iOS)
     @Environment(\.imusicNowPlayingSource) private var nowPlayingSource
     #endif
@@ -217,9 +218,32 @@ struct IOSMiniPlayerBar: View {
     @ViewBuilder
     private var playerBarSurface: some View {
         if presentation.drawsBackground {
+            // Same recipe as the tab bar's resting glass piece:
+            // clear interactive glass applied directly to a
+            // background-only piece, with the artwork, labels and
+            // controls rendered crisp above it. The previous
+            // FloatingGlassSurface was regular frosted glass with
+            // clipShape and a black shadow after the glassEffect;
+            // that shadow became part of the backdrop the clear
+            // glass sampled, so the player read dark and flat
+            // beside the fully transparent tab bar and its edge
+            // refracted its own shadow instead of the page.
             content
+                // A soft opposite-scheme halo keeps the title and
+                // transport glyphs readable over bright covers now
+                // that the face is fully clear; it sits above the
+                // glass, so it cannot darken the sampled backdrop.
+                .shadow(color: colorScheme == .dark
+                            ? .black.opacity(0.35)
+                            : .white.opacity(0.45),
+                        radius: 5)
                 .blocksTouchPassThrough(in: Capsule())
-                .modifier(FloatingGlassSurface(shape: Capsule()))
+                .background {
+                    Color.clear
+                        .compatGlass(interactive: true, clear: true,
+                                     in: Capsule(style: .continuous))
+                        .allowsHitTesting(false)
+                }
         } else {
             content
         }
