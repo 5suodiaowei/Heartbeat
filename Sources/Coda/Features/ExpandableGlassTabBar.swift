@@ -64,8 +64,8 @@ struct ExpandableBottomChrome: View {
     /// and the travelling clear lens, driven by the source's
     /// analytic springs stepped per frame — no SwiftUI
     /// animation transactions. It renders as two faces split
-    /// by the labels (grey fill below at rest, clear glass
-    /// above while travelling, crossfaded by `press`; see
+    /// by the labels (tinted clear glass below at rest, clear
+    /// glass above while travelling, crossfaded by `press`; see
     /// `lensElement`) because native clear glass refracts
     /// whatever is under it even when fully settled.
     @StateObject private var lensModel: GlassLensModel
@@ -388,9 +388,11 @@ struct ExpandableBottomChrome: View {
             // at rest. A clear-glass element left above the labels
             // lenses them even at `press` 0 — on device the
             // selected icon stretched and its title smeared — so
-            // the resting pill is a plain translucent grey fill
-            // under the labels, and only the travelling face
-            // (below) is glass over them.
+            // the resting pill's glass sits under the labels,
+            // refracting the page content behind the bar at its
+            // edge (like the splash music button) while the
+            // labels render crisp over it. Only the travelling
+            // face (below) is glass over the labels.
             lensElement(width: width, centerY: centerY, aboveLabels: false)
 
             // Content layer: tabs, split circles and the account
@@ -530,14 +532,15 @@ struct ExpandableBottomChrome: View {
 
     /// The one selection element (source GlassLens), rendered
     /// as two faces of the same geometry split by the labels:
-    /// `aboveLabels` false is the resting face — no glass
-    /// layer at all (a second glass piece over the strip's
-    /// glass reads as a thick grey slab in dark mode), just
-    /// a hairline edge and a barely-there face under the
-    /// labels; the red label marks the selection.
-    /// At rest (`press` 0) the selected icon and title render
-    /// crisp and unrefracted over it, the way the source's
-    /// highlight sits behind its front label layer.
+    /// `aboveLabels` false is the resting face — clear liquid
+    /// glass under the labels, like the splash music button,
+    /// so text and covers behind the bar bend at the pill's
+    /// edge, with a light source-grey tint so the pill stays
+    /// visible over bright/white content without reading as
+    /// a thick slab. At rest (`press` 0) the selected icon
+    /// and title render crisp and unrefracted over it, the
+    /// way the source's highlight sits behind its front
+    /// label layer.
     /// `aboveLabels` true is the travelling face — untinted
     /// clear glass over the labels, bending and magnifying
     /// them while pressed/travelling/dragged. The faces
@@ -560,32 +563,24 @@ struct ExpandableBottomChrome: View {
                     .compatGlass(interactive: true, clear: true,
                                  in: Capsule(style: .continuous))
             } else {
-                // No glass layer at rest: a second glass piece
-                // stacked on the strip's glass reads as a thick
-                // grey slab in dark mode however faint its tint —
-                // clear glass still brings its own luminous face
-                // and bright rim. The resting pill is only a
-                // hairline glass edge over a barely-there face;
-                // the red label and the edge mark the selection,
-                // like the reference's flat highlight.
-                Capsule(style: .continuous)
-                    .fill(Color.white.opacity(
-                        colorScheme == .dark ? 0.04 : 0.02))
-                    .overlay {
-                        Capsule(style: .continuous)
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        .white.opacity(
-                                            colorScheme == .dark
-                                                ? 0.22 : 0.35),
-                                        .white.opacity(0.04),
-                                        .black.opacity(0.08),
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom),
-                                lineWidth: 0.75)
-                    }
+                // Resting face: clear interactive liquid glass
+                // under the labels — the splash music button's
+                // recipe — so the page behind the bar refracts
+                // at the pill's edge. A light source-grey
+                // (#404040) tint gives the face enough weight
+                // to read over white/bright content (the
+                // hairline-only pill vanished there) while
+                // staying translucent; no stroke ring, the
+                // glass rim is the edge. Shadow still fades in
+                // with `press` only, so the resting pill does
+                // not thicken at its lower edge.
+                Color.clear
+                    .compatGlass(
+                        interactive: true,
+                        tint: Color(white: 0.25).opacity(
+                            colorScheme == .dark ? 0.10 : 0.12),
+                        clear: true,
+                        in: Capsule(style: .continuous))
             }
         }
         // Shadow only while the glass is open: at rest it just

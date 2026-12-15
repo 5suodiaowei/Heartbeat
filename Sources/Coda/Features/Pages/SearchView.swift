@@ -488,6 +488,10 @@ struct SearchView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        #if os(iOS)
+        // 滚动结果列表收键盘（跟手拖下去），不用非点搜索框的叉。
+        .scrollDismissesKeyboard(.interactively)
+        #endif
     }
 
     @ViewBuilder
@@ -519,7 +523,14 @@ struct SearchView: View {
                 Text(LocalizedStringKey(tab.rawValue)).tag(tab)
             }
         }
-        .onChange(of: model.tab) { _ in ButtonHaptics.tap() }
+        .onChange(of: model.tab) { _ in
+            ButtonHaptics.tap()
+            #if os(iOS)
+            // 切搜索分类收键盘，看结果不用再点叉。
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                            to: nil, from: nil, for: nil)
+            #endif
+        }
         .pickerStyle(.segmented)
         .labelsHidden()
         .padding(.horizontal, Theme.Layout.contentInset)

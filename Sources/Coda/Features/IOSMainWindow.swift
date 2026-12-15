@@ -768,6 +768,12 @@ public struct IOSMainWindow: View {
     }
 
     @State private var selectedTab: IOSTab = .home
+    /// 键盘弹起时底栏（tab 栏 + 播放条）藏起来：自定义底栏是
+    /// ZStack 浮层，键盘安全区会把整个浮层顶到键盘上方，
+    /// 系统 tab 栏那种自动沉到键盘下的行为它没有，得自己听
+    /// 键盘通知藏。以前头像键盘隐藏那套随系统 tab 栏一起
+    /// 没了，换自定义底栏后没人接这个活。
+    @State private var keyboardVisible = false
 
     /// Whether the iPhone is in landscape, read by THIS shell from the
     /// window's own size — never reported up by a page. The shell's
@@ -860,6 +866,17 @@ public struct IOSMainWindow: View {
         .onChange(of: selectedTab) { _ in
             visitedTabs.insert(selectedTab)
             IMusicHaptics.lightImpact()
+            // 三个 tab 页常驻只切透明度，搜索框不会因为切页
+            // 自动失焦，键盘会跟到别的 tab 上；切 tab 主动收。
+            dismissKeyboard()
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIResponder.keyboardWillShowNotification)) { note in
+            setKeyboardVisible(true, note: note)
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIResponder.keyboardWillHideNotification)) { note in
+            setKeyboardVisible(false, note: note)
         }
         .onChange(of: homePath) { notePathDepth($0, slot: 0) }
         .onChange(of: searchPath) { notePathDepth($0, slot: 1) }
@@ -1155,9 +1172,24 @@ public struct IOSMainWindow: View {
                 // An overlay, so hiding it takes no layout from the page.
                 // Driven by the shell's own orientation reading, so
                 // rotating back to portrait restores it at once.
-                .opacity(isLandscapePhone ? 0 : 1)
-                .allowsHitTesting(!isLandscapePhone)
+                .opacity(isLandscapePhone || keyboardVisible ? 0 : 1)
+                .offset(y: keyboardVisible ? 24 : 0)
+                .allowsHitTesting(!isLandscapePhone && !keyboardVisible)
+                .accessibilityHidden(isLandscapePhone || keyboardVisible)
         }
+    }
+
+    private func setKeyboardVisible(_ visible: Bool, note: Notification) {
+        let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey]
+            as? TimeInterval ?? 0.25
+        withAnimation(.easeOut(duration: duration)) {
+            keyboardVisible = visible
+        }
+    }
+
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                        to: nil, from: nil, for: nil)
     }
 
     private func popToRoot(_ tab: IOSTab) {
