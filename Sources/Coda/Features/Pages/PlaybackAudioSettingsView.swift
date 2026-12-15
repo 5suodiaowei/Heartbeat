@@ -31,7 +31,7 @@ struct PlaybackAudioSettingsView: View {
                     // Preview the new strength on the spot (silent when off).
                     IMusicHaptics.lightImpact()
                 }
-                Text("播放按钮和封面滑动时的震动强度，关闭后完全不震。")
+                Text("按钮和封面滑动时的震动强度。播放条、播放页的上一首/下一首/播放暂停和收藏按钮不受此开关影响，始终震动。")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.secondary)
 

@@ -85,13 +85,13 @@ private struct DockedPlayerBar: View {
             favoriteButton
             PlayerTransportButton(icon: "backward.fill", label: "上一首", size: 24,
                                   width: 44, tint: .primary, height: 44,
-                                  disabled: player.isFMMode, action: player.previous)
+                                  disabled: player.isFMMode, haptics: true, action: player.previous)
             PlayerPlayPauseButton(isPlaying: player.isPlaying, isLoading: player.showsPlaybackLoading,
                                   size: 26, width: 44, tint: .primary, height: 44,
-                                  action: player.togglePlayPause)
+                                  haptics: true, action: player.togglePlayPause)
                 .accessibilityIdentifier("iPadPlayPauseButton")
             PlayerTransportButton(icon: "forward.fill", label: "下一首", size: 24,
-                                  width: 44, tint: .primary, height: 44, action: player.next)
+                                  width: 44, tint: .primary, height: 44, haptics: true, action: player.next)
             CurrentPlaybackDeviceButton(showsName: false, tint: .primary)
             #if os(macOS)
             VolumeControl(controlWidth: 44)
@@ -129,7 +129,7 @@ private struct DockedPlayerBar: View {
     }
 
     private var favoriteButton: some View {
-        PlayerFavoriteButton(trackID: player.currentTrack?.id, size: 22, side: 44)
+        PlayerFavoriteButton(trackID: player.currentTrack?.id, size: 22, side: 44, alwaysHaptic: true)
     }
 }
 
@@ -245,9 +245,13 @@ struct PlayerFavoriteButton: View {
     var size: CGFloat = 22
     var side: CGFloat = 44
     var tint: Color = .primary
+    /// Player page / player bar: tick even when 触感反馈 is off.
+    /// Song-row hearts follow the setting.
+    var alwaysHaptic = false
 
     var body: some View {
-        PlayerFavoriteButtonBody(trackID: trackID, size: size, side: side, tint: tint)
+        PlayerFavoriteButtonBody(trackID: trackID, size: size, side: side, tint: tint,
+                                 alwaysHaptic: alwaysHaptic)
             .id(trackID)
     }
 }
@@ -257,6 +261,7 @@ private struct PlayerFavoriteButtonBody: View {
     let size: CGFloat
     let side: CGFloat
     let tint: Color
+    let alwaysHaptic: Bool
     @EnvironmentObject private var account: AccountStore
     @State private var feedbackTrigger = 0
     @State private var isUpdating = false
@@ -264,7 +269,7 @@ private struct PlayerFavoriteButtonBody: View {
     var body: some View {
         let liked = trackID.map { account.isLiked($0) } ?? false
         Button {
-            ButtonHaptics.tap()
+            if alwaysHaptic { ButtonHaptics.alwaysTap() } else { ButtonHaptics.tap() }
             guard let trackID, !isUpdating else { return }
             let session = account.sessionRevision
             isUpdating = true
@@ -488,13 +493,14 @@ struct PlayerTransportControls: View {
                 Color.clear.frame(width: width / 5, height: height)
             }
             PlayerTransportButton(icon: "backward.fill", label: "上一首", size: 28 * glyphScale,
-                                  width: width / 5, height: height, disabled: player.isFMMode, action: player.previous)
+                                  width: width / 5, height: height, disabled: player.isFMMode,
+                                  haptics: true, action: player.previous)
             PlayerPlayPauseButton(isPlaying: player.isPlaying, isLoading: player.showsPlaybackLoading,
                                   size: 40 * glyphScale, width: width / 5, height: height,
-                                  action: player.togglePlayPause)
+                                  haptics: true, action: player.togglePlayPause)
                 .accessibilityIdentifier("iPadPlayPauseButton")
             PlayerTransportButton(icon: "forward.fill", label: "下一首", size: 28 * glyphScale,
-                                  width: width / 5, height: height, action: player.next)
+                                  width: width / 5, height: height, haptics: true, action: player.next)
             if showsEdgeButtons {
                 PlayerTransportButton(icon: player.repeatMode == .one ? "repeat.1" : "repeat",
                                       label: "循环模式", size: 17 * glyphScale, width: width / 5, height: height,
@@ -522,8 +528,8 @@ struct PlayerTransportButton: View {
     var height: CGFloat = 64
     var active = false
     var disabled = false
-    /// Mini-player transport buttons tap with the player page's light
-    /// impact haptic; other uses of this button stay silent.
+    /// Transport buttons (上一首/下一首) tick even when 触感反馈 is
+    /// off; other uses of this button follow the setting.
     var haptics = false
     let action: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -532,7 +538,7 @@ struct PlayerTransportButton: View {
         Button {
             ButtonHaptics.tap()
             #if os(iOS)
-            if haptics { IMusicHaptics.lightImpact() }
+            if haptics { IMusicHaptics.alwaysImpact() }
             #endif
             action()
         } label: {
@@ -571,7 +577,7 @@ struct PlayerPlayPauseButton: View {
         Button {
             ButtonHaptics.tap()
             #if os(iOS)
-            if haptics { IMusicHaptics.lightImpact() }
+            if haptics { IMusicHaptics.alwaysImpact() }
             #endif
             action()
         } label: {

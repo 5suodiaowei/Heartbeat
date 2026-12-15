@@ -178,7 +178,7 @@ enum HapticStrength: String, CaseIterable, Identifiable {
     /// the main actor) always see the current choice.
     static var current: HapticStrength {
         UserDefaults.standard.string(forKey: defaultsKey)
-            .flatMap(HapticStrength.init(rawValue:)) ?? .light
+            .flatMap(HapticStrength.init(rawValue:)) ?? .off
     }
 }
 
@@ -323,8 +323,10 @@ final class SettingsManager: ObservableObject {
         return splashCoverWallEnabled || firstInstall
     }
 
-    /// Strength of button / cover-flow haptics. Defaults to `.light`,
-    /// the feel the app has always had.
+    /// Strength of button / cover-flow haptics. Defaults to `.off` for
+    /// installs that never chose; a stored choice is kept as-is. The
+    /// player-bar / player-page transport and player-page favourite
+    /// buttons ignore this and always tick (see `IMusicHaptics`).
     @Published var hapticStrength: HapticStrength {
         didSet { UserDefaults.standard.set(hapticStrength.rawValue, forKey: Keys.hapticStrength) }
     }
@@ -613,7 +615,7 @@ final class SettingsManager: ObservableObject {
         shrinksPausedArtwork = defaults.object(forKey: Keys.shrinksPausedArtwork) as? Bool ?? true
         rippleCoverTransitionEnabled = defaults.object(forKey: Keys.rippleCoverTransition) as? Bool ?? false
         splashCoverWallEnabled = defaults.object(forKey: Keys.splashCoverWall) as? Bool ?? false
-        hapticStrength = defaults.string(forKey: Keys.hapticStrength).flatMap(HapticStrength.init(rawValue:)) ?? .light
+        hapticStrength = defaults.string(forKey: Keys.hapticStrength).flatMap(HapticStrength.init(rawValue:)) ?? .off
         playerScreenAwakeMode = defaults.string(forKey: Keys.playerScreenAwakeMode).flatMap(PlayerScreenAwakeMode.init(rawValue:)) ?? .lyrics
         volumeControlMode = defaults.string(forKey: Keys.volumeControlMode).flatMap(PlaybackVolumeControlMode.init(rawValue:)) ?? .system
         wifiAlwaysHighestAudioQuality = defaults.bool(forKey: Keys.highestQuality)

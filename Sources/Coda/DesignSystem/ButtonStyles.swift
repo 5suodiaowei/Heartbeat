@@ -11,6 +11,13 @@ enum ButtonHaptics {
         IMusicHaptics.lightImpact()
         #endif
     }
+
+    /// Player-page favourite: ticks even when 触感反馈 is off.
+    static func alwaysTap() {
+        #if os(iOS)
+        IMusicHaptics.alwaysImpact()
+        #endif
+    }
 }
 
 /// Zero-size Menu-content child whose `onAppear` fires when the menu is

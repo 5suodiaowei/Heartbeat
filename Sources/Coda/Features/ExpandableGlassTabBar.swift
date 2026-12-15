@@ -60,11 +60,14 @@ struct ExpandableBottomChrome: View {
     /// 1 = mini player visible, 0 = hidden while the menu is open.
     @State private var playerVisibility: CGFloat = 1
     /// The selection lens, ported from bilalgursen/liquid-glass
-    /// GlassLens: ONE element that is the resting pill and the
-    /// travelling clear lens (its grey tint is the lens colour,
-    /// fading to clear as `press` opens), driven by the source's
-    /// analytic springs stepped per frame — no dual-layer
-    /// crossfade, no SwiftUI animation transactions.
+    /// GlassLens: ONE logical element that is the resting pill
+    /// and the travelling clear lens, driven by the source's
+    /// analytic springs stepped per frame — no SwiftUI
+    /// animation transactions. It renders as two faces split
+    /// by the labels (grey fill below at rest, clear glass
+    /// above while travelling, crossfaded by `press`; see
+    /// `lensElement`) because native clear glass refracts
+    /// whatever is under it even when fully settled.
     @StateObject private var lensModel: GlassLensModel
     /// Bar width from the last layout, for selection-change syncs
     /// that happen outside the geometry reader.
@@ -379,16 +382,30 @@ struct ExpandableBottomChrome: View {
             .frame(width: size.width, height: size.height)
             .compatGlassContainer(spacing: 6)
 
+            // The selection element's resting face, BELOW the
+            // content: the source's highlight sits behind the
+            // labels and its front label layer is never refracted
+            // at rest. A clear-glass element left above the labels
+            // lenses them even at `press` 0 — on device the
+            // selected icon stretched and its title smeared — so
+            // the resting pill is a plain translucent grey fill
+            // under the labels, and only the travelling face
+            // (below) is glass over them.
+            lensElement(width: width, centerY: centerY, aboveLabels: false)
+
             // Content layer: tabs, split circles and the account
             // button, at exactly their previous coordinates.
             barContent(width: width, profileX: profileX,
                        profileWidth: profileWidth, centerY: centerY)
 
-            // The one selection element, above the content: at
-            // rest the translucent grey glass pill, pressed /
-            // travelling / dragged the same element swollen into
-            // clear glass refracting the labels under it.
-            lensElement(width: width, centerY: centerY)
+            // The same element's travelling face, above the
+            // content: pressed / travelling / dragged it is clear
+            // glass refracting the labels under it. The two faces
+            // share the model's geometry and crossfade by `press`
+            // (resting face 1-press, glass face press), so the
+            // morph is continuous and at rest no glass sits over
+            // the labels at all.
+            lensElement(width: width, centerY: centerY, aboveLabels: true)
         }
         .coordinateSpace(name: Self.barCoordinateSpace)
     }
@@ -508,43 +525,56 @@ struct ExpandableBottomChrome: View {
                 min(max(lensModel.pressValue, 0), 1), s)
     }
 
-    /// The one selection element (source GlassLens): clear glass
-    /// whose tint is the resting colour — the source grey
-    /// neutral-700 #404040, translucent in BOTH light and dark
-    /// mode, no white block — at rest (`press` 0, frosted in the
-    /// source), fading to untinted clear glass as `press` opens
-    /// it while travelling/pressed/dragged, so the labels under
-    /// it bend and magnify. Shadow follows the source:
+    /// The one selection element (source GlassLens), rendered
+    /// as two faces of the same geometry split by the labels:
+    /// `aboveLabels` false is the resting face — regular
+    /// liquid glass under the labels with only a faint grey
+    /// tint (same in light and dark, no white block, no
+    /// outline ring), just enough to tell which tab is
+    /// selected, like the system tab bar's selection capsule.
+    /// At rest (`press` 0) the selected icon and title render
+    /// crisp and unrefracted over it, the way the source's
+    /// highlight sits behind its front label layer.
+    /// `aboveLabels` true is the travelling face — untinted
+    /// clear glass over the labels, bending and magnifying
+    /// them while pressed/travelling/dragged. The faces
+    /// crossfade by `press` (resting 1-press, glass press):
+    /// the resting face fades out as the glass opens, exactly the
+    /// source's frost-to-clear morph, and no glass is over the
+    /// labels once settled. Shadow follows the source:
     /// 0.12 * lerp(0.55, 1, press), softness 34 * OPTICS *
     /// lerp(0.6, 1, press), offset 22 * OPTICS * lerp(0.5, 1,
     /// press), OPTICS 0.9, scaled by unit = pillHeight / 80.
-    private func lensElement(width: CGFloat, centerY: CGFloat) -> some View {
+    private func lensElement(width: CGFloat, centerY: CGFloat,
+                             aboveLabels: Bool) -> some View {
         let geo = lensGeometry(width: width)
         let pc = geo.press
         let unit = (barHeight - 8) / 80
-        return Color.clear
-            .compatGlass(interactive: true,
-                         tint: Color(red: 0.25, green: 0.25, blue: 0.25)
-                             .opacity(0.45 * (1 - pc)),
-                         clear: true,
-                         in: Capsule(style: .continuous))
-            .overlay {
-                Capsule(style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [.white.opacity(lerp(colorScheme == .dark ? 0.35 : 0.6, 0.45, pc)),
-                                     .white.opacity(lerp(colorScheme == .dark ? 0.08 : 0.15, 0.08, pc))],
-                            startPoint: .top, endPoint: .bottom),
-                        lineWidth: 1)
+        let faceOpacity = aboveLabels ? pc : 1 - pc
+        return Group {
+            if aboveLabels {
+                Color.clear
+                    .compatGlass(interactive: true, clear: true,
+                                 in: Capsule(style: .continuous))
+            } else {
+                Color.clear
+                    .compatGlass(interactive: false,
+                                 tint: Color(red: 0.25, green: 0.25,
+                                             blue: 0.25).opacity(0.14),
+                                 clear: false,
+                                 in: Capsule(style: .continuous))
             }
-            .shadow(color: .black.opacity(0.12 * lerp(0.55, 1, pc)),
-                    radius: 34 * 0.9 * lerp(0.6, 1, pc) * unit / 2,
-                    y: 22 * 0.9 * lerp(0.5, 1, pc) * unit)
-            .frame(width: max(geo.width, 0), height: max(geo.height, 0))
-            .position(x: geo.centerX, y: centerY)
-            .opacity((1 - fade(expansion, 0, 0.35)) * (geo.bud < 0.02 ? 0 : 1))
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        }
+        .shadow(color: .black.opacity(0.12 * lerp(0.55, 1, pc)),
+                radius: 34 * 0.9 * lerp(0.6, 1, pc) * unit / 2,
+                y: 22 * 0.9 * lerp(0.5, 1, pc) * unit)
+        .frame(width: max(geo.width, 0), height: max(geo.height, 0))
+        .position(x: geo.centerX, y: centerY)
+        .opacity(faceOpacity
+                 * (1 - fade(expansion, 0, 0.35))
+                 * (geo.bud < 0.02 ? 0 : 1))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     /// Press / drag / release, the source's pointer handling:
@@ -1330,8 +1360,10 @@ private final class GlassLensModel: NSObject, ObservableObject {
 /// label is always the unselected colour (pure black on
 /// light, pure white on dark) and a red copy is masked by
 /// the lens element's exact capsule, so the red edge travels
-/// with the glass. No self-scaling: magnification is the
-/// clear glass above refracting this label.
+/// with the glass. No self-scaling: magnification while
+/// travelling is the clear-glass face above refracting this
+/// label; at rest that face is fully faded out and the grey
+/// resting face sits below, so the label stays crisp.
 private struct TabLabel: View {
     var icon: String
     var title: LocalizedStringKey

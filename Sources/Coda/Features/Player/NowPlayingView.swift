@@ -1832,7 +1832,7 @@ private struct NowPlayingTrackInfoRow: View {
     }
 
     private func favoriteButton(for track: Track) -> some View {
-        PlayerFavoriteButton(trackID: track.id, size: 22, side: 44, tint: .white)
+        PlayerFavoriteButton(trackID: track.id, size: 22, side: 44, tint: .white, alwaysHaptic: true)
             .accessibilityIdentifier("immersiveFavoriteButton")
     }
 }

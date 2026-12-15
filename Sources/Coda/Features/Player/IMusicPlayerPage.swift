@@ -37,7 +37,9 @@ enum IMusicPressMotion {
 
 /// Haptics at the strength chosen in 设置 → 播放与音频 → 触感反馈.
 /// `.sensoryFeedback` is iOS 17+; Coda targets iOS 16, so the generators
-/// are used directly. `.off` silences every call site.
+/// are used directly. `.off` silences `lightImpact()` call sites; the
+/// transport (上一首/下一首/播放暂停) and player-page favourite buttons
+/// call `alwaysImpact()` instead and tick regardless of the setting.
 enum IMusicHaptics {
     /// Ticks closer together than this are one tap seen twice (the button
     /// itself plus the song/page/favourite it triggers), so only the
@@ -50,6 +52,18 @@ enum IMusicHaptics {
     static func lightImpact() {
         let strength = HapticStrength.current
         guard strength != .off else { return }
+        impact(strength)
+    }
+
+    /// Transport / player-page favourite tap: always ticks, even when
+    /// 触感反馈 is off (at light strength then; a chosen medium/heavy
+    /// strength still applies).
+    static func alwaysImpact() {
+        let strength = HapticStrength.current
+        impact(strength == .off ? .light : strength)
+    }
+
+    private static func impact(_ strength: HapticStrength) {
         let now = ProcessInfo.processInfo.systemUptime
         impactLock.lock()
         let coalesced = now - lastImpactAt < coalesceInterval
@@ -372,7 +386,7 @@ private struct IMusicLikeStarButton: View {
     var body: some View {
         let liked = account.likedTrackIDs.contains(trackID)
         Button {
-            ButtonHaptics.tap()
+            ButtonHaptics.alwaysTap()
             Task { await account.toggleLike(trackID: trackID) }
         } label: {
             Image(systemName: liked ? "star.fill" : "star")
@@ -1527,7 +1541,7 @@ struct IMusicPlayerPage: View {
             Button {
                 ButtonHaptics.tap()
                 skipBackTrigger += 1
-                IMusicHaptics.lightImpact()
+                IMusicHaptics.alwaysImpact()
                 if player.isFMMode { player.fmTrash() } else { player.previous() }
             } label: {
                 Image(systemName: player.isFMMode ? "hand.thumbsdown.fill" : "backward.fill")
@@ -1545,7 +1559,7 @@ struct IMusicPlayerPage: View {
             Button {
                 ButtonHaptics.tap()
                 skipForwardTrigger += 1
-                IMusicHaptics.lightImpact()
+                IMusicHaptics.alwaysImpact()
                 player.next()
             } label: {
                 Image(systemName: "forward.fill")
@@ -1567,7 +1581,7 @@ struct IMusicPlayerPage: View {
         Button {
             ButtonHaptics.tap()
             playPauseTrigger += 1
-            IMusicHaptics.lightImpact()
+            IMusicHaptics.alwaysImpact()
             // Hold full refresh for the cover scale spring: without it the
             // panel can sit at the low rate paced by the 30 Hz background
             // link when paused, and the 0.74 <-> 1 scale animates on a
