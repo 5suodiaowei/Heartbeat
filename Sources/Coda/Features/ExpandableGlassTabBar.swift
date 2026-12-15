@@ -533,11 +533,11 @@ struct ExpandableBottomChrome: View {
 
     /// The one selection element (source GlassLens), rendered
     /// as two faces of the same geometry split by the labels:
-    /// `aboveLabels` false is the resting face — clear
-    /// liquid glass under the labels with only a faint grey
-    /// tint (same in light and dark, no white block, no
-    /// outline ring), just enough to tell which tab is
-    /// selected, like the system tab bar's selection capsule.
+    /// `aboveLabels` false is the resting face — no glass
+    /// layer at all (a second glass piece over the strip's
+    /// glass reads as a thick grey slab in dark mode), just
+    /// a hairline edge and a barely-there face under the
+    /// labels; the red label marks the selection.
     /// At rest (`press` 0) the selected icon and title render
     /// crisp and unrefracted over it, the way the source's
     /// highlight sits behind its front label layer.
@@ -547,10 +547,10 @@ struct ExpandableBottomChrome: View {
     /// crossfade by `press` (resting 1-press, glass press):
     /// the resting face fades out as the glass opens, exactly the
     /// source's frost-to-clear morph, and no glass is over the
-    /// labels once settled. Shadow follows the source:
-    /// 0.12 * lerp(0.55, 1, press), softness 34 * OPTICS *
-    /// lerp(0.6, 1, press), offset 22 * OPTICS * lerp(0.5, 1,
-    /// press), OPTICS 0.9, scaled by unit = pillHeight / 80.
+    /// labels once settled. Shadow follows the source's
+    /// softness/offset (34/22 * OPTICS 0.9, unit =
+    /// pillHeight / 80) but fades in with `press` only — a
+    /// resting shadow thickened the pill's lower edge.
     private func lensElement(width: CGFloat, centerY: CGFloat,
                              aboveLabels: Bool) -> some View {
         let geo = lensGeometry(width: width)
@@ -563,20 +563,37 @@ struct ExpandableBottomChrome: View {
                     .compatGlass(interactive: true, clear: true,
                                  in: Capsule(style: .continuous))
             } else {
-                // Clear glass, not regular: a regular-glass pill
-                // stacked on the strip's regular glass double-frosts
-                // and greys the selected tab next to the player's
-                // single layer. Clear over clear stays bright, and
-                // the faint grey tint alone marks the selection.
-                Color.clear
-                    .compatGlass(interactive: false,
-                                 tint: Color(red: 0.25, green: 0.25,
-                                             blue: 0.25).opacity(0.02),
-                                 clear: true,
-                                 in: Capsule(style: .continuous))
+                // No glass layer at rest: a second glass piece
+                // stacked on the strip's glass reads as a thick
+                // grey slab in dark mode however faint its tint —
+                // clear glass still brings its own luminous face
+                // and bright rim. The resting pill is only a
+                // hairline glass edge over a barely-there face;
+                // the red label and the edge mark the selection,
+                // like the reference's flat highlight.
+                Capsule(style: .continuous)
+                    .fill(Color.white.opacity(
+                        colorScheme == .dark ? 0.04 : 0.02))
+                    .overlay {
+                        Capsule(style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [
+                                        .white.opacity(
+                                            colorScheme == .dark
+                                                ? 0.22 : 0.35),
+                                        .white.opacity(0.04),
+                                        .black.opacity(0.08),
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom),
+                                lineWidth: 0.75)
+                    }
             }
         }
-        .shadow(color: .black.opacity(0.12 * lerp(0.55, 1, pc)),
+        // Shadow only while the glass is open: at rest it just
+        // thickens the pill's lower edge.
+        .shadow(color: .black.opacity(0.12 * pc),
                 radius: 34 * 0.9 * lerp(0.6, 1, pc) * unit / 2,
                 y: 22 * 0.9 * lerp(0.5, 1, pc) * unit)
         .frame(width: max(geo.width, 0), height: max(geo.height, 0))
