@@ -27,20 +27,27 @@ import QuartzCore
 import SwiftUI
 import os
 
-/// Default parameters, taken verbatim from the original sample:
-/// RippleDefaults.standard (duration 2.0, amplitude 25, frequency 20,
-/// decay 3.5, speed 1200) and TransitionRevealTuning.standard
-/// (duration 0.45, feather 100).
-enum RippleCoverTransitionTuning {
+/// Parameters for one ripple transition. The defaults are taken
+/// verbatim from the original sample: RippleDefaults.standard
+/// (duration 2.0, amplitude 25, frequency 20, decay 3.5, speed 1200)
+/// and TransitionRevealTuning.standard (duration 0.45, feather 100).
+/// 水波纹 uses these fixed values; 水波纹2.0 overrides strength
+/// (amplitude), density (frequency), duration and softness
+/// (feather) from the settings sliders.
+struct RippleCoverTransitionTuning: Equatable {
     /// Full ripple length; the overlay is removed when this elapses.
-    static let rippleDuration: TimeInterval = 2.0
-    static let rippleAmplitude: Double = 25
-    static let rippleFrequency: Double = 20
-    static let rippleDecay: Double = 3.5
-    static let rippleSpeed: Double = 1200
-    /// The new cover is fully revealed (and committed) after this long.
-    static let revealDuration: TimeInterval = 0.45
-    static let revealFeather: CGFloat = 100
+    var rippleDuration: TimeInterval = 2.0
+    var rippleAmplitude: Double = 25
+    var rippleFrequency: Double = 20
+    var rippleDecay: Double = 3.5
+    var rippleSpeed: Double = 1200
+    /// The new cover is fully revealed (and committed) after this
+    /// long; never longer than the ripple itself.
+    var revealDuration: TimeInterval { min(0.45, rippleDuration) }
+    var revealFeather: CGFloat = 100
+
+    /// Fixed-parameter 水波纹.
+    static let standard = RippleCoverTransitionTuning()
 }
 
 /// One automatic song-change cover transition: from the cover currently
@@ -51,6 +58,7 @@ struct RippleCoverTransition {
     let toImage: PlatformImage
     let sourceKey: String?
     let toTrackID: Int
+    var tuning: RippleCoverTransitionTuning = .standard
 }
 
 #if os(iOS)
@@ -363,7 +371,7 @@ final class RippleCoverTransitionNativeView: MTKView, MTKViewDelegate {
             elapsed += min(max(now - lastDrawTime, 0), 0.1)
         }
         lastDrawTime = now
-        guard elapsed < RippleCoverTransitionTuning.rippleDuration else {
+        guard elapsed < (transition?.tuning.rippleDuration ?? RippleCoverTransitionTuning.standard.rippleDuration) else {
             isPaused = true
             return
         }
@@ -375,17 +383,18 @@ final class RippleCoverTransitionNativeView: MTKView, MTKViewDelegate {
         // Automatic song changes have no tap point: the origin is the
         // cover centre, and the ripple and the reveal start from it.
         let origin = CGPoint(x: size.width / 2, y: size.height / 2)
+        let tuning = transition?.tuning ?? .standard
         let uniforms = RippleCoverTransitionRenderer.Uniforms(
             size: SIMD2(Float(size.width), Float(size.height)),
             origin: SIMD2(Float(origin.x), Float(origin.y)),
             time: Float(elapsed),
-            amplitude: Float(RippleCoverTransitionRenderer.effectiveAmplitude(RippleCoverTransitionTuning.rippleAmplitude)),
-            frequency: Float(RippleCoverTransitionTuning.rippleFrequency),
-            decay: Float(RippleCoverTransitionTuning.rippleDecay),
-            speed: Float(RippleCoverTransitionTuning.rippleSpeed),
-            revealDuration: Float(RippleCoverTransitionTuning.revealDuration),
-            maxRadius: Float(RippleCoverTransitionRenderer.maxRadius(for: size, origin: origin, feather: RippleCoverTransitionTuning.revealFeather)),
-            feather: Float(RippleCoverTransitionTuning.revealFeather),
+            amplitude: Float(RippleCoverTransitionRenderer.effectiveAmplitude(tuning.rippleAmplitude)),
+            frequency: Float(tuning.rippleFrequency),
+            decay: Float(tuning.rippleDecay),
+            speed: Float(tuning.rippleSpeed),
+            revealDuration: Float(tuning.revealDuration),
+            maxRadius: Float(RippleCoverTransitionRenderer.maxRadius(for: size, origin: origin, feather: tuning.revealFeather)),
+            feather: Float(tuning.revealFeather),
             oldAspect: Float(fromTexture.width) / Float(max(fromTexture.height, 1)),
             newAspect: Float(toTexture.width) / Float(max(toTexture.height, 1)))
         renderer.render(drawable: drawable, pass: pass, from: fromTexture, to: toTexture, uniforms: uniforms)

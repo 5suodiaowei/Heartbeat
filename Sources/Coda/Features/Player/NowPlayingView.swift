@@ -107,14 +107,17 @@ struct NowPlayingView: View {
                 // two-column layout, which needs Coda's backdrop — without
                 // it the player renders over a transparent background and
                 // the page underneath (search results, tab bar) shows through.
-                let showsIMusicPage = usesPortraitLayout(size: geo.size) && usesIMusicPlayerPage
-                if !showsIMusicPage { backdrop }
+                let showsEraPage = usesPortraitLayout(size: geo.size) && settings.playerStyle == .era
+                let showsIMusicPage = !showsEraPage && usesPortraitLayout(size: geo.size) && usesIMusicPlayerPage
+                if !showsIMusicPage && !showsEraPage { backdrop }
                 #else
                 backdrop
                 #endif
 
                 #if os(iOS)
-                if showsIMusicPage {
+                if showsEraPage {
+                    EraPlayerPage()
+                } else if showsIMusicPage {
                     IMusicPlayerPage(onOpenDestination: openTrackDestination,
                                      onAddToPlaylist: togglePlaylistPanel,
                                      onShowComments: showCommentsForCurrentTrack)

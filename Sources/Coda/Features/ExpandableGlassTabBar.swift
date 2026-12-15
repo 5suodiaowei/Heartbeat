@@ -423,7 +423,13 @@ struct ExpandableBottomChrome: View {
             if nativeGlass {
                 Color.clear
                     .frame(width: width, height: barHeight)
-                    .modifier(FloatingGlassSurface(shape: Capsule(), interactive: true,
+                    // Same recipe as the mini player capsule
+                    // (FloatingGlassSurface defaults: regular glass,
+                    // non-interactive, no tint) so the bar and the
+                    // player read as one material; interactive glass
+                    // over the strip read greyer/foggier than the
+                    // player's single non-interactive piece.
+                    .modifier(FloatingGlassSurface(shape: Capsule(),
                                                    shadow: false))
                     .compatGlassID(id, in: glassNamespace)
             } else {
@@ -481,10 +487,10 @@ struct ExpandableBottomChrome: View {
     }
 
     private func glassPiece<S: Shape>(_ shape: S) -> some View {
-        // Legacy underlay only (see `bar`): interactive, like every
-        // segment in the source.
+        // Legacy underlay only (see `bar`): same non-interactive
+        // recipe as the mini player capsule.
         Color.clear
-            .modifier(FloatingGlassSurface(shape: shape, interactive: true))
+            .modifier(FloatingGlassSurface(shape: shape))
             .allowsHitTesting(false)
     }
 
@@ -527,7 +533,7 @@ struct ExpandableBottomChrome: View {
 
     /// The one selection element (source GlassLens), rendered
     /// as two faces of the same geometry split by the labels:
-    /// `aboveLabels` false is the resting face — regular
+    /// `aboveLabels` false is the resting face — clear
     /// liquid glass under the labels with only a faint grey
     /// tint (same in light and dark, no white block, no
     /// outline ring), just enough to tell which tab is
@@ -557,11 +563,16 @@ struct ExpandableBottomChrome: View {
                     .compatGlass(interactive: true, clear: true,
                                  in: Capsule(style: .continuous))
             } else {
+                // Clear glass, not regular: a regular-glass pill
+                // stacked on the strip's regular glass double-frosts
+                // and greys the selected tab next to the player's
+                // single layer. Clear over clear stays bright, and
+                // the faint grey tint alone marks the selection.
                 Color.clear
                     .compatGlass(interactive: false,
                                  tint: Color(red: 0.25, green: 0.25,
-                                             blue: 0.25).opacity(0.14),
-                                 clear: false,
+                                             blue: 0.25).opacity(0.06),
+                                 clear: true,
                                  in: Capsule(style: .continuous))
             }
         }

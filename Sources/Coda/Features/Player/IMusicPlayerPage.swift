@@ -57,25 +57,38 @@ enum IMusicHaptics {
 
     /// Transport / player-page favourite tap: always ticks, even when
     /// 触感反馈 is off (at light strength then; a chosen medium/heavy
-    /// strength still applies).
+    /// strength still applies). Never coalesced away: a fixed-feedback
+    /// button must tick on every tap, even one landing inside the
+    /// 150 ms window of a previous tick.
     static func alwaysImpact() {
         let strength = HapticStrength.current
-        impact(strength == .off ? .light : strength)
+        impact(strength == .off ? .light : strength, bypassCoalesce: true)
     }
 
-    private static func impact(_ strength: HapticStrength) {
+    /// Generators kept alive and prepared between ticks: a fresh,
+    /// unprepared generator's first impact can land late or not at
+    /// all, which read as the favourite star not ticking.
+    private static let lightGenerator = UIImpactFeedbackGenerator(style: .light)
+    private static let mediumGenerator = UIImpactFeedbackGenerator(style: .medium)
+    private static let heavyGenerator = UIImpactFeedbackGenerator(style: .heavy)
+
+    private static func impact(_ strength: HapticStrength, bypassCoalesce: Bool = false) {
         let now = ProcessInfo.processInfo.systemUptime
         impactLock.lock()
-        let coalesced = now - lastImpactAt < coalesceInterval
+        let coalesced = !bypassCoalesce && now - lastImpactAt < coalesceInterval
         if !coalesced { lastImpactAt = now }
         impactLock.unlock()
         guard !coalesced else { return }
+        let generator: UIImpactFeedbackGenerator
         switch strength {
         case .off: return
-        case .light: UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        case .medium: UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        case .heavy: UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+        case .light: generator = lightGenerator
+        case .medium: generator = mediumGenerator
+        case .heavy: generator = heavyGenerator
         }
+        generator.prepare()
+        generator.impactOccurred()
+        generator.prepare()
     }
 
     /// Kept warm between cover-flow ticks so each click lands on time.
@@ -546,8 +559,8 @@ struct IMusicPlayerPage: View {
         // Warm the ripple pipeline once, so the first song change after
         // the page appears doesn't pay the Metal compile time mid-transition.
         // Skipped while the ripple setting is off.
-        .task(id: settings.rippleCoverTransitionEnabled) {
-            guard settings.rippleCoverTransitionEnabled else { return }
+        .task(id: settings.coverTransitionStyle) {
+            guard settings.coverTransitionStyle != .normal else { return }
             _ = await RippleCoverTransitionRenderer.prepared()
         }
         // Ripple cover transition lifecycle (eujinco ripple semantics):
@@ -557,7 +570,7 @@ struct IMusicPlayerPage: View {
         // .task(id: model.transitionTrigger).
         .task(id: rippleTransition?.id) {
             guard let transition = rippleTransition else { return }
-            try? await Task.sleep(nanoseconds: UInt64(RippleCoverTransitionTuning.revealDuration * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(transition.tuning.revealDuration * 1_000_000_000))
             guard !Task.isCancelled, rippleTransition?.id == transition.id else { return }
             // The new song may already have moved on while the reveal
             // ran: only commit when this transition's target is still
@@ -569,7 +582,7 @@ struct IMusicPlayerPage: View {
             }
             // The ripple itself runs the full 2s; the overlay is removed
             // only then, so the wave never cuts off mid-frame.
-            let remaining = RippleCoverTransitionTuning.rippleDuration - RippleCoverTransitionTuning.revealDuration
+            let remaining = transition.tuning.rippleDuration - transition.tuning.revealDuration
             if remaining > 0 {
                 try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
                 guard !Task.isCancelled, rippleTransition?.id == transition.id else { return }
@@ -769,6 +782,19 @@ struct IMusicPlayerPage: View {
         }
     }
 
+    /// Ripple parameters for the chosen cover-transition style:
+    /// 水波纹 is the fixed original tuning; 水波纹2.0 reads the
+    /// settings sliders at transition start, so slider changes apply
+    /// from the next song change.
+    private var currentRippleTuning: RippleCoverTransitionTuning {
+        guard settings.coverTransitionStyle == .ripple2 else { return .standard }
+        return RippleCoverTransitionTuning(
+            rippleDuration: settings.ripple2Duration,
+            rippleAmplitude: settings.ripple2Strength,
+            rippleFrequency: settings.ripple2Density,
+            revealFeather: CGFloat(settings.ripple2Softness))
+    }
+
     /// Adopts a newly loaded cover. When the ripple setting is on, a
     /// previous cover is on screen and Metal is available, the new cover
     /// arrives through a ripple transition instead of the plain
@@ -782,7 +808,7 @@ struct IMusicPlayerPage: View {
     /// set — the pre-ripple crossfade. The background transition is
     /// separate and unaffected.
     private func adoptRippleArtwork(_ image: PlatformImage, sourceKey: String?, trackID: Int) async {
-        guard settings.rippleCoverTransitionEnabled else {
+        guard settings.coverTransitionStyle != .normal else {
             setArtwork(image)
             artworkSourceKey = sourceKey
             artworkTrackID = trackID
@@ -806,7 +832,8 @@ struct IMusicPlayerPage: View {
             return
         }
         rippleTransition = RippleCoverTransition(
-            fromImage: current, toImage: image, sourceKey: sourceKey, toTrackID: trackID)
+            fromImage: current, toImage: image, sourceKey: sourceKey, toTrackID: trackID,
+            tuning: currentRippleTuning)
     }
 
     /// MeloX's next-song cover pop, ported 1:1 in shape: when a song starts

@@ -195,6 +195,8 @@ final class SettingsManager: ObservableObject {
         static let cellularQuality = "settings.cellularAudioQuality"
         /// Player background style (flowing light / blurred artwork).
         static let playerBackgroundStyle = "settings.playerBackgroundStyle"
+        /// Whole-page player style (classic / era decades player).
+        static let playerStyle = "settings.playerStyle"
         /// Blur radius of the blurred-artwork background.
         static let playerBackgroundBlur = "settings.playerBackgroundBlur"
         /// Colour saturation of the blurred-artwork background, 0...2.0.
@@ -203,12 +205,24 @@ final class SettingsManager: ObservableObject {
         static let flowingLightSaturation = "settings.flowingLightSaturation"
         /// Whether the cover shrinks while the song is paused.
         static let shrinksPausedArtwork = "settings.shrinksPausedArtwork"
-        /// Whether song changes ripple the cover (off = plain crossfade).
+        /// Legacy on/off ripple toggle, read once to migrate into
+        /// `coverTransitionStyle` (on = 水波纹2.0, off = 正常).
         static let rippleCoverTransition = "settings.rippleCoverTransition"
+        /// Cover transition style (正常 / 水波纹 / 水波纹2.0).
+        static let coverTransitionStyle = "settings.coverTransitionStyle"
+        /// 水波纹2.0 sliders: strength (amplitude), density
+        /// (frequency), duration, softness (reveal feather).
+        static let ripple2Strength = "settings.ripple2Strength"
+        static let ripple2Density = "settings.ripple2Density"
+        static let ripple2Duration = "settings.ripple2Duration"
+        static let ripple2Softness = "settings.ripple2Softness"
         /// Whether cold launches show the splash cover wall. Off by
         /// default; a first-ever install still sees it once (see
         /// `splashShownOnce`).
         static let splashCoverWall = "settings.splashCoverWall"
+        /// Splash cover-wall layout (classic tilted wall / perspective
+        /// road-like wall), chosen under 设置 → 外观.
+        static let splashStyle = "settings.splashStyle"
         /// Set after the splash cover wall has been shown once, so the
         /// first-install showing does not repeat.
         static let splashShownOnce = "settings.splashShownOnce"
@@ -271,6 +285,12 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(cellularQuality.rawValue, forKey: Keys.cellularQuality) }
     }
 
+    /// Whole-page player style, from the player-appearance settings
+    /// page. Classic (the existing player) is the default.
+    @Published var playerStyle: PlayerStyle {
+        didSet { UserDefaults.standard.set(playerStyle.rawValue, forKey: Keys.playerStyle) }
+    }
+
     /// Player background style, from the player-appearance settings page.
     @Published var playerBackgroundStyle: PlayerBackgroundStyle {
         didSet { UserDefaults.standard.set(playerBackgroundStyle.rawValue, forKey: Keys.playerBackgroundStyle) }
@@ -296,16 +316,45 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(shrinksPausedArtwork, forKey: Keys.shrinksPausedArtwork) }
     }
 
-    /// Whether the cover ripples on song change. Off by default; off
-    /// restores the plain crossfade cover change (background transition
-    /// is unaffected either way).
-    @Published var rippleCoverTransitionEnabled: Bool {
-        didSet { UserDefaults.standard.set(rippleCoverTransitionEnabled, forKey: Keys.rippleCoverTransition) }
+    /// Cover transition style on song change: 正常 (plain crossfade),
+    /// 水波纹 (fixed-parameter ripple) or 水波纹2.0 (adjustable
+    /// ripple). Migrated from the old on/off toggle: on becomes
+    /// 水波纹2.0 (the current effect), off becomes 正常. The
+    /// background transition is unaffected either way.
+    @Published var coverTransitionStyle: CoverTransitionStyle {
+        didSet { UserDefaults.standard.set(coverTransitionStyle.rawValue, forKey: Keys.coverTransitionStyle) }
+    }
+
+    /// 水波纹2.0 strength (ripple amplitude), 0...60, default 25.
+    @Published var ripple2Strength: Double {
+        didSet { UserDefaults.standard.set(ripple2Strength, forKey: Keys.ripple2Strength) }
+    }
+
+    /// 水波纹2.0 density (ripple frequency), 5...40, default 20.
+    @Published var ripple2Density: Double {
+        didSet { UserDefaults.standard.set(ripple2Density, forKey: Keys.ripple2Density) }
+    }
+
+    /// 水波纹2.0 duration in seconds, 0.5...4.0, default 2.0.
+    @Published var ripple2Duration: Double {
+        didSet { UserDefaults.standard.set(ripple2Duration, forKey: Keys.ripple2Duration) }
+    }
+
+    /// 水波纹2.0 softness (reveal feather in points), 0...200,
+    /// default 100.
+    @Published var ripple2Softness: Double {
+        didSet { UserDefaults.standard.set(ripple2Softness, forKey: Keys.ripple2Softness) }
     }
 
     /// Whether cold launches show the splash cover wall. Off by default.
     @Published var splashCoverWallEnabled: Bool {
         didSet { UserDefaults.standard.set(splashCoverWallEnabled, forKey: Keys.splashCoverWall) }
+    }
+
+    /// Splash cover-wall layout. Perspective (the current wall) is
+    /// the default; classic restores the original tilted wall.
+    @Published var splashStyle: SplashStyle {
+        didSet { UserDefaults.standard.set(splashStyle.rawValue, forKey: Keys.splashStyle) }
     }
 
     /// The splash shows on a cold launch when the toggle is on, or once
@@ -606,6 +655,7 @@ final class SettingsManager: ObservableObject {
         let defaults = UserDefaults.standard
         audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init(rawValue:)) ?? .exhigh
         cellularQuality = defaults.string(forKey: Keys.cellularQuality).flatMap(AudioQuality.init(rawValue:)) ?? .exhigh
+        playerStyle = defaults.string(forKey: Keys.playerStyle).flatMap(PlayerStyle.init(rawValue:)) ?? .classic
         playerBackgroundStyle = defaults.string(forKey: Keys.playerBackgroundStyle).flatMap(PlayerBackgroundStyle.init(rawValue:)) ?? .blurredArtwork
         playerBackgroundBlur = defaults.object(forKey: Keys.playerBackgroundBlur) as? Double ?? 20
         let storedSaturation = defaults.object(forKey: Keys.playerBackgroundSaturation) as? Double ?? 1.0
@@ -613,8 +663,20 @@ final class SettingsManager: ObservableObject {
         let storedFlowingLightSaturation = defaults.object(forKey: Keys.flowingLightSaturation) as? Double ?? 1.0
         flowingLightSaturation = min(max(storedFlowingLightSaturation, 0), 2.0)
         shrinksPausedArtwork = defaults.object(forKey: Keys.shrinksPausedArtwork) as? Bool ?? true
-        rippleCoverTransitionEnabled = defaults.object(forKey: Keys.rippleCoverTransition) as? Bool ?? false
+        if let storedStyle = defaults.string(forKey: Keys.coverTransitionStyle)
+            .flatMap(CoverTransitionStyle.init(rawValue:)) {
+            coverTransitionStyle = storedStyle
+        } else {
+            // Migrate the old toggle: it was the current (2.0) ripple.
+            let legacyEnabled = defaults.object(forKey: Keys.rippleCoverTransition) as? Bool ?? false
+            coverTransitionStyle = legacyEnabled ? .ripple2 : .normal
+        }
+        ripple2Strength = min(max(defaults.object(forKey: Keys.ripple2Strength) as? Double ?? 25, 0), 60)
+        ripple2Density = min(max(defaults.object(forKey: Keys.ripple2Density) as? Double ?? 20, 5), 40)
+        ripple2Duration = min(max(defaults.object(forKey: Keys.ripple2Duration) as? Double ?? 2.0, 0.5), 4.0)
+        ripple2Softness = min(max(defaults.object(forKey: Keys.ripple2Softness) as? Double ?? 100, 0), 200)
         splashCoverWallEnabled = defaults.object(forKey: Keys.splashCoverWall) as? Bool ?? false
+        splashStyle = defaults.string(forKey: Keys.splashStyle).flatMap(SplashStyle.init(rawValue:)) ?? .perspective
         hapticStrength = defaults.string(forKey: Keys.hapticStrength).flatMap(HapticStrength.init(rawValue:)) ?? .off
         playerScreenAwakeMode = defaults.string(forKey: Keys.playerScreenAwakeMode).flatMap(PlayerScreenAwakeMode.init(rawValue:)) ?? .lyrics
         volumeControlMode = defaults.string(forKey: Keys.volumeControlMode).flatMap(PlaybackVolumeControlMode.init(rawValue:)) ?? .system

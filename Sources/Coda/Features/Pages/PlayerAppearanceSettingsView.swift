@@ -13,6 +13,22 @@ struct PlayerAppearanceSettingsView: View {
         Form {
             Section {
                 Picker(
+                    String(localized: "播放器样式"),
+                    selection: $settings.playerStyle
+                ) {
+                    ForEach(PlayerStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .onChange(of: settings.playerStyle) { _ in ButtonHaptics.tap() }
+            } header: {
+                Text("样式", comment: "Player appearance style section")
+            } footer: {
+                Text("年代穿越是黑胶、磁带、CD、iPod 随年份拨盘变形的播放页，竖屏生效。")
+            }
+
+            Section {
+                Picker(
                     String(localized: "背景样式"),
                     selection: $settings.playerBackgroundStyle
                 ) {
@@ -50,11 +66,46 @@ struct PlayerAppearanceSettingsView: View {
                 )
                 .onChange(of: settings.shrinksPausedArtwork) { _ in ButtonHaptics.tap() }
 
-                Toggle(
-                    String(localized: "封面水波纹过渡"),
-                    isOn: $settings.rippleCoverTransitionEnabled
-                )
-                .onChange(of: settings.rippleCoverTransitionEnabled) { _ in ButtonHaptics.tap() }
+                Picker(
+                    String(localized: "封面过渡样式"),
+                    selection: $settings.coverTransitionStyle
+                ) {
+                    ForEach(CoverTransitionStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .onChange(of: settings.coverTransitionStyle) { _ in ButtonHaptics.tap() }
+
+                if settings.coverTransitionStyle == .ripple2 {
+                    valueSlider(
+                        title: String(localized: "水波纹强度"),
+                        value: $settings.ripple2Strength,
+                        range: 0...60,
+                        step: 1,
+                        valueText: "\(Int(settings.ripple2Strength))"
+                    )
+                    valueSlider(
+                        title: String(localized: "水波纹密度"),
+                        value: $settings.ripple2Density,
+                        range: 5...40,
+                        step: 1,
+                        valueText: "\(Int(settings.ripple2Density))"
+                    )
+                    valueSlider(
+                        title: String(localized: "水波纹时长"),
+                        value: $settings.ripple2Duration,
+                        range: 0.5...4.0,
+                        step: 0.1,
+                        valueText: String(format: "%.1f秒", settings.ripple2Duration)
+                    )
+                    valueSlider(
+                        title: String(localized: "水波纹柔和度"),
+                        value: $settings.ripple2Softness,
+                        range: 0...200,
+                        step: 5,
+                        valueText: "\(Int(settings.ripple2Softness))"
+                    )
+                }
             } header: {
                 Text("背景与封面", comment: "Player appearance background section")
             } footer: {
