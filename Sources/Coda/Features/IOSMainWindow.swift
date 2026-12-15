@@ -795,17 +795,25 @@ public struct IOSMainWindow: View {
     /// 关着也看一次（见 SettingsManager.shouldShowSplashCoverWall）；
     /// 点「音乐」后淡出。@State 随进程存活，从后台切回不重播。
     @State private var splashDismissed: Bool
-    /// 主界面是否已挂载。开屏显示期间不挂、后台活也不跑：
-    /// 以前停留满 2 秒就在开屏底下挂主界面、3.5 秒跑
-    /// bootstrap，主页构建/数据加载/货架预取的每一下都
-    /// 砸在漂移动画上，视频里 2.0 秒三连冻帧、之后偶发
-    /// 冻帧就是这么来的。现在点「音乐」退出开屏时才挂载
-    /// 并启动后台活，挂载落在 0.35 秒淡出之下；开屏停留
-    /// 期间只有封面墙漂移在跑。
+    /// 主界面是否已挂载。开屏刚出现时不挂：以前停留满
+    /// 2 秒就在开屏底下挂主界面、3.5 秒跑 bootstrap，
+    /// 主页构建/数据加载/货架预取的每一下都砸在漂移动画
+    /// 上，视频里 2.0 秒三连冻帧、之后偶发冻帧就是这么
+    /// 来的。后来改成点「音乐」才挂，卡顿又挪到了进
+    /// 主页那一下。现在错峰预挂：等封面墙入场弹簧落定
+    /// （约 1.4 秒）后在开屏底下挂主界面，再隔一段启动
+    /// 后台活，构建和数据加载都落在开屏停留的空闲里，
+    /// 点「音乐」只剩 0.35 秒淡出。封面墙已是整排预合成
+    /// 贴图平移，不再逐帧重绘 36 张封面，底下挂载的
+    /// 开销砸不冻漂移；封面缓存刷新和氛围背景仍等进
+    /// 主页后才跑。
     @State private var shellMounted: Bool
     @State private var backgroundWorkStarted = false
-    /// 已访问过的 tab 才挂载：搜索/资料库冷启动就建好纯属
-    /// 白花主线程，第一次点过去时再建，之后常驻不销毁。
+    /// 已访问过的 tab 才挂载，之后常驻不销毁。冷启动只建
+    /// 主页，进主页后空闲时错峰预挂载搜索/资料库：
+    /// 以前第一次点过去才建页，导航栈+列表
+    /// 构建和透镜滑行抢同一帧，重进 App 第一次切换小胶囊
+    /// 卡一下，点多了就没——就是这个首次挂载。
     @State private var visitedTabs: Set<IOSTab> = [.home]
     @State private var homePath: [Destination] = []
     @State private var searchPath: [Destination] = []
@@ -900,10 +908,23 @@ public struct IOSMainWindow: View {
                     withAnimation(.easeOut(duration: 0.35)) { splashDismissed = true }
                 }
             }
+            // 开屏停留空闲时错峰预挂主界面：先等封面墙入场
+            // 弹簧落定再挂，挂完再隔一段启动后台活，两下
+            // 重活不叠在同一帧、也不砸入场动画。用户抢先点
+            // 「音乐」的，这个 task 随 splashDismissed 变化
+            // 被取消，下面退出开屏的 task 立刻挂载兜底。
+            .task(id: splashDismissed) {
+                guard !splashDismissed, !shellMounted else { return }
+                try? await Task.sleep(nanoseconds: 1_400_000_000)
+                guard !Task.isCancelled, !splashDismissed else { return }
+                shellMounted = true
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                guard !Task.isCancelled, !splashDismissed else { return }
+                await startBackgroundWork()
+            }
             // 开屏退出（点「音乐」/快捷指令拉起）或本来就没
-            // 开屏时才挂载主界面并启动后台活；开屏停留期间
-            // 不挂载、不 bootstrap、不刷新封面缓存，漂移
-            // 独占主线程和 GPU。
+            // 开屏时挂载主界面并启动后台活（预挂已跑过的
+            // 这里都是空转）；封面缓存刷新仍等进主页后。
             .task(id: splashDismissed) {
                 guard splashDismissed else { return }
                 shellMounted = true
@@ -911,6 +932,18 @@ public struct IOSMainWindow: View {
                     loggedIn: account.hasAuthCookie
                         || !MusicAccountManager.shared.accounts.isEmpty)
                 await startBackgroundWork()
+            }
+            // 进主页后空闲错峰预挂载搜索/资料库：两页各隔
+            // 一段再建，构建开销落在主页静止时，不砸在
+            // 第一次切换的透镜滑行上。用户抢先点过去的 tab
+            // 已在 visitedTabs 里，这里跳过即可。
+            .task(id: splashDismissed) {
+                guard splashDismissed else { return }
+                for tab in [IOSTab.search, .library] {
+                    try? await Task.sleep(nanoseconds: 900_000_000)
+                    guard !Task.isCancelled else { return }
+                    visitedTabs.insert(tab)
+                }
             }
             // 氛围背景封面加载也等进主页：开屏期间解码/取色
             // 同样会砸在漂移帧上。
@@ -960,7 +993,7 @@ public struct IOSMainWindow: View {
     }
 
     /// 下载恢复/账号 bootstrap/更新检查，只跑一次；时机由
-    /// 上面两个 task 控制（开屏停留满 2 秒或点「音乐」进主页）。
+    /// 上面 task 控制（开屏预挂后错峰启动，或点「音乐」进主页）。
     @MainActor
     private func startBackgroundWork() async {
         guard !backgroundWorkStarted else { return }
@@ -1282,7 +1315,7 @@ public struct IOSMainWindow: View {
         @ViewBuilder _ content: () -> Content
     ) -> some View {
         // 没访问过的 tab 不挂载（冷启动少建两个导航栈和页面）；
-        // 第一次选中时 visitedTabs 插入，之后常驻，状态不丢。
+        // 进主页后预挂载或第一次选中时插入，之后常驻，状态不丢。
         if visitedTabs.contains(tab) {
             content()
                 .opacity(selectedTab == tab ? 1 : 0)

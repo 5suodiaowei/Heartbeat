@@ -435,27 +435,33 @@ struct ExpandableBottomChrome: View {
             if nativeGlass {
                 Color.clear
                     .frame(width: width, height: barHeight)
-                    // Clear INTERACTIVE glass, no tint, with the
-                    // piece's own cast shadow — the selection
-                    // pill's recipe (and the splash music
-                    // button's). Interactive is the difference
-                    // that matters on device: the pill, clear +
-                    // interactive, bends text and covers at its
-                    // edge, while this segment as clear +
-                    // non-interactive read as a flat grey slab
-                    // with no edge refraction. Regular glass was
-                    // worse still (frosted face diffusing the
-                    // backdrop), and the old black shadow
-                    // underlay (removed above) gave the edges
-                    // black to refract. No tint here, unlike the
-                    // pill: the pill needs the grey weight to
-                    // stay visible over white, the whole bar
-                    // tinted just reads thick. Tabs, add-account
-                    // and profile segments share this piece, so
-                    // the avatar circle refracts the same way.
-                    .modifier(FloatingGlassSurface(shape: Capsule(),
-                                                   interactive: true,
-                                                   clear: true))
+                    // The selection pill's exact recipe (and the
+                    // splash music button's): clear interactive
+                    // glass applied DIRECTLY, nothing after it.
+                    // Routing this through FloatingGlassSurface
+                    // put clipShape and a black .shadow after the
+                    // glassEffect; the shadow layer sits behind
+                    // the clear glass and becomes part of the
+                    // backdrop it samples, so the face read flat
+                    // grey and its edge refracted its own shadow
+                    // instead of the page's text and covers —
+                    // flipping interactive on changed nothing on
+                    // device. The pill and music button refract
+                    // because neither clips nor shadows the
+                    // glass; the mini player gets away with
+                    // FloatingGlassSurface only because its
+                    // regular frosted face masks the shadow
+                    // behind it. No tint here, unlike the pill:
+                    // the pill needs the grey weight to stay
+                    // visible over white, the whole bar tinted
+                    // just reads thick. Tabs, add-account and
+                    // profile segments share this piece, so the
+                    // avatar circle refracts the same way. The
+                    // container and glass ID stay: they are what
+                    // merge the segments at rest and morph them
+                    // apart when split.
+                    .compatGlass(interactive: true, clear: true,
+                                 in: Capsule(style: .continuous))
                     .compatGlassID(id, in: glassNamespace)
             } else {
                 Color.clear.frame(width: width, height: barHeight)
