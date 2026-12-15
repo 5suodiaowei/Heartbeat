@@ -914,8 +914,7 @@ public struct IOSMainWindow: View {
                 if !splashDismissed {
                     SplashCoverWallView(
                         isLoggedIn: account.hasAuthCookie
-                            || !MusicAccountManager.shared.accounts.isEmpty,
-                        style: settings.splashStyle
+                            || !MusicAccountManager.shared.accounts.isEmpty
                     ) {
                         withAnimation(.easeOut(duration: 0.35)) { splashDismissed = true }
                     }

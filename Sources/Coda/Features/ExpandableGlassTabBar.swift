@@ -571,7 +571,7 @@ struct ExpandableBottomChrome: View {
                 Color.clear
                     .compatGlass(interactive: false,
                                  tint: Color(red: 0.25, green: 0.25,
-                                             blue: 0.25).opacity(0.06),
+                                             blue: 0.25).opacity(0.02),
                                  clear: true,
                                  in: Capsule(style: .continuous))
             }
@@ -718,6 +718,7 @@ struct ExpandableBottomChrome: View {
     private func profileButton(width: CGFloat, textShown: CGFloat) -> some View {
         let p = expansion
         return Button {
+            ButtonHaptics.alwaysTap()
             if isExpanded { collapse() } else { expand() }
         } label: {
             ZStack(alignment: .leading) {

@@ -13,22 +13,6 @@ struct PlayerAppearanceSettingsView: View {
         Form {
             Section {
                 Picker(
-                    String(localized: "播放器样式"),
-                    selection: $settings.playerStyle
-                ) {
-                    ForEach(PlayerStyle.allCases) { style in
-                        Text(style.title).tag(style)
-                    }
-                }
-                .onChange(of: settings.playerStyle) { _ in ButtonHaptics.tap() }
-            } header: {
-                Text("样式", comment: "Player appearance style section")
-            } footer: {
-                Text("年代穿越是黑胶、磁带、CD、iPod 随年份拨盘变形的播放页，竖屏生效。")
-            }
-
-            Section {
-                Picker(
                     String(localized: "背景样式"),
                     selection: $settings.playerBackgroundStyle
                 ) {

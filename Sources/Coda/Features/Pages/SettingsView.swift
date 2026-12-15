@@ -127,16 +127,6 @@ struct SettingsView: View {
                         Label("开屏封面墙", systemImage: "photo.on.rectangle.angled")
                     }
                     .onChange(of: settings.splashCoverWallEnabled) { _ in ButtonHaptics.tap() }
-                    Picker(selection: $settings.splashStyle) {
-                        ForEach(SplashStyle.allCases) { style in
-                            Text(style.title)
-                                .tag(style)
-                        }
-                    } label: {
-                        Label("开屏样式", systemImage: "photo.stack")
-                    }
-                    .simultaneousGesture(TapGesture().onEnded { ButtonHaptics.tap() })
-                    .onChange(of: settings.splashStyle) { _ in ButtonHaptics.tap() }
                     #endif
                 } header: {
                     #if os(iOS)

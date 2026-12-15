@@ -195,8 +195,6 @@ final class SettingsManager: ObservableObject {
         static let cellularQuality = "settings.cellularAudioQuality"
         /// Player background style (flowing light / blurred artwork).
         static let playerBackgroundStyle = "settings.playerBackgroundStyle"
-        /// Whole-page player style (classic / era decades player).
-        static let playerStyle = "settings.playerStyle"
         /// Blur radius of the blurred-artwork background.
         static let playerBackgroundBlur = "settings.playerBackgroundBlur"
         /// Colour saturation of the blurred-artwork background, 0...2.0.
@@ -220,9 +218,6 @@ final class SettingsManager: ObservableObject {
         /// default; a first-ever install still sees it once (see
         /// `splashShownOnce`).
         static let splashCoverWall = "settings.splashCoverWall"
-        /// Splash cover-wall layout (classic tilted wall / perspective
-        /// road-like wall), chosen under 设置 → 外观.
-        static let splashStyle = "settings.splashStyle"
         /// Set after the splash cover wall has been shown once, so the
         /// first-install showing does not repeat.
         static let splashShownOnce = "settings.splashShownOnce"
@@ -285,12 +280,6 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(cellularQuality.rawValue, forKey: Keys.cellularQuality) }
     }
 
-    /// Whole-page player style, from the player-appearance settings
-    /// page. Classic (the existing player) is the default.
-    @Published var playerStyle: PlayerStyle {
-        didSet { UserDefaults.standard.set(playerStyle.rawValue, forKey: Keys.playerStyle) }
-    }
-
     /// Player background style, from the player-appearance settings page.
     @Published var playerBackgroundStyle: PlayerBackgroundStyle {
         didSet { UserDefaults.standard.set(playerBackgroundStyle.rawValue, forKey: Keys.playerBackgroundStyle) }
@@ -349,12 +338,6 @@ final class SettingsManager: ObservableObject {
     /// Whether cold launches show the splash cover wall. Off by default.
     @Published var splashCoverWallEnabled: Bool {
         didSet { UserDefaults.standard.set(splashCoverWallEnabled, forKey: Keys.splashCoverWall) }
-    }
-
-    /// Splash cover-wall layout. Perspective (the current wall) is
-    /// the default; classic restores the original tilted wall.
-    @Published var splashStyle: SplashStyle {
-        didSet { UserDefaults.standard.set(splashStyle.rawValue, forKey: Keys.splashStyle) }
     }
 
     /// The splash shows on a cold launch when the toggle is on, or once
@@ -655,7 +638,6 @@ final class SettingsManager: ObservableObject {
         let defaults = UserDefaults.standard
         audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init(rawValue:)) ?? .exhigh
         cellularQuality = defaults.string(forKey: Keys.cellularQuality).flatMap(AudioQuality.init(rawValue:)) ?? .exhigh
-        playerStyle = defaults.string(forKey: Keys.playerStyle).flatMap(PlayerStyle.init(rawValue:)) ?? .classic
         playerBackgroundStyle = defaults.string(forKey: Keys.playerBackgroundStyle).flatMap(PlayerBackgroundStyle.init(rawValue:)) ?? .blurredArtwork
         playerBackgroundBlur = defaults.object(forKey: Keys.playerBackgroundBlur) as? Double ?? 20
         let storedSaturation = defaults.object(forKey: Keys.playerBackgroundSaturation) as? Double ?? 1.0
@@ -676,7 +658,6 @@ final class SettingsManager: ObservableObject {
         ripple2Duration = min(max(defaults.object(forKey: Keys.ripple2Duration) as? Double ?? 2.0, 0.5), 4.0)
         ripple2Softness = min(max(defaults.object(forKey: Keys.ripple2Softness) as? Double ?? 100, 0), 200)
         splashCoverWallEnabled = defaults.object(forKey: Keys.splashCoverWall) as? Bool ?? false
-        splashStyle = defaults.string(forKey: Keys.splashStyle).flatMap(SplashStyle.init(rawValue:)) ?? .perspective
         hapticStrength = defaults.string(forKey: Keys.hapticStrength).flatMap(HapticStrength.init(rawValue:)) ?? .off
         playerScreenAwakeMode = defaults.string(forKey: Keys.playerScreenAwakeMode).flatMap(PlayerScreenAwakeMode.init(rawValue:)) ?? .lyrics
         volumeControlMode = defaults.string(forKey: Keys.volumeControlMode).flatMap(PlaybackVolumeControlMode.init(rawValue:)) ?? .system
