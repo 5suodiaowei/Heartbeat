@@ -240,7 +240,7 @@ struct IOSMiniPlayerBar: View {
                 .blocksTouchPassThrough(in: Capsule())
                 .background {
                     Color.clear
-                        .compatGlass(interactive: true, clear: true,
+                        .compatGlass(interactive: false, clear: true,
                                      in: Capsule(style: .continuous))
                         .allowsHitTesting(false)
                 }
