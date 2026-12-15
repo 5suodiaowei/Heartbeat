@@ -809,10 +809,10 @@ public struct IOSMainWindow: View {
     /// 两次都把主页构建/数据加载砸在漂移动画上，封面墙
     /// 当场卡顿——整排预合成贴图也救不了，主线程和 GPU
     /// 被底下挂载抢走，漂移帧照样冻。点「音乐」退出
-    /// 开屏时才挂载，挂载落在 0.35 秒淡出之下；其余重活
-    /// （封面缓存刷新、bootstrap 等）等淡出完再错峰启动，
-    /// 不和挂载叠在同一帧。开屏停留期间只有封面墙漂移
-    /// 在跑。
+    /// 开屏时才挂载，且等 0.35 秒淡出走完再挂（挂载
+    /// 压在淡出帧里同样冻墙，见下面 task）；其余重活
+    /// （封面缓存刷新、bootstrap 等）再错峰启动，不和
+    /// 挂载叠在同一帧。开屏停留期间只有封面墙漂移在跑。
     @State private var shellMounted: Bool
     @State private var backgroundWorkStarted = false
     /// 已访问过的 tab 才挂载，之后常驻不销毁。冷启动只建
@@ -843,6 +843,7 @@ public struct IOSMainWindow: View {
         Group {
             if shellMounted {
                 presentationRoot
+                    .transition(.opacity)
             } else {
                 // 开屏底下只垫纯色背景（与开屏同色），主界面
                 // 延迟挂载，见 shellMounted。
@@ -918,12 +919,23 @@ public struct IOSMainWindow: View {
             // 开屏时才挂载主界面；开屏停留期间不挂载、
             // 不 bootstrap、不刷新封面缓存，漂移独占主线程
             // 和 GPU（预挂砸墙，两次都卡，见 shellMounted）。
-            // 进主页那一下的卡靠错峰卸：先只挂载（落在
-            // 0.35 秒淡出之下），等淡出完再刷封面缓存，
-            // 再隔一段启动后台活，三下重活分帧不叠。
+            // 挂载也不能落在淡出帧里：整壳构建（导航栈+
+            // 主页+玻璃底栏+播放条首渲染）是一下主线程重活，
+            // 压在 0.35 秒淡出上，封面墙淡出冻一帧、主页
+            // 露出来又卡一下，就是「开屏卡一下、进页面卡
+            // 一下」。等淡出走完（墙已全透明、只剩同色
+            // 背景）再挂载并淡入主页，挂载那帧的等待落在
+            // 纯色背景上，看着是加载不是卡顿；之后封面
+            // 缓存、后台活继续错峰，不和挂载叠同一帧。
             .task(id: splashDismissed) {
                 guard splashDismissed else { return }
-                shellMounted = true
+                if !shellMounted {
+                    try? await Task.sleep(nanoseconds: 380_000_000)
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        shellMounted = true
+                    }
+                }
                 try? await Task.sleep(nanoseconds: 450_000_000)
                 guard !Task.isCancelled else { return }
                 SplashCoverWallView.scheduleCoverRefresh(
@@ -936,12 +948,14 @@ public struct IOSMainWindow: View {
             // 进主页后空闲错峰预挂载搜索/资料库：等上面的
             // 封面刷新和后台活错峰跑完再开始，两页各隔一段
             // 再建，构建开销落在主页静止时，不砸在第一次
-            // 切换的透镜滑行上。用户抢先点过去的 tab 已在
-            // visitedTabs 里，这里跳过即可。
+            // 切换的透镜滑行上。间隔拉长到 4 秒：进主页头
+            // 两秒正是用户开始滑动的时候，1.4 秒建搜索页
+            // 正好砸在第一次滑动上。用户抢先点过去的 tab
+            // 已在 visitedTabs 里，这里跳过即可。
             .task(id: splashDismissed) {
                 guard splashDismissed else { return }
                 for tab in [IOSTab.search, .library] {
-                    try? await Task.sleep(nanoseconds: 1_400_000_000)
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
                     guard !Task.isCancelled else { return }
                     visitedTabs.insert(tab)
                 }

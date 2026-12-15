@@ -518,8 +518,14 @@ struct ExpandableBottomChrome: View {
     /// pill: the pill needs the grey weight to stay visible over
     /// white, the whole bar tinted just reads thick.
     private func glassPiece<S: Shape>(_ shape: S) -> some View {
+        // Non-interactive: refraction is clear glass's, press
+        // deformation is interactive's — and interactive makes
+        // this whole-bar surface re-sample its backdrop every
+        // scroll frame on top of the player bar's clear glass
+        // and the lens faces. The lens still deforms under the
+        // finger; the bar itself never needed to.
         Color.clear
-            .compatGlass(interactive: true, clear: true, in: shape)
+            .compatGlass(interactive: false, clear: true, in: shape)
             .allowsHitTesting(false)
     }
 
@@ -1652,13 +1658,18 @@ private struct ScrollShrinkObserver: UIViewRepresentable {
         /// briefly per scroll view.
         private var onScreenCache: [ObjectIdentifier: (verdict: Bool, at: Date)] = [:]
         private var accumulated: CGFloat = 0
+        /// Last offset change seen; `scan` defers while a scroll
+        /// is moving so discovery never lands mid-fling.
+        private var lastOffsetChangeAt = Date.distantPast
 
         func attach(to view: UIView) {
             host = view
             // 0.4s full-window scans hitched scrolling; new scroll
-            // views only appear on navigation, 1.5s discovery is
-            // plenty and the pruned walk below is cheap.
-            timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            // views only appear on navigation, 3s discovery is
+            // plenty and the pruned walk below is cheap. The
+            // scan itself also skips while a scroll is moving
+            // (see `scan`), so it never lands mid-fling.
+            timer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
                 self?.scan()
             }
             scan()
@@ -1674,6 +1685,9 @@ private struct ScrollShrinkObserver: UIViewRepresentable {
 
         private func scan() {
             guard let window = host?.window else { return }
+            // Mid-scroll discovery is a periodic hitch; the next
+            // timer tick picks new scroll views up once still.
+            guard Date().timeIntervalSince(lastOffsetChangeAt) > 0.4 else { return }
             // Prune entries whose scroll view is gone (popped page,
             // rotation branch swap) so a reused ObjectIdentifier
             // cannot block observing the new scroll view.
@@ -1744,6 +1758,7 @@ private struct ScrollShrinkObserver: UIViewRepresentable {
             let current = offset(of: scrollView)
             let delta = current - (lastOffset[id] ?? current)
             lastOffset[id] = current
+            if delta != 0 { lastOffsetChangeAt = Date() }
             // Only the visible page drives the shrink. Retained
             // off-screen tabs, pages covered by a push, and sheets
             // still fire offset changes (layout, rotation, data
