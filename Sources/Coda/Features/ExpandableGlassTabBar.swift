@@ -9,13 +9,17 @@ import UIKit
 /// One progress value drives every frame, opacity, scale and the mid-morph
 /// blur, and the avatar is a single element throughout — no duplicate
 /// avatars or label ghosting mid-morph. No goo bubble, per the approved
-/// demo. Glass follows the source's structure: one
-/// `GlassEffectContainer` wrapping persistent segments (tab strip,
-/// split circles, account capsule), each segment an interactive glass
-/// piece behind its controls, merging into one bar at rest and
-/// detaching liquidly when split. Older systems keep the previous
-/// whole-bar legacy underlay in the same layout; the menu card uses
-/// `FloatingGlassSurface` either way.
+/// demo. Glass has two structures, swapped only at the split
+/// animation's endpoints where their geometry coincides exactly:
+/// at rest (and split-settled) independent clear interactive pieces
+/// applied directly — one whole-bar capsule, or two circles plus
+/// the account capsule — because on device segments merged in a
+/// `GlassEffectContainer` read as a flat grey slab, the container's
+/// merged rendering eating the edge refraction the un-merged pill
+/// and music button have; during the split/collapse animation
+/// only, the container's persistent segments, whose liquid neck
+/// merging/detaching is the split morph. See `glassMorphActive`.
+/// The menu card uses `FloatingGlassSurface` either way.
 ///
 /// Scrolling down shrinks the bar to the selected tab's round button and
 /// stretches the mini player into the row (the old iOS 26 system
@@ -38,9 +42,21 @@ struct ExpandableBottomChrome: View {
     @ObservedObject private var manager = MusicAccountManager.shared
     /// Identity space for the bar's glass segments inside their
     /// `GlassEffectContainer`, so each segment morphs liquidly
-    /// between its frames instead of crossfading underlays.
+    /// between its frames during the split animation.
     @Namespace private var glassNamespace
-
+    /// True only while the split/collapse animation runs: the
+    /// glass layer is then the container's merging segments
+    /// (liquid neck, flat face), swapped in/out at the
+    /// animation's endpoints — where segment geometry coincides
+    /// exactly with the resting pieces — so there is no jump
+    /// and never two glass layers at once. At rest and
+    /// split-settled the independent pieces carry the edge
+    /// refraction the merged container eats on device.
+    @State private var glassMorphActive = false
+    /// Invalidates a pending morph-end swap when the split is
+    /// reversed mid-animation; the morph layer then simply
+    /// stays up through the reversal.
+    @State private var glassMorphGeneration = 0
     /// 0 = full tab bar, 1 = split into circles + account capsule.
     @State private var expansion: CGFloat = 0
     /// 0 = menu closed, 1 = menu open.
@@ -190,6 +206,8 @@ struct ExpandableBottomChrome: View {
             if landscape {
                 isExpanded = false
                 menuClosing = false
+                glassMorphGeneration += 1
+                glassMorphActive = false
                 expansion = 0
                 menuProgress = 0
                 minimize = 0
@@ -293,59 +311,87 @@ struct ExpandableBottomChrome: View {
 
     // MARK: - Bar
 
-    /// True where native liquid glass exists. There the bar is built
-    /// the way the source builds it: one `GlassEffectContainer`
-    /// (spacing 6, the source's BAR_GLASS_SPACING) wrapping
-    /// persistent segments, each an interactive glass piece behind
-    /// its controls (content renders above the glass, never inside
-    /// it — glass over the icons lenses them). At
-    /// rest the tab-strip segment and the avatar segment touch and
-    /// merge into one seamless bar; splitting shrinks the strip to
-    /// the 均衡器 circle while the 添加账户 circle grows out and
-    /// the account capsule detaches, the container's liquid neck
-    /// joining pieces that pass within spacing of each other.
-    /// Scroll-shrinking folds the strip into the round tab button
-    /// the same way. Only the glass layer changed: every frame,
-    /// position, spring and fade is the previous bar's. The
-    /// container wraps the same full-size coordinate space the
-    /// pieces were always positioned in (explicit frame, so the
-    /// container cannot collapse their layout — the failure that
-    /// scattered the first container attempt). Below iOS 26 the
-    /// previous whole-bar legacy underlay renders instead, in the
-    /// identical layout.
-    private var nativeGlass: Bool {
-        #if compiler(>=6.2) && os(iOS)
-        if #available(iOS 26.0, *) { return true }
-        #endif
-        return false
-    }
-
+    /// The bar's glass, in two structures swapped at the split
+    /// animation's endpoints (see `glassMorphActive`): resting /
+    /// split-settled independent pieces for edge refraction,
+    /// container segments during the animation for the liquid
+    /// neck. Content renders above the glass, never inside it —
+    /// glass over the icons lenses them.
     private func bar(width: CGFloat, in size: CGSize) -> some View {
         let p = expansion
         let m = minimize
         let centerY = barCenterY(in: size)
         let profileX = horizontalInset + lerp(width - barHeight, (barHeight + barGap) * 2, p)
         let profileWidth = lerp(barHeight, width - (barHeight + barGap) * 2, p)
-        // Tab-strip segment: the tabs' span at rest, one circle when
-        // split or scroll-shrunk. Its right edge touches the avatar
-        // segment at rest, so the container merges them into the
-        // whole bar.
+        // Tab-strip segment: the tabs' span at rest, one circle
+        // when split. Its right edge touches the avatar segment
+        // at rest, so the container merges them into the whole
+        // bar — the same outline as the resting single capsule,
+        // which is what makes the endpoint swap jump-free.
         let stripWidth = lerp(width - barHeight, barHeight, max(p, m))
         return ZStack {
-            // Native glass gets no shadow underlay under the
-            // segments: a blurred black capsule directly behind
-            // the glass becomes part of the backdrop the glass
-            // samples, so its edges refract that black layer
-            // instead of the page's text and covers — the bar
-            // read flat where the mini player (whose shadow is
-            // cast by the glass itself) bends the content behind
-            // its edge. Each segment casts its own shadow
-            // instead, like the player capsule.
-            if !nativeGlass {
-                // Legacy whole-bar glass: one seamless capsule at
-                // rest (and the scroll-shrunk circle), crossfading
-                // with the split pieces under the mid-morph blur.
-                glassPiece(Capsule())
+            // Glass layer only, no content inside it — a clear
+            // interactive piece over the icons acts as a lens and
+            // magnified the selected tab vertically on device.
+            // Icons, labels and the avatar render in the content
+            // layer below, above every glass piece.
+            if glassMorphActive {
+                // Split/collapse animation only: persistent
+                // segments in one container (spacing 6, the
+                // source's BAR_GLASS_SPACING), merging into one
+                // bar at rest and detaching liquidly when split —
+                // the strip shrinks to the 均衡器 circle while
+                // the 添加账户 circle grows out and the account
+                // capsule detaches, the container's liquid neck
+                // joining pieces within spacing of each other.
+                // The merged face reads flat (no edge refraction)
+                // on device, which is why this layer exists only
+                // while the morph is moving. The container wraps
+                // the same full-size coordinate space the pieces
+                // are positioned in (explicit frame, so it cannot
+                // collapse their layout).
+                ZStack {
+                    glassSegment("tabs", width: stripWidth)
+                        .position(x: horizontalInset + stripWidth / 2, y: centerY)
+                    glassSegment("addAccount", width: barHeight)
+                        .scaleEffect(lerp(0.01, 1, fade(p, 0, 0.5)))
+                        .opacity(fade(p, 0, 0.3))
+                        .position(x: horizontalInset + barHeight + barGap + barHeight / 2,
+                                  y: centerY)
+                    // Scroll-shrunk, the avatar segment must be
+                    // gone — the player stretches into its slot.
+                    // Opacity alone did not remove it on device
+                    // (the container kept rendering the piece
+                    // over the player's next-track button), so
+                    // scale it away like the add-account circle
+                    // scales in. (Expand also zeroes `minimize`,
+                    // so this only bites a morph reversed into
+                    // a shrink.)
+                    glassSegment("profile", width: profileWidth)
+                        .scaleEffect(max(1 - m, 0.01))
+                        .opacity(1 - m)
+                        .position(x: profileX + profileWidth / 2, y: centerY)
+                }
+                .frame(width: size.width, height: size.height)
+                .compatGlassContainer(spacing: 6)
+            } else {
+                // Resting / split-settled: ONE whole-bar capsule
+                // at rest (avatar included, no separate avatar
+                // circle), independent split pieces when split,
+                // every piece clear interactive glass applied
+                // directly (see `glassPiece`) — a single
+                // un-merged piece refracts the page's text/covers
+                // at its edge exactly like the selection pill and
+                // the splash music button, which the container's
+                // merged rendering ate on device even with
+                // interactive on and no clip/shadow after the
+                // glass. Scroll-shrinking folds the whole capsule
+                // into the round tab button by width, same piece
+                // throughout. The crossfades below only ever sit
+                // at their endpoints (this layer is swapped out
+                // for the whole animation), so no two glass
+                // pieces ever show through each other.
+                glassPiece(Capsule(style: .continuous))
                     .frame(width: lerp(width, barHeight, m), height: barHeight)
                     .position(x: horizontalInset + lerp(width, barHeight, m) / 2, y: centerY)
                     .opacity(1 - fade(p, 0.05, 0.45))
@@ -355,42 +401,14 @@ struct ExpandableBottomChrome: View {
                     .opacity(fade(p, 0.05, 0.45))
                 glassPiece(Circle())
                     .frame(width: barHeight, height: barHeight)
-                    .position(x: horizontalInset + barHeight + barGap + barHeight / 2, y: centerY)
+                    .position(x: horizontalInset + barHeight + barGap + barHeight / 2,
+                              y: centerY)
                     .opacity(fade(p, 0.05, 0.45))
-                glassPiece(Capsule())
+                glassPiece(Capsule(style: .continuous))
                     .frame(width: profileWidth, height: barHeight)
                     .position(x: profileX + profileWidth / 2, y: centerY)
                     .opacity(fade(p, 0.05, 0.45))
             }
-
-            // Glass layer only: the three segment pieces in one
-            // container, in the bar's own full-size coordinate
-            // space. No content lives inside the glass — a clear
-            // interactive piece over the icons acts as a lens and
-            // magnified the selected tab vertically on device.
-            // Icons, labels and the avatar render in the content
-            // layer below, above every glass piece.
-            ZStack {
-                glassSegment("tabs", width: stripWidth)
-                    .position(x: horizontalInset + stripWidth / 2, y: centerY)
-                glassSegment("addAccount", width: barHeight)
-                    .scaleEffect(nativeGlass ? lerp(0.01, 1, fade(p, 0, 0.5)) : 1)
-                    .opacity(nativeGlass ? fade(p, 0, 0.3) : 0)
-                    .position(x: horizontalInset + barHeight + barGap + barHeight / 2,
-                              y: centerY)
-                // Scroll-shrunk, the avatar segment must be gone —
-                // the player stretches into its slot. Opacity alone
-                // did not remove it on device (the container kept
-                // rendering the piece over the player's next-track
-                // button), so scale it away like the add-account
-                // circle scales in.
-                glassSegment("profile", width: profileWidth)
-                    .scaleEffect(max(1 - m, 0.01))
-                    .opacity(1 - m)
-                    .position(x: profileX + profileWidth / 2, y: centerY)
-            }
-            .frame(width: size.width, height: size.height)
-            .compatGlassContainer(spacing: 6)
 
             // The selection element's resting face, BELOW the
             // content: the source's highlight sits behind the
@@ -423,51 +441,6 @@ struct ExpandableBottomChrome: View {
     }
 
     private static let barCoordinateSpace = "expandableTabBar"
-
-    /// One segment's glass piece: background only, no content
-    /// inside it. Interactive, so presses on exposed glass deform
-    /// and refract it; the controls render above it in
-    /// `barContent`, outside the glass layer, at their original
-    /// size. Legacy systems get no segment glass (the whole-bar
-    /// underlay above carries them, unchanged).
-    private func glassSegment(_ id: String, width: CGFloat) -> some View {
-        Group {
-            if nativeGlass {
-                Color.clear
-                    .frame(width: width, height: barHeight)
-                    // The selection pill's exact recipe (and the
-                    // splash music button's): clear interactive
-                    // glass applied DIRECTLY, nothing after it.
-                    // Routing this through FloatingGlassSurface
-                    // put clipShape and a black .shadow after the
-                    // glassEffect; the shadow layer sits behind
-                    // the clear glass and becomes part of the
-                    // backdrop it samples, so the face read flat
-                    // grey and its edge refracted its own shadow
-                    // instead of the page's text and covers —
-                    // flipping interactive on changed nothing on
-                    // device. The pill and music button refract
-                    // because neither clips nor shadows the
-                    // glass; the mini player gets away with
-                    // FloatingGlassSurface only because its
-                    // regular frosted face masks the shadow
-                    // behind it. No tint here, unlike the pill:
-                    // the pill needs the grey weight to stay
-                    // visible over white, the whole bar tinted
-                    // just reads thick. Tabs, add-account and
-                    // profile segments share this piece, so the
-                    // avatar circle refracts the same way. The
-                    // container and glass ID stay: they are what
-                    // merge the segments at rest and morph them
-                    // apart when split.
-                    .compatGlass(interactive: true, clear: true,
-                                 in: Capsule(style: .continuous))
-                    .compatGlassID(id, in: glassNamespace)
-            } else {
-                Color.clear.frame(width: width, height: barHeight)
-            }
-        }
-    }
 
     /// Every control in the bar, rendered above the glass layer.
     /// Coordinates are the bar's own, identical to the pre-container
@@ -506,14 +479,34 @@ struct ExpandableBottomChrome: View {
         }
     }
 
+    /// One bar glass piece: background only, no content inside
+    /// it. The selection pill's exact recipe — clear interactive
+    /// glass applied DIRECTLY, nothing after it. Routing through
+    /// `FloatingGlassSurface` put clipShape and a black `.shadow`
+    /// after the glassEffect; that shadow sits behind the clear
+    /// glass and becomes part of the backdrop it samples, so the
+    /// face read flat grey and its edge refracted its own shadow
+    /// instead of the page's text and covers. No tint, unlike the
+    /// pill: the pill needs the grey weight to stay visible over
+    /// white, the whole bar tinted just reads thick.
     private func glassPiece<S: Shape>(_ shape: S) -> some View {
-        // Legacy underlay only (see `bar`): clear interactive
-        // glass like the native segments, so older systems keep
-        // the same refraction-forward read.
         Color.clear
-            .modifier(FloatingGlassSurface(shape: shape,
-                                           interactive: true,
-                                           clear: true))
+            .compatGlass(interactive: true, clear: true, in: shape)
+            .allowsHitTesting(false)
+    }
+
+    /// One morph segment's glass piece: same direct clear
+    /// interactive recipe as `glassPiece`, plus the stable
+    /// container identity the system morphs between frames.
+    /// Only rendered while `glassMorphActive`; below iOS 26 the
+    /// container/ID are no-ops and the pieces simply move with
+    /// their spring frames, still neck-free but jump-free.
+    private func glassSegment(_ id: String, width: CGFloat) -> some View {
+        Color.clear
+            .frame(width: width, height: barHeight)
+            .compatGlass(interactive: true, clear: true,
+                         in: Capsule(style: .continuous))
+            .compatGlassID(id, in: glassNamespace)
             .allowsHitTesting(false)
     }
 
@@ -1011,9 +1004,11 @@ struct ExpandableBottomChrome: View {
             .sorted { ($0.id == manager.currentID ? 0 : 1)
                     < ($1.id == manager.currentID ? 0 : 1) }
             .map(\.id)
-        withAnimation(barSpring) {
-            expansion = 1
-            minimize = 0
+        beginGlassMorph {
+            withAnimation(barSpring) {
+                expansion = 1
+                minimize = 0
+            }
         }
         withAnimation(menuOpenSpring.delay(reduceMotion ? 0 : 0.03)) {
             menuProgress = 1
@@ -1024,11 +1019,59 @@ struct ExpandableBottomChrome: View {
     }
 
     private func collapse() {
+        let wasExpanded = isExpanded
         isExpanded = false
         menuClosing = true
         withAnimation(menuCloseSpring) { menuProgress = 0 }
-        withAnimation(barSpring) { expansion = 0 }
+        if wasExpanded || glassMorphActive {
+            beginGlassMorph {
+                withAnimation(barSpring) { expansion = 0 }
+            }
+        } else {
+            withAnimation(barSpring) { expansion = 0 }
+        }
         showPlayer()
+    }
+
+    /// Runs a split/collapse `expansion` animation on the
+    /// container-morph glass layer, then swaps back to the
+    /// refracting independent pieces once it settles. The
+    /// morph layer goes up FIRST, at the current endpoint
+    /// where its geometry coincides exactly with the resting
+    /// pieces (merged segments = whole-bar outline at
+    /// `expansion` 0; strip/add-account/profile pieces = the
+    /// split pieces at 1), and the animation starts a runloop
+    /// later so the freshly inserted segments render at that
+    /// endpoint instead of snapping to the target. The swap
+    /// back is timed past the bar spring's settle (response
+    /// 0.37 / damping 0.65 is sub-pixel by ~0.6 s; no
+    /// animation-completion API at the iOS 16 target), again
+    /// at coincident geometry, so neither swap jumps and the
+    /// two glass structures never coexist — no double image.
+    /// Reversing mid-animation bumps the generation: the
+    /// pending swap is dropped and the morph layer rides
+    /// through the reversal to the other endpoint.
+    private func beginGlassMorph(_ animate: @escaping () -> Void) {
+        glassMorphGeneration += 1
+        let generation = glassMorphGeneration
+        let settle: TimeInterval = reduceMotion ? 0.25 : 0.7
+        let finish = {
+            DispatchQueue.main.asyncAfter(deadline: .now() + settle) {
+                guard generation == glassMorphGeneration else { return }
+                glassMorphActive = false
+            }
+        }
+        if glassMorphActive {
+            animate()
+            finish()
+        } else {
+            glassMorphActive = true
+            DispatchQueue.main.async {
+                guard generation == glassMorphGeneration else { return }
+                animate()
+                finish()
+            }
+        }
     }
 
     /// The player returns just behind the closing menu, so the two
