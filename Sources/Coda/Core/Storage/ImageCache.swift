@@ -159,7 +159,7 @@ actor ImageCache {
     }
 
     private func pumpPrefetchQueue() {
-        while activePrefetches < 4, !prefetchQueue.isEmpty {
+        while activePrefetches < 2, !prefetchQueue.isEmpty {
             let url = prefetchQueue.removeFirst()
             if cachedImage(for: url) != nil { continue }
             activePrefetches += 1

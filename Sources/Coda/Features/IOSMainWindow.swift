@@ -748,7 +748,15 @@ private struct CoverRotationBackdrop: UIViewControllerRepresentable {
 
 public struct IOSMainWindow: View {
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var player = PlayerService.shared
+    /// Not a StateObject: progress publishes every ~0.45s during
+    /// playback, and observing the whole player rebuilt this shell
+    /// (all three retained tabs + glass chrome) on every tick,
+    /// hitching scroll. Chrome reads the narrow state below.
+    private let player = PlayerService.shared
+    @ObservedObject private var playerChrome = PlayerChromeState.shared
+    private var showNowPlayingBinding: Binding<Bool> {
+        Binding(get: { player.showNowPlaying }, set: { player.showNowPlaying = $0 })
+    }
     @StateObject private var listenTogether = ListenTogetherStore(player: PlayerService.shared)
     @StateObject private var account = AccountStore.shared
     @StateObject private var settings = SettingsManager.shared
@@ -843,8 +851,8 @@ public struct IOSMainWindow: View {
             }
         }
             .environment(\.nowPlayingTransitionNamespace, nowPlayingTransition)
-            .modifier(OfflinePlaybackAlert(player: player, onDownloads: { openDestination(.downloaded) }, enabled: !player.showNowPlaying))
-            .modifier(MeteredDownloadAlert(enabled: !player.showNowPlaying))
+            .modifier(OfflinePlaybackAlert(player: player, onDownloads: { openDestination(.downloaded) }, enabled: !playerChrome.showNowPlaying))
+            .modifier(MeteredDownloadAlert(enabled: !playerChrome.showNowPlaying))
             // 注意顺序：这两个一起听 modifier 自己读 @EnvironmentObject，
             // 必须放在 .environmentObject(...) 里面（即写在它们前面），
             // 否则启动时找不到 AccountStore/ListenTogetherStore 直接闪退。
@@ -971,18 +979,18 @@ public struct IOSMainWindow: View {
             }
             .overlay(alignment: .top) {
                 VStack(spacing: 8) {
-                    if !player.showNowPlaying, let toast = toasts.current {
+                    if !playerChrome.showNowPlaying, let toast = toasts.current {
                         ToastView(toast: toast)
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
-                    if !player.hasCurrentTrack {
+                    if !playerChrome.hasCurrentTrack {
                         PlaybackHandoffBanner()
                     }
                 }
                 .padding(.top, 8)
             }
             .animation(.spring(duration: 0.3), value: toasts.current)
-            .animation(.spring(duration: 0.35), value: player.hasCurrentTrack)
+            .animation(.spring(duration: 0.35), value: playerChrome.hasCurrentTrack)
     }
 
     /// 下载恢复/账号 bootstrap/更新检查，只跑一次；时机由
@@ -1022,8 +1030,8 @@ public struct IOSMainWindow: View {
         appContent
             .environment(\.imusicNowPlayingSource, nowPlayingSource)
             .background(
-                IMusicNowPlayingCover(isPresented: $player.showNowPlaying, source: nowPlayingSource) {
-                    IMusicNowPlayingPresentation(isPresented: $player.showNowPlaying) {
+                IMusicNowPlayingCover(isPresented: showNowPlayingBinding, source: nowPlayingSource) {
+                    IMusicNowPlayingPresentation(isPresented: showNowPlayingBinding) {
                         NowPlayingView(onOpenDestination: openPlayerDestination, backgroundColorScheme: resolvedColorScheme)
                             .environmentObject(player)
                             .environmentObject(account)
@@ -1041,7 +1049,7 @@ public struct IOSMainWindow: View {
                 }
                 .frame(width: 0, height: 0)
             )
-            .onChange(of: player.showNowPlaying) { shown in
+            .onChange(of: playerChrome.showNowPlaying) { shown in
                 if !shown { finishPlayerDismissal() }
             }
     }
@@ -1049,7 +1057,7 @@ public struct IOSMainWindow: View {
     @available(iOS 18.0, *)
     private var zoomNowPlayingRoot: some View {
         appContent
-            .fullScreenCover(isPresented: $player.showNowPlaying, onDismiss: finishPlayerDismissal) {
+            .fullScreenCover(isPresented: showNowPlayingBinding, onDismiss: finishPlayerDismissal) {
                 systemNowPlayingPresentation
                     .navigationTransition(
                         .zoom(
@@ -1077,7 +1085,7 @@ public struct IOSMainWindow: View {
     private var coverNowPlayingRoot: some View {
         appContent
             .background(
-                OverFullScreenCover(isPresented: $player.showNowPlaying, onDismiss: finishPlayerDismissal) {
+                OverFullScreenCover(isPresented: showNowPlayingBinding, onDismiss: finishPlayerDismissal) {
                     systemNowPlayingPresentation
                         .transaction { transaction in
                             guard CoverRotation.isActive else { return }
@@ -1148,7 +1156,7 @@ public struct IOSMainWindow: View {
         showsDismissIndicator: Bool = true
     ) -> some View {
         IOSNowPlayingPresentation(
-            isPresented: $player.showNowPlaying,
+            isPresented: showNowPlayingBinding,
             showsDismissIndicator: showsDismissIndicator,
             deferDismissCompletion: { pendingPlayerDestination = $0 }
         ) {

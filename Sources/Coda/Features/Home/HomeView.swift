@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// Shared rhythm for the recommendation page, including its nested song sections.
@@ -234,8 +235,11 @@ private struct StandardHomeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var account: AccountStore
-    /// Observed so the "based on this song" list can follow track changes.
-    @ObservedObject private var player = PlayerService.shared
+    /// Not observed: progress publishes every ~0.45s during playback and
+    /// observing the whole player rebuilt this entire page mid-scroll.
+    /// The "based on this song" list follows via currentTrackID below.
+    private let player = PlayerService.shared
+    @State private var currentTrackID: Int?
     @Environment(\.openDestination) private var openDestination
     @StateObject private var model = HomeViewModel.shared
     @StateObject private var suggestions = HomeSongSuggestionsModel.shared
@@ -330,11 +334,12 @@ private struct StandardHomeView: View {
             })
         }
         #endif
+        .onReceive(player.$currentTrack.map { $0?.id }.removeDuplicates()) { currentTrackID = $0 }
         .task(id: suggestionReadiness) {
             // The liked library arrives after the profile when switching platforms.
             await refreshRecommendations()
         }
-        .task(id: player.currentTrack?.id) {
+        .task(id: currentTrackID) {
             // The "based on this song" list follows the playing track in real time:
             // the title switches the moment the track changes, the list follows
             // once the new fetch returns. The liked list keeps its own cache.
@@ -431,7 +436,7 @@ private struct StandardHomeView: View {
                       itemCount: recommendedPlaylists.count, resetKey: recommendedPlaylists.first?.id) { visibleCount in
                     ForEach(recommendedPlaylists.prefix(visibleCount)) { playlist in
                         NavigationLink(value: Destination.playlist(playlist.id)) {
-                            CoverCardBody(coverURL: playlist.coverURL?.resizedImageURL(1024),
+                            CoverCardBody(coverURL: playlist.coverURL?.resizedImageURL(640),
                                           title: playlist.name, subtitle: playlist.copywriter,
                                           playCount: playlist.playCount) {
                                 playPlaylist(playlist.id)
@@ -457,7 +462,7 @@ private struct StandardHomeView: View {
                       itemCount: model.radarPlaylists.count, resetKey: model.radarPlaylists.first?.id) { visibleCount in
                     ForEach(model.radarPlaylists.prefix(visibleCount)) { radar in
                         NavigationLink(value: Destination.radarPlaylist(radar.id)) {
-                            CoverCardBody(coverURL: radar.coverURL?.resizedImageURL(1024),
+                            CoverCardBody(coverURL: radar.coverURL?.resizedImageURL(640),
                                           title: radar.title, subtitle: radar.subtitle) {
                                 playPlaylist(radar.id)
                             }
@@ -589,7 +594,7 @@ private struct StandardHomeView: View {
                                 startAt: record.song, context: .recents)
                 } label: {
                     VStack(alignment: .leading, spacing: 6) {
-                        CachedAsyncImage(url: record.song.album.picUrl?.resizedImageURL(1024), animated: false)
+                        CachedAsyncImage(url: record.song.album.picUrl?.resizedImageURL(640), animated: false)
                             .frame(width: Theme.Layout.cardSize, height: Theme.Layout.cardSize)
                             .background(.quaternary.opacity(0.45))
                             .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous))
@@ -628,7 +633,7 @@ private struct StandardHomeView: View {
     private func toplistCard(_ toplist: ToplistItem) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .bottomLeading) {
-                CachedAsyncImage(url: toplist.coverImgUrl?.resizedImageURL(1024), animated: false)
+                CachedAsyncImage(url: toplist.coverImgUrl?.resizedImageURL(640), animated: false)
                     .frame(width: Theme.Layout.cardSize, height: Theme.Layout.cardSize)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous))
                 LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
@@ -651,7 +656,7 @@ private struct StandardHomeView: View {
     private func albumCard(_ album: AlbumSummary, size: CGFloat) -> some View {
         NavigationLink(value: Destination.album(album.id)) {
             CoverCardBody(
-                coverURL: album.picUrl?.resizedImageURL(1024),
+                coverURL: album.picUrl?.resizedImageURL(640),
                 title: album.name,
                 subtitle: album.artistName,
                 size: size,

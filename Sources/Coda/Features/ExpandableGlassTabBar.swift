@@ -35,7 +35,9 @@ struct ExpandableBottomChrome: View {
     let transitionNamespace: Namespace.ID
 
     @EnvironmentObject private var account: AccountStore
-    @EnvironmentObject private var player: PlayerService
+    /// Narrow chrome state, not the whole player: progress publishes
+    /// every ~0.45s and rebuilt the glass bar mid-scroll.
+    @ObservedObject private var playerChrome = PlayerChromeState.shared
     @Environment(\.openDestination) private var openDestination
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -185,7 +187,7 @@ struct ExpandableBottomChrome: View {
             }
         }
         .background {
-            ScrollShrinkObserver(enabled: !isExpanded && !isLandscape && !player.showNowPlaying) { shrink in
+            ScrollShrinkObserver(enabled: !isExpanded && !isLandscape && !playerChrome.showNowPlaying) { shrink in
                 setMinimized(shrink)
             }
             .frame(width: 0, height: 0)
@@ -1605,9 +1607,13 @@ private struct ScrollShrinkObserver: UIViewRepresentable {
 
         func attach(to view: UIView) {
             host = view
-            timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+            // 0.4s full-window scans hitched scrolling; new scroll
+            // views only appear on navigation, 1.5s discovery is
+            // plenty and the pruned walk below is cheap.
+            timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
                 self?.scan()
             }
+            scan()
         }
 
         func stop() {
@@ -1649,13 +1655,23 @@ private struct ScrollShrinkObserver: UIViewRepresentable {
 
         private func collect(in view: UIView, into found: inout [UIScrollView]) {
             for subview in view.subviews {
-                if let scrollView = subview as? UIScrollView,
-                   !(scrollView is UITextView),
-                   scrollView.bounds.height > 400,
-                   scrollView.contentSize.height > scrollView.bounds.height + 40,
-                   scrollView.contentSize.width <= scrollView.bounds.width + 40 {
-                    found.append(scrollView)
+                if let scrollView = subview as? UIScrollView, !(scrollView is UITextView) {
+                    if scrollView.bounds.height > 400,
+                       scrollView.contentSize.height > scrollView.bounds.height + 40,
+                       scrollView.contentSize.width <= scrollView.bounds.width + 40 {
+                        found.append(scrollView)
+                    }
+                    // Never walk a scroll view's content: retained tab
+                    // pages hold thousands of cell subviews, and
+                    // recursing through them on every scan was a
+                    // periodic main-thread hitch while scrolling.
+                    // Qualifying page scroll views sit in the
+                    // navigation hierarchy above their content.
+                    continue
                 }
+                // Page containers are near-full-height; small leaf
+                // subtrees cannot contain a >400pt scroll view.
+                guard subview.bounds.height > 400 else { continue }
                 collect(in: subview, into: &found)
             }
         }
