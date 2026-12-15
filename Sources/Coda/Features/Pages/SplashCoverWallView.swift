@@ -11,7 +11,7 @@
 // (response 0.3, damping 0.45)。原版海报是 Metal 逐像素程序绘制，
 // 这里换成真实歌曲封面（整排预合成贴图平移 + 现有 ImageCache），背景跟随
 // 设置里的主题模式（默认深色；跟随系统时才看系统外观，由
-// IOSMainWindow 给开屏单独挂 .preferredColorScheme），按钮改为霓虹呼吸黑白版。
+// IOSMainWindow 给开屏单独挂 .preferredColorScheme），按钮改为液态玻璃 GlassButton（见文末）。
 // 详见 ThirdPartyNotices/StringersLivingPosters.md。
 
 #if os(iOS)
@@ -84,7 +84,7 @@ struct SplashCoverWallView: View, Equatable {
                         .font(.system(size: 42, weight: .bold))
                         .foregroundStyle(foreground)
                         .shadow(color: background.opacity(0.55), radius: 12)
-                    SplashNeonButton(title: "音乐", colorScheme: colorScheme) {
+                    SplashGlassButton(title: "音乐", colorScheme: colorScheme) {
                         onEnter()
                     }
                     .padding(.top, 20)
@@ -725,77 +725,115 @@ private struct ClassicSplashCoverWall: View {
     ]
 }
 
-// MARK: - 霓虹呼吸按钮
+// MARK: - 液态玻璃按钮（GlassButton）
 
-/// 胶囊按钮，边框和光晕呼吸脉动（周期 2.6s）：
-/// 浅色模式黑光晕、深色模式白光晕。
-private struct SplashNeonButton: View {
+/// 开屏「音乐」按钮，照 bilalgursen/liquid-glass 的 GlassButton
+/// （glass-button.tsx / glass-layer.tsx / engine.ts，MIT）移植：
+/// clear 液态玻璃盖在封面墙上折弯身后封面；按下撑大到 1.08
+/// （PRESS_SCALE），弹簧 ω16/ζ0.6（SPRINGS.press，换算 response
+/// 2π/16≈0.39）；按住拖动走 PULL：手指探出按钮边缘的部分经
+/// 橡皮筋（resistance 0.55、上限 reach 3+0.04×长边、封顶 10）
+/// 拉着按钮跟随，沿拉力方向拉伸（stretch 0.5、封顶 0.12）、
+/// 横向按平方根变薄；松手弹簧 ω2π/0.5、ζ0.58 果冻弹回
+/// （PULL.release/releaseBounce）并进主页。网页版折射由
+/// WebGL 画，原生用系统 clear interactive 玻璃，折弯强度
+/// 由系统决定。触感恒震，不跟触感开关。详见
+/// ThirdPartyNotices/LiquidGlassButton.md。
+private struct SplashGlassButton: View {
     let title: String
     let colorScheme: ColorScheme
     var action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pressed = false
-    @State private var breathe = false
+    @State private var pull = CGSize.zero
+    @State private var fired = false
 
-    private var glow: Color { colorScheme == .dark ? .white : .black }
-    private var foreground: Color { colorScheme == .dark ? .white : Color(red: 0.08, green: 0.09, blue: 0.10) }
+    /// 按钮静止尺寸（与旧霓虹按钮一致）。
+    private static let size = CGSize(width: 96, height: 44)
+
+    private var foreground: Color {
+        colorScheme == .dark ? .white : Color(red: 0.08, green: 0.09, blue: 0.10)
+    }
+
+    /// PULL 拉伸：沿轴 stretch×|pull|/边长，封顶 0.12，
+    /// 横向除以另一轴拉伸的平方根变薄（engine stepPull 同式）。
+    private var stretch: CGSize {
+        guard !reduceMotion else { return CGSize(width: 1, height: 1) }
+        let kx = min(0.12, 0.5 * abs(pull.width) / Self.size.width)
+        let ky = min(0.12, 0.5 * abs(pull.height) / Self.size.height)
+        return CGSize(width: (1 + kx) / sqrt(1 + ky),
+                      height: (1 + ky) / sqrt(1 + kx))
+    }
+
+    /// 橡皮筋：sign×limit×(1−1/(|offset|×0.55/limit+1))。
+    private func rubberBand(_ offset: CGFloat, limit: CGFloat) -> CGFloat {
+        guard limit > 0 else { return 0 }
+        let sign: CGFloat = offset < 0 ? -1 : 1
+        return sign * limit * (1 - 1 / (abs(offset) * 0.55 / limit + 1))
+    }
+
+    /// PULL 跟随量：按钮长边 96>72 属大玻璃，手指探出边缘
+    /// 的部分才拉得动，上限 min(10, 3+0.04×96)=6.84。
+    private func pullOffset(_ translation: CGSize) -> CGSize {
+        let limit = min(10, 3 + 0.04 * Self.size.width)
+        let pastX = max(0, abs(translation.width) - Self.size.width / 2)
+            * (translation.width < 0 ? -1 : 1)
+        let pastY = max(0, abs(translation.height) - Self.size.height / 2)
+            * (translation.height < 0 ? -1 : 1)
+        return CGSize(width: rubberBand(pastX, limit: limit),
+                      height: rubberBand(pastY, limit: limit))
+    }
 
     var body: some View {
-        // 呼吸交给系统动画插值（周期 2.6s 往返）：以前
-        // TimelineView 30fps 每帧重建整个按钮，blur+双
-        // shadow 跟着每帧重算，和封面墙抢 GPU。动画只动
-        // 透明度，系统合成即可，主线程零参与。
-        Button {
-                // 触感走播放与音频里的档位设置（关=不震，大小按档位）。
-                IMusicHaptics.lightImpact()
-                action()
-            } label: {
-                Text(title)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(foreground)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 10)
-                    .frame(minWidth: 84, minHeight: 40)
-                    .background(
-                        ZStack {
-                            // Outer glow only: blurred rim sits behind the
-                            // solid fill, so it can only show outside.
-                            // blur 半径固定、只呼吸透明度：半径每帧
-                            // 变会让离屏模糊每帧重算，和封面墙抢
-                            // GPU；固定半径系统可缓存模糊结果。
-                            Capsule()
-                                .stroke(glow.opacity(breathe ? 0.70 : 0.35), lineWidth: 2)
-                                .blur(radius: 8)
-                            // Solid fill matching the background (demo:
-                            // clean interior, colour only around the edge).
-                            Capsule().fill(colorScheme == .dark ? Color.black : Color.white)
-                        }
-                    )
-                    .overlay(
-                        Capsule().strokeBorder(glow.opacity(breathe ? 1.0 : 0.65), lineWidth: 1.4)
-                    )
-                    .shadow(color: glow.opacity(breathe ? 0.80 : 0.45),
-                            radius: 15, y: 0)
-                    .shadow(color: glow.opacity(breathe ? 0.65 : 0.35),
-                            radius: 7, y: 0)
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .scaleEffect(pressed ? 0.94 : 1)
-            .simultaneousGesture(
+        Text(title)
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(foreground)
+            .shadow(color: (colorScheme == .dark ? Color.black : .white).opacity(0.45),
+                    radius: 6)
+            .frame(width: Self.size.width, height: Self.size.height)
+            .compatGlass(interactive: true, clear: true, in: Capsule())
+            .contentShape(Capsule())
+            .scaleEffect(x: (pressed && !reduceMotion ? 1.08 : 1) * stretch.width,
+                         y: (pressed && !reduceMotion ? 1.08 : 1) * stretch.height)
+            .offset(pull)
+            .gesture(
                 DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
+                    .onChanged { value in
                         if !pressed {
-                            withAnimation(.spring(response: 0.22, dampingFraction: 0.7)) { pressed = true }
+                            withAnimation(.spring(response: 0.39, dampingFraction: 0.6)) {
+                                pressed = true
+                            }
+                        }
+                        if !reduceMotion {
+                            // 跟随弹簧无回弹（PULL.follow 0.18+5e-4×长边）。
+                            withAnimation(.spring(response: 0.23, dampingFraction: 1)) {
+                                pull = pullOffset(value.translation)
+                            }
                         }
                     }
                     .onEnded { _ in
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.45)) { pressed = false }
+                        // 松手果冻弹回（release 0.5s、bounce 0.42）
+                        // 并进主页；只触发一次，连点不排队。
+                        withAnimation(.spring(response: 0.5, dampingFraction: 0.58)) {
+                            pressed = false
+                            pull = .zero
+                        }
+                        guard !fired else { return }
+                        fired = true
+                        IMusicHaptics.alwaysImpact()
+                        action()
                     }
             )
-            .animation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true),
-                       value: breathe)
-            .onAppear { breathe = true }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction {
+                guard !fired else { return }
+                fired = true
+                IMusicHaptics.alwaysImpact()
+                action()
+            }
     }
 }
 #endif

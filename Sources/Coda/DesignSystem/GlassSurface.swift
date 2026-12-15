@@ -282,6 +282,9 @@ struct FloatingGlassSurface<S: Shape>: ViewModifier {
     /// chrome that only hosts controls should not squash.
     var interactive: Bool = false
     var tint: Color? = nil
+    /// Clear variant: no frosted face, the surface reads by
+    /// refraction and edge highlight only (see `compatGlass`).
+    var clear: Bool = false
     /// Pieces inside one glass container share a single shadow cast by
     /// the caller; per-piece shadows would stack where pieces overlap
     /// or merge. Standalone chrome keeps its own.
@@ -293,7 +296,7 @@ struct FloatingGlassSurface<S: Shape>: ViewModifier {
         #if os(macOS)
         if #unavailable(macOS 26.0) {
             content
-                .compatGlass(interactive: interactive, tint: tint, in: shape)
+                .compatGlass(interactive: interactive, tint: tint, clear: clear, in: shape)
                 .clipShape(shape)
                 .background {
                     // Shadow only the outline behind the opaque fallback.
@@ -310,7 +313,7 @@ struct FloatingGlassSurface<S: Shape>: ViewModifier {
     }
 
     private func nativeSurface(_ content: Content) -> some View {
-        content.compatGlass(interactive: interactive, tint: tint, in: shape)
+        content.compatGlass(interactive: interactive, tint: tint, clear: clear, in: shape)
             .clipShape(shape)
             .shadow(color: shadow
                         ? .black.opacity(colorScheme == .dark ? 0.22 : 0.09)

@@ -322,16 +322,16 @@ struct ExpandableBottomChrome: View {
         // whole bar.
         let stripWidth = lerp(width - barHeight, barHeight, max(p, m))
         return ZStack {
-            if nativeGlass {
-                // One shared shadow under the segments (per-segment
-                // shadows would stack at the merged seam).
-                segmentShadow(x: horizontalInset, width: stripWidth, centerY: centerY)
-                segmentShadow(x: horizontalInset + barHeight + barGap,
-                              width: barHeight, centerY: centerY)
-                    .opacity(fade(p, 0.05, 0.45))
-                segmentShadow(x: profileX, width: profileWidth, centerY: centerY)
-                    .opacity(1 - m)
-            } else {
+            // Native glass gets no shadow underlay under the
+            // segments: a blurred black capsule directly behind
+            // the glass becomes part of the backdrop the glass
+            // samples, so its edges refract that black layer
+            // instead of the page's text and covers — the bar
+            // read flat where the mini player (whose shadow is
+            // cast by the glass itself) bends the content behind
+            // its edge. Each segment casts its own shadow
+            // instead, like the player capsule.
+            if !nativeGlass {
                 // Legacy whole-bar glass: one seamless capsule at
                 // rest (and the scroll-shrunk circle), crossfading
                 // with the split pieces under the mid-morph blur.
@@ -423,14 +423,21 @@ struct ExpandableBottomChrome: View {
             if nativeGlass {
                 Color.clear
                     .frame(width: width, height: barHeight)
-                    // Same recipe as the mini player capsule
-                    // (FloatingGlassSurface defaults: regular glass,
-                    // non-interactive, no tint) so the bar and the
-                    // player read as one material; interactive glass
-                    // over the strip read greyer/foggier than the
-                    // player's single non-interactive piece.
+                    // Clear glass, non-interactive, no tint, with
+                    // the piece's own cast shadow — the mini
+                    // player's structure (one glass piece, shadow
+                    // cast by the glass, nothing layered behind
+                    // it) with the clear variant, whose face is
+                    // refraction and edge highlight only. Regular
+                    // glass here read flat: its frosted face
+                    // diffused the backdrop instead of bending the
+                    // text and covers behind the bar's edge the
+                    // way the player capsule does, and the old
+                    // black shadow underlay (removed above) gave
+                    // the edges black to refract. Interactive
+                    // glass over the strip read greyer/foggier.
                     .modifier(FloatingGlassSurface(shape: Capsule(),
-                                                   shadow: false))
+                                                   clear: true))
                     .compatGlassID(id, in: glassNamespace)
             } else {
                 Color.clear.frame(width: width, height: barHeight)
@@ -475,22 +482,12 @@ struct ExpandableBottomChrome: View {
         }
     }
 
-    private func segmentShadow(x: CGFloat, width: CGFloat, centerY: CGFloat) -> some View {
-        Capsule()
-            .fill(Color.black.opacity(colorScheme == .dark ? 0.22 : 0.09))
-            .frame(width: width, height: barHeight)
-            .blur(radius: 12)
-            .offset(y: 4)
-            .position(x: x + width / 2, y: centerY)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-
     private func glassPiece<S: Shape>(_ shape: S) -> some View {
-        // Legacy underlay only (see `bar`): same non-interactive
-        // recipe as the mini player capsule.
+        // Legacy underlay only (see `bar`): clear glass like the
+        // native segments, so older systems keep the same
+        // refraction-forward read.
         Color.clear
-            .modifier(FloatingGlassSurface(shape: shape))
+            .modifier(FloatingGlassSurface(shape: shape, clear: true))
             .allowsHitTesting(false)
     }
 
