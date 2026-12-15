@@ -1172,18 +1172,32 @@ public struct IOSMainWindow: View {
                 // An overlay, so hiding it takes no layout from the page.
                 // Driven by the shell's own orientation reading, so
                 // rotating back to portrait restores it at once.
-                .opacity(isLandscapePhone || keyboardVisible ? 0 : 1)
-                .offset(y: keyboardVisible ? 24 : 0)
+                // Keyboard: sink the whole chrome off-screen instead
+                // of fading it — glass containers ignore opacity, so a
+                // fade leaves a ghosting residue over the keyboard.
+                .opacity(isLandscapePhone ? 0 : 1)
+                .offset(y: keyboardVisible ? 240 : 0)
                 .allowsHitTesting(!isLandscapePhone && !keyboardVisible)
                 .accessibilityHidden(isLandscapePhone || keyboardVisible)
         }
     }
 
     private func setKeyboardVisible(_ visible: Bool, note: Notification) {
-        let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey]
-            as? TimeInterval ?? 0.25
-        withAnimation(.easeOut(duration: duration)) {
-            keyboardVisible = visible
+        if visible {
+            // Hide instantly, before the keyboard rises: animating
+            // the sink would drag the glass across the keyboard face.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                keyboardVisible = true
+            }
+        } else {
+            // Rise back in sync with the keyboard dropping.
+            let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey]
+                as? TimeInterval ?? 0.25
+            withAnimation(.easeOut(duration: duration)) {
+                keyboardVisible = false
+            }
         }
     }
 

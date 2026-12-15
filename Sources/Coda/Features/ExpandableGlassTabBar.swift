@@ -152,7 +152,17 @@ struct ExpandableBottomChrome: View {
                     .padding(.trailing, horizontalInset)
                     .padding(.bottom, bottomMargin + barHeight + chromeGap)
             }
-            .onAppear { barWidth = width }
+            .onAppear {
+                barWidth = width
+                // The model's initial width is a full cell (it
+                // cannot know the cell width at init); without
+                // this first configure the resting pill stays
+                // one full cell wide — 8pt too wide, spilling
+                // past the track — until the first tab switch
+                // syncs it. onChange(of: width) alone never
+                // fires for the launch layout.
+                lensModel.configure(cellWidth: tabCellWidth(width: width))
+            }
             .onChange(of: width) { newWidth in
                 barWidth = newWidth
                 lensModel.configure(cellWidth: tabCellWidth(width: newWidth))
@@ -425,20 +435,26 @@ struct ExpandableBottomChrome: View {
             if nativeGlass {
                 Color.clear
                     .frame(width: width, height: barHeight)
-                    // Clear glass, non-interactive, no tint, with
-                    // the piece's own cast shadow — the mini
-                    // player's structure (one glass piece, shadow
-                    // cast by the glass, nothing layered behind
-                    // it) with the clear variant, whose face is
-                    // refraction and edge highlight only. Regular
-                    // glass here read flat: its frosted face
-                    // diffused the backdrop instead of bending the
-                    // text and covers behind the bar's edge the
-                    // way the player capsule does, and the old
-                    // black shadow underlay (removed above) gave
-                    // the edges black to refract. Interactive
-                    // glass over the strip read greyer/foggier.
+                    // Clear INTERACTIVE glass, no tint, with the
+                    // piece's own cast shadow — the selection
+                    // pill's recipe (and the splash music
+                    // button's). Interactive is the difference
+                    // that matters on device: the pill, clear +
+                    // interactive, bends text and covers at its
+                    // edge, while this segment as clear +
+                    // non-interactive read as a flat grey slab
+                    // with no edge refraction. Regular glass was
+                    // worse still (frosted face diffusing the
+                    // backdrop), and the old black shadow
+                    // underlay (removed above) gave the edges
+                    // black to refract. No tint here, unlike the
+                    // pill: the pill needs the grey weight to
+                    // stay visible over white, the whole bar
+                    // tinted just reads thick. Tabs, add-account
+                    // and profile segments share this piece, so
+                    // the avatar circle refracts the same way.
                     .modifier(FloatingGlassSurface(shape: Capsule(),
+                                                   interactive: true,
                                                    clear: true))
                     .compatGlassID(id, in: glassNamespace)
             } else {
@@ -485,11 +501,13 @@ struct ExpandableBottomChrome: View {
     }
 
     private func glassPiece<S: Shape>(_ shape: S) -> some View {
-        // Legacy underlay only (see `bar`): clear glass like the
-        // native segments, so older systems keep the same
-        // refraction-forward read.
+        // Legacy underlay only (see `bar`): clear interactive
+        // glass like the native segments, so older systems keep
+        // the same refraction-forward read.
         Color.clear
-            .modifier(FloatingGlassSurface(shape: shape, clear: true))
+            .modifier(FloatingGlassSurface(shape: shape,
+                                           interactive: true,
+                                           clear: true))
             .allowsHitTesting(false)
     }
 
