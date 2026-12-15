@@ -219,7 +219,7 @@ struct IOSMiniPlayerBar: View {
     private var playerBarSurface: some View {
         if presentation.drawsBackground {
             // Same recipe as the tab bar's resting glass piece:
-            // clear interactive glass applied directly to a
+            // clear non-interactive glass applied directly to a
             // background-only piece, with the artwork, labels and
             // controls rendered crisp above it. The previous
             // FloatingGlassSurface was regular frosted glass with

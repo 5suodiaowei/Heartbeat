@@ -70,6 +70,15 @@ struct ExpandableBottomChrome: View {
     /// out earlier than it faded in (system menus clear their rows
     /// quickly on the way back instead of smearing them).
     @State private var menuClosing = false
+    /// The menu card exists only while open or animating: closed,
+    /// it was a full glass surface (interactive, blurred content)
+    /// sitting at opacity 0 over the bar, re-sampling the page
+    /// behind it on every scroll frame. Mounted in `expand`
+    /// before the delayed menu spring starts, unmounted after
+    /// the close spring settles; the generation drops a stale
+    /// unmount when the menu reopens first.
+    @State private var menuMounted = false
+    @State private var menuMountGeneration = 0
     /// Account order for the open menu, snapshotted when it opens:
     /// the current account first, the rest in their saved order.
     /// Snapshotting keeps rows from reshuffling mid-close after a
@@ -165,10 +174,12 @@ struct ExpandableBottomChrome: View {
                 // morphs out of, like a system menu replacing its
                 // button, instead of showing blurred content through
                 // two layers of glass.
-                menu(width: width)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .padding(.trailing, horizontalInset)
-                    .padding(.bottom, bottomMargin + barHeight + chromeGap)
+                if menuMounted {
+                    menu(width: width)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        .padding(.trailing, horizontalInset)
+                        .padding(.bottom, bottomMargin + barHeight + chromeGap)
+                }
             }
             .onAppear {
                 barWidth = width
@@ -212,6 +223,8 @@ struct ExpandableBottomChrome: View {
                 glassMorphActive = false
                 expansion = 0
                 menuProgress = 0
+                menuMountGeneration += 1
+                menuMounted = false
                 minimize = 0
                 playerVisibility = 1
                 // A press/drag interrupted by rotation never gets
@@ -393,23 +406,36 @@ struct ExpandableBottomChrome: View {
                 // at their endpoints (this layer is swapped out
                 // for the whole animation), so no two glass
                 // pieces ever show through each other.
-                glassPiece(Capsule(style: .continuous))
-                    .frame(width: lerp(width, barHeight, m), height: barHeight)
-                    .position(x: horizontalInset + lerp(width, barHeight, m) / 2, y: centerY)
-                    .opacity(1 - fade(p, 0.05, 0.45))
-                glassPiece(Circle())
-                    .frame(width: barHeight, height: barHeight)
-                    .position(x: horizontalInset + barHeight / 2, y: centerY)
-                    .opacity(fade(p, 0.05, 0.45))
-                glassPiece(Circle())
-                    .frame(width: barHeight, height: barHeight)
-                    .position(x: horizontalInset + barHeight + barGap + barHeight / 2,
-                              y: centerY)
-                    .opacity(fade(p, 0.05, 0.45))
-                glassPiece(Capsule(style: .continuous))
-                    .frame(width: profileWidth, height: barHeight)
-                    .position(x: profileX + profileWidth / 2, y: centerY)
-                    .opacity(fade(p, 0.05, 0.45))
+                // Only the current endpoint's pieces are mounted.
+                // This layer is swapped out for the whole split
+                // animation, so it only ever renders at p = 0 or
+                // p = 1; mounting the other endpoint's pieces at
+                // opacity 0 kept three extra clear-glass surfaces
+                // in the hierarchy, and glass does not reliably
+                // honour opacity (the morph layer's profile
+                // segment rendered through it on device) — every
+                // mounted piece re-samples the scrolling page
+                // behind the bar each frame, visible or not.
+                if p < 0.5 {
+                    glassPiece(Capsule(style: .continuous))
+                        .frame(width: lerp(width, barHeight, m), height: barHeight)
+                        .position(x: horizontalInset + lerp(width, barHeight, m) / 2, y: centerY)
+                        .opacity(1 - fade(p, 0.05, 0.45))
+                } else {
+                    glassPiece(Circle())
+                        .frame(width: barHeight, height: barHeight)
+                        .position(x: horizontalInset + barHeight / 2, y: centerY)
+                        .opacity(fade(p, 0.05, 0.45))
+                    glassPiece(Circle())
+                        .frame(width: barHeight, height: barHeight)
+                        .position(x: horizontalInset + barHeight + barGap + barHeight / 2,
+                                  y: centerY)
+                        .opacity(fade(p, 0.05, 0.45))
+                    glassPiece(Capsule(style: .continuous))
+                        .frame(width: profileWidth, height: barHeight)
+                        .position(x: profileX + profileWidth / 2, y: centerY)
+                        .opacity(fade(p, 0.05, 0.45))
+                }
             }
 
             // The selection element's resting face, BELOW the
@@ -577,6 +603,12 @@ struct ExpandableBottomChrome: View {
         let unit = (barHeight - 8) / 80
         let faceOpacity = aboveLabels ? pc : 1 - pc
         return Group {
+            // At rest the travelling face is opacity 0 and while
+            // fully open the resting face is; an unmounted face
+            // cannot re-sample the scrolling page behind the
+            // bar. Insertion happens at faceOpacity ~0, so the
+            // crossfade itself is unchanged.
+            if faceOpacity > 0.001 {
             if aboveLabels {
                 Color.clear
                     .compatGlass(interactive: true, clear: true,
@@ -600,6 +632,7 @@ struct ExpandableBottomChrome: View {
                             colorScheme == .dark ? 0.10 : 0.12),
                         clear: true,
                         in: Capsule(style: .continuous))
+            }
             }
         }
         // Shadow only while the glass is open: at rest it just
@@ -1001,6 +1034,8 @@ struct ExpandableBottomChrome: View {
     private func expand() {
         isExpanded = true
         menuClosing = false
+        menuMountGeneration += 1
+        menuMounted = true
         // Current account first, the rest keep their saved order.
         menuAccountIDs = manager.accounts
             .sorted { ($0.id == manager.currentID ? 0 : 1)
@@ -1025,6 +1060,13 @@ struct ExpandableBottomChrome: View {
         isExpanded = false
         menuClosing = true
         withAnimation(menuCloseSpring) { menuProgress = 0 }
+        menuMountGeneration += 1
+        let mountGeneration = menuMountGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            if mountGeneration == menuMountGeneration {
+                menuMounted = false
+            }
+        }
         if wasExpanded || glassMorphActive {
             beginGlassMorph {
                 withAnimation(barSpring) { expansion = 0 }
@@ -1603,6 +1645,12 @@ private struct ScrollShrinkObserver: UIViewRepresentable {
         }
         private var observations: [ObjectIdentifier: Entry] = [:]
         private var lastOffset: [ObjectIdentifier: CGFloat] = [:]
+        /// `isOnScreenForChrome` walks the ancestor and view
+        /// controller chains; doing that on every contentOffset
+        /// frame of a scroll is main-thread work per frame for a
+        /// verdict that only changes on navigation. Cache it
+        /// briefly per scroll view.
+        private var onScreenCache: [ObjectIdentifier: (verdict: Bool, at: Date)] = [:]
         private var accumulated: CGFloat = 0
 
         func attach(to view: UIView) {
@@ -1633,6 +1681,7 @@ private struct ScrollShrinkObserver: UIViewRepresentable {
                 entry.observation?.invalidate()
                 observations[id] = nil
                 lastOffset[id] = nil
+                onScreenCache[id] = nil
             }
             var found: [UIScrollView] = []
             collect(in: window, into: &found)
@@ -1676,6 +1725,16 @@ private struct ScrollShrinkObserver: UIViewRepresentable {
             }
         }
 
+        private func isOnScreen(_ scrollView: UIScrollView, id: ObjectIdentifier) -> Bool {
+            if let cached = onScreenCache[id],
+               Date().timeIntervalSince(cached.at) < 0.5 {
+                return cached.verdict
+            }
+            let verdict = scrollView.isOnScreenForChrome
+            onScreenCache[id] = (verdict, Date())
+            return verdict
+        }
+
         private func offset(of scrollView: UIScrollView) -> CGFloat {
             scrollView.contentOffset.y + scrollView.adjustedContentInset.top
         }
@@ -1690,7 +1749,7 @@ private struct ScrollShrinkObserver: UIViewRepresentable {
             // still fire offset changes (layout, rotation, data
             // loads); counting them cancels the visible page's
             // deltas in the shared accumulator.
-            guard enabled, scrollView.isOnScreenForChrome else { return }
+            guard enabled, isOnScreen(scrollView, id: id) else { return }
             if current < 10 {
                 accumulated = 0
                 onMinimize(false)
